@@ -1,0 +1,1448 @@
+import React, { useEffect, useState } from 'react';
+import {
+  LayoutDashboard,
+  ShoppingCart,
+  Store,
+  MapPin,
+  Warehouse,
+  Users,
+  Truck,
+  AlertTriangle,
+  Settings,
+  ClipboardList,
+  LogOut,
+  Search,
+  Copy,
+  Check,
+  Navigation,
+  Wallet,
+  CreditCard,
+  Radio,
+  Trash2,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
+import { apiFetch } from '../lib/firebase.ts';
+import { navigate } from '../lib/router.ts';
+import { useAuth } from '../context/AuthContext.tsx';
+import type { FacilityRecord, LocationTree, PlatformSettings, SponsorAdRecord, TraderRecord } from '../types.ts';
+
+type AdminTab =
+  | 'OVERVIEW'
+  | 'LEDGER'
+  | 'TRANSACTIONS'
+  | 'TRADERS'
+  | 'SUBSCRIPTIONS'
+  | 'SPONSORS'
+  | 'LOCATIONS'
+  | 'FACILITIES'
+  | 'STAFF'
+  | 'FLEET'
+  | 'DISPUTES'
+  | 'SETTINGS'
+  | 'AUDIT';
+
+interface OverviewPayload {
+  kpis: {
+    totalCustomers: number;
+    totalTraders: number;
+    pendingTraders: number;
+    approvedTraders: number;
+    activeLiveSessions: number;
+    currentLiveViewers: number;
+    totalOrders: number;
+    completedOrders: number;
+    inTransitOrders: number;
+    pendingOrders: number;
+    openDisputes: number;
+    totalSales: number;
+    deliveryRevenue: number;
+    collectionCentresCount: number;
+    deliveryPointsCount: number;
+    vehiclesCount: number;
+    driversCount: number;
+    confirmedPayments: number;
+    totalCustomerWalletBalances?: number;
+    totalDeliveryPointCredits?: number;
+    totalTraderSettlementsPaid?: number;
+    totalPlatformEncounterFees?: number;
+    totalLedgerEntries?: number;
+  };
+  settings: PlatformSettings;
+  providers: {
+    video: { configured: boolean; provider: string; missingEnv: string[] };
+    paymentsConfigured: boolean;
+    payments?: { configured: boolean; mode: 'LIVE' | 'TEST' | 'UNCONFIGURED'; channels: string[]; provider: string };
+  };
+}
+
+export function HeadAdminDashboardPage() {
+  const { user, logout, refreshSettings } = useAuth();
+  const [tab, setTab] = useState<AdminTab>('OVERVIEW');
+  const [overview, setOverview] = useState<OverviewPayload | null>(null);
+  const [transactions, setTransactions] = useState<Array<Record<string, unknown>>>([]);
+  const [txQuery, setTxQuery] = useState('');
+  const [traders, setTraders] = useState<TraderRecord[]>([]);
+  const [tree, setTree] = useState<LocationTree | null>(null);
+  const [facilities, setFacilities] = useState<{ collectionCentres: FacilityRecord[]; deliveryPoints: FacilityRecord[] }>({
+    collectionCentres: [],
+    deliveryPoints: [],
+  });
+  const [staff, setStaff] = useState<Array<{ id: string; staffCode: string; fullName: string; email: string; adminRole: string; assignedFacilityId: string | null; active: boolean }>>([]);
+  const [fleet, setFleet] = useState<{ vehicles: Array<Record<string, unknown>>; drivers: Array<Record<string, unknown>>; gpsEvents: Array<Record<string, unknown>> }>({
+    vehicles: [],
+    drivers: [],
+    gpsEvents: [],
+  });
+  const [disputesList, setDisputesList] = useState<Array<Record<string, unknown>>>([]);
+  const [auditList, setAuditList] = useState<Array<Record<string, unknown>>>([]);
+  const [ledgerQuery, setLedgerQuery] = useState('');
+  const [ledgerData, setLedgerData] = useState<{
+    customerBalances: Array<{ customerId: string; marketId: string; fullName: string; email: string; isActivated: boolean; totalCredited: string; totalSpent: string; balance: string }>;
+    ledgerEntries: Array<{ id: string; entryRef: string; category: string; direction: string; amount: string; description: string; customerMarketId: string | null; traderMarketId: string | null; createdAt: string }>;
+    traderSettlements: Array<{ id: string; settlementRef: string; traderMarketId: string | null; traderName: string | null; amount: string; method: string; status: string; receiptRef: string | null; authorisedByName: string | null; authorisedByEmail: string | null; notes: string | null; createdAt: string }>;
+    payments: Array<{ id: string; paymentRef: string; purpose: string; provider: string; amount: string; status: string; customerMarketId: string | null; payerName: string | null; payerEmail: string | null; rawStatusNote: string | null; createdAt: string }>;
+  }>({ customerBalances: [], ledgerEntries: [], traderSettlements: [], payments: [] });
+  const [subscriptionData, setSubscriptionData] = useState<{
+    subscriptions: Array<{
+      id: string;
+      paymentRef: string;
+      provider: string;
+      amount: string;
+      status: string;
+      rawStatusNote: string | null;
+      createdAt: string;
+      traderId: string | null;
+      traderMarketId: string | null;
+      traderBusinessName: string;
+      traderEmail: string | null;
+      subscriptionState: TraderRecord['subscriptionState'] | null;
+    }>;
+    traders: TraderRecord[];
+  }>({ subscriptions: [], traders: [] });
+  const [sponsorAds, setSponsorAds] = useState<SponsorAdRecord[]>([]);
+  const [adSponsorName, setAdSponsorName] = useState('');
+  const [adTitle, setAdTitle] = useState('');
+  const [adSubtitle, setAdSubtitle] = useState('');
+  const [adBadgeLabel, setAdBadgeLabel] = useState('Live Sponsor');
+  const [adImageUrl, setAdImageUrl] = useState('');
+  const [adCtaLabel, setAdCtaLabel] = useState('Explore Sponsor');
+  const [adTargetUrl, setAdTargetUrl] = useState('');
+  const [adPriority, setAdPriority] = useState(10);
+  const [adIsLive, setAdIsLive] = useState(true);
+  const [adActive, setAdActive] = useState(true);
+  const [adBusy, setAdBusy] = useState(false);
+  const [subDecisionBusy, setSubDecisionBusy] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  // Quick forms
+  const [locCountryName, setLocCountryName] = useState('');
+  const [locCountryCode, setLocCountryCode] = useState('');
+  const [facName, setFacName] = useState('');
+  const [facKind, setFacKind] = useState<'collection' | 'delivery'>('delivery');
+  const [facAreaId, setFacAreaId] = useState('');
+  const [facAddress, setFacAddress] = useState('');
+  const [staffName, setStaffName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [staffRole, setStaffRole] = useState<'COLLECTION_POINT_ADMIN' | 'DELIVERY_POINT_ADMIN' | 'MAIN_HEAD_ADMIN'>('COLLECTION_POINT_ADMIN');
+  const [staffFacilityId, setStaffFacilityId] = useState('');
+  const [vehPlate, setVehPlate] = useState('');
+  const [vehType, setVehType] = useState<'MOTORCYCLE' | 'CAR' | 'PICKUP' | 'VAN'>('MOTORCYCLE');
+  const [drvName, setDrvName] = useState('');
+  const [drvPhone, setDrvPhone] = useState('');
+  const [drvLicence, setDrvLicence] = useState('');
+
+  // Editable settings draft
+  const [settingsDraft, setSettingsDraft] = useState<Partial<PlatformSettings>>({});
+
+  const loadAll = async () => {
+    const [ov, loc, fac] = await Promise.all([
+      apiFetch('/api/admin/overview').then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/locations/tree').then((r) => (r.ok ? r.json() : null)),
+      apiFetch('/api/admin/facilities').then((r) => (r.ok ? r.json() : null)),
+    ]);
+    if (ov) {
+      const o = ov as OverviewPayload;
+      setOverview(o);
+      setSettingsDraft(o.settings);
+    }
+    if (loc) {
+      const t = loc as LocationTree;
+      setTree(t);
+      if (t.areas[0] && !facAreaId) setFacAreaId(t.areas[0].id);
+    }
+    if (fac) setFacilities(fac as { collectionCentres: FacilityRecord[]; deliveryPoints: FacilityRecord[] });
+  };
+
+  const loadTab = async (active: AdminTab) => {
+    if (active === 'LEDGER') {
+      const r = await apiFetch(`/api/admin/ledger?q=${encodeURIComponent(ledgerQuery)}`);
+      if (r.ok) setLedgerData((await r.json()) as typeof ledgerData);
+    } else if (active === 'TRANSACTIONS') {
+      const r = await apiFetch(`/api/admin/transactions?q=${encodeURIComponent(txQuery)}`);
+      if (r.ok) setTransactions(((await r.json()) as { orders: Array<Record<string, unknown>> }).orders);
+    } else if (active === 'TRADERS') {
+      const r = await apiFetch('/api/admin/traders');
+      if (r.ok) setTraders(((await r.json()) as { traders: TraderRecord[] }).traders);
+    } else if (active === 'SUBSCRIPTIONS') {
+      const r = await apiFetch('/api/admin/trader-subscriptions');
+      if (r.ok) setSubscriptionData((await r.json()) as typeof subscriptionData);
+    } else if (active === 'SPONSORS') {
+      const r = await apiFetch('/api/admin/sponsor-ads');
+      if (r.ok) setSponsorAds(((await r.json()) as { sponsorAds: SponsorAdRecord[] }).sponsorAds || []);
+    } else if (active === 'STAFF') {
+      const r = await apiFetch('/api/admin/staff');
+      if (r.ok) setStaff(((await r.json()) as { staff: typeof staff }).staff);
+    } else if (active === 'FLEET') {
+      const r = await apiFetch('/api/admin/fleet');
+      if (r.ok) setFleet((await r.json()) as typeof fleet);
+    } else if (active === 'DISPUTES') {
+      const r = await apiFetch('/api/admin/disputes');
+      if (r.ok) setDisputesList(((await r.json()) as { disputes: Array<Record<string, unknown>> }).disputes);
+    } else if (active === 'AUDIT') {
+      const r = await apiFetch('/api/admin/audit-events');
+      if (r.ok) setAuditList(((await r.json()) as { events: Array<Record<string, unknown>> }).events);
+    }
+  };
+
+  useEffect(() => {
+    if (user?.role === 'MAIN_HEAD_ADMIN') {
+      void loadAll();
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user?.role === 'MAIN_HEAD_ADMIN') {
+      void loadTab(tab);
+    }
+  }, [tab, user]);
+
+  if (!user || user.role !== 'MAIN_HEAD_ADMIN') {
+    return (
+      <div className="min-h-screen bg-[#0b1120] text-white flex flex-col items-center justify-center p-6 text-center">
+        <p className="text-sm text-slate-300">Main Head Admin access requires signing in through the separate portal.</p>
+        <button onClick={() => navigate('/admin/login')} className="mt-4 rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white">
+          Go to /admin/login
+        </button>
+      </div>
+    );
+  }
+
+  const copyPortalUrl = (path: string) => {
+    const full = `${window.location.origin}${path}`;
+    void navigator.clipboard.writeText(full);
+    setCopiedUrl(path);
+    setTimeout(() => setCopiedUrl(null), 1800);
+  };
+
+  const reviewTrader = async (id: string, decision: 'APPROVED' | 'REJECTED') => {
+    setError('');
+    setNotice('');
+    const r = await apiFetch(`/api/admin/traders/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, reason: decision === 'REJECTED' ? 'Verification incomplete' : 'Approved by Head Admin' }),
+    });
+    if (r.ok) {
+      setNotice(`Trader application ${decision}.`);
+      await loadTab('TRADERS');
+      await loadAll();
+    }
+  };
+
+  const createCountry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await apiFetch('/api/admin/locations/country', {
+      method: 'POST',
+      body: JSON.stringify({ name: locCountryName, code: locCountryCode }),
+    });
+    if (r.ok) {
+      setNotice('New country added to dynamic location database.');
+      setLocCountryName('');
+      setLocCountryCode('');
+      await loadAll();
+    }
+  };
+
+  const createFacility = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    const r = await apiFetch(`/api/admin/facilities/${facKind}`, {
+      method: 'POST',
+      body: JSON.stringify({ name: facName, areaId: facAreaId, streetAddress: facAddress }),
+    });
+    const j = (await r.json()) as { error?: string; facility?: { collectionCode?: string; deliveryCode?: string } };
+    if (!r.ok) {
+      setError(j.error || 'Failed to create facility.');
+      return;
+    }
+    setNotice(`Facility created: ${j.facility?.collectionCode || j.facility?.deliveryCode}`);
+    setFacName('');
+    setFacAddress('');
+    await loadAll();
+  };
+
+  const createStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    const r = await apiFetch('/api/admin/staff', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: staffName,
+        email: staffEmail,
+        password: staffPassword,
+        adminRole: staffRole,
+        assignedFacilityId: staffRole === 'MAIN_HEAD_ADMIN' ? null : staffFacilityId || null,
+      }),
+    });
+    const j = (await r.json()) as { error?: string; staff?: { staffCode: string } };
+    if (!r.ok) {
+      setError(j.error || 'Could not create staff account.');
+      return;
+    }
+    setNotice(`Staff account created (${j.staff?.staffCode}). They sign in at ${staffRole === 'MAIN_HEAD_ADMIN' ? '/admin/login' : '/ops/login'}.`);
+    setStaffName('');
+    setStaffEmail('');
+    setStaffPassword('');
+    await loadTab('STAFF');
+  };
+
+  const createVehicle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await apiFetch('/api/admin/fleet/vehicle', {
+      method: 'POST',
+      body: JSON.stringify({ plateNumber: vehPlate, vehicleType: vehType }),
+    });
+    if (r.ok) {
+      setNotice('Vehicle added to company fleet.');
+      setVehPlate('');
+      await loadTab('FLEET');
+      await loadAll();
+    }
+  };
+
+  const createDriver = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await apiFetch('/api/admin/fleet/driver', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: drvName, phone: drvPhone, licenceNumber: drvLicence }),
+    });
+    if (r.ok) {
+      setNotice('Rider/driver added to fleet.');
+      setDrvName('');
+      setDrvPhone('');
+      setDrvLicence('');
+      await loadTab('FLEET');
+      await loadAll();
+    }
+  };
+
+  const decideSubscription = async (paymentId: string, decision: 'APPROVE' | 'REJECT') => {
+    setError('');
+    setNotice('');
+    setSubDecisionBusy(paymentId);
+    try {
+      const r = await apiFetch(`/api/admin/trader-subscriptions/${paymentId}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision,
+          reason: decision === 'APPROVE' ? 'Approved by Head Admin — account block lifted' : 'Receipt could not be verified',
+        }),
+      });
+      const j = (await r.json()) as { error?: string; result?: { paymentRef: string; traderMarketId: string; decision: string } };
+      if (!r.ok) {
+        setError(j.error || 'Could not update subscription approval.');
+        return;
+      }
+      setNotice(
+        decision === 'APPROVE'
+          ? `Approved ${j.result?.paymentRef} for ${j.result?.traderMarketId}. Trader account unlocked automatically for the next billing month.`
+          : `Rejected subscription confirmation ${j.result?.paymentRef}.`,
+      );
+      await loadTab('SUBSCRIPTIONS');
+      await loadAll();
+    } finally {
+      setSubDecisionBusy(null);
+    }
+  };
+
+  const createSponsorAd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setAdBusy(true);
+    try {
+      const r = await apiFetch('/api/admin/sponsor-ads', {
+        method: 'POST',
+        body: JSON.stringify({
+          sponsorName: adSponsorName.trim(),
+          title: adTitle.trim(),
+          subtitle: adSubtitle.trim(),
+          badgeLabel: adBadgeLabel.trim() || 'Live Sponsor',
+          imageUrl: adImageUrl.trim() || undefined,
+          ctaLabel: adCtaLabel.trim() || 'Explore Sponsor',
+          targetUrl: adTargetUrl.trim() || undefined,
+          priority: Number(adPriority) || 10,
+          isLive: adIsLive,
+          active: adActive,
+        }),
+      });
+      const j = (await r.json()) as { error?: string; ad?: SponsorAdRecord };
+      if (!r.ok) {
+        setError(j.error || 'Could not publish sponsor ad.');
+        return;
+      }
+      setNotice(`Sponsor ad published for ${j.ad?.sponsorName}. Visible live on the landing page.`);
+      setAdSponsorName('');
+      setAdTitle('');
+      setAdSubtitle('');
+      setAdImageUrl('');
+      setAdTargetUrl('');
+      await loadTab('SPONSORS');
+    } finally {
+      setAdBusy(false);
+    }
+  };
+
+  const toggleSponsorAd = async (ad: SponsorAdRecord, patch: { active?: boolean; isLive?: boolean }) => {
+    setError('');
+    const r = await apiFetch(`/api/admin/sponsor-ads/${ad.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    if (!r.ok) {
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      setError(j.error || 'Could not update sponsor ad.');
+      return;
+    }
+    setNotice(`Updated sponsor ad "${ad.sponsorName}".`);
+    await loadTab('SPONSORS');
+  };
+
+  const deleteSponsorAd = async (ad: SponsorAdRecord) => {
+    setError('');
+    const r = await apiFetch(`/api/admin/sponsor-ads/${ad.id}`, { method: 'DELETE' });
+    if (!r.ok) {
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      setError(j.error || 'Could not delete sponsor ad.');
+      return;
+    }
+    setNotice(`Removed sponsor ad "${ad.sponsorName}".`);
+    await loadTab('SPONSORS');
+  };
+
+  const saveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await apiFetch('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        brandName: settingsDraft.brandName,
+        tagline: settingsDraft.tagline,
+        customerActivationFee: Number(settingsDraft.customerActivationFee),
+        traderSubscriptionFee: Number(settingsDraft.traderSubscriptionFee),
+        traderTrialDays: Number(settingsDraft.traderTrialDays),
+        billingDayOfMonth: Number(settingsDraft.billingDayOfMonth ?? 29),
+        gracePeriodDays: Number(settingsDraft.gracePeriodDays ?? 3),
+        traderOrderFee: Number(settingsDraft.traderOrderFee),
+        customerReferralReward: Number(settingsDraft.customerReferralReward),
+        traderReferralReward: Number(settingsDraft.traderReferralReward),
+        maxLiveSpeakers: Number(settingsDraft.maxLiveSpeakers),
+        standardMaxWaitMinutes: Number(settingsDraft.standardMaxWaitMinutes),
+      }),
+    });
+    if (r.ok) {
+      setNotice('Platform settings saved and audited.');
+      await refreshSettings();
+      await loadAll();
+    }
+  };
+
+  const sym = overview?.settings.currencySymbol || 'GH₵';
+  const kpis = overview?.kpis;
+  const totalOrdersForDonut = Math.max(1, kpis?.totalOrders ?? 0);
+  const compPct = Math.round(((kpis?.completedOrders ?? 0) / totalOrdersForDonut) * 100);
+  const transitPct = Math.round(((kpis?.inTransitOrders ?? 0) / totalOrdersForDonut) * 100);
+
+  const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'OVERVIEW', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'LEDGER', label: 'Balances & Ledger', icon: Wallet },
+    { id: 'SUBSCRIPTIONS', label: 'Subscriptions', icon: CreditCard },
+    { id: 'SPONSORS', label: 'Sponsor Ads', icon: Radio },
+    { id: 'TRANSACTIONS', label: 'Orders', icon: ShoppingCart },
+    { id: 'TRADERS', label: 'Traders', icon: Store },
+    { id: 'LOCATIONS', label: 'Locations', icon: MapPin },
+    { id: 'FACILITIES', label: 'Facilities', icon: Warehouse },
+    { id: 'STAFF', label: 'Staff & URLs', icon: Users },
+    { id: 'FLEET', label: 'Fleet Centre', icon: Truck },
+    { id: 'DISPUTES', label: 'Disputes', icon: AlertTriangle },
+    { id: 'SETTINGS', label: 'Settings', icon: Settings },
+    { id: 'AUDIT', label: 'Audit Trail', icon: ClipboardList },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#0b1120] text-slate-100 flex">
+      {/* Sidebar */}
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-800 bg-[#0d1527] p-4">
+        <div className="px-3 py-2 mb-4">
+          <p className="font-display text-xl font-bold text-white">{overview?.settings.brandName || 'Dwadie'}</p>
+          <p className="text-xs text-slate-400">Main Head Admin</p>
+        </div>
+
+        <nav className="flex-1 space-y-1">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id)}
+              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                tab === item.id
+                  ? 'bg-violet-600 text-white'
+                  : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+              }`}
+            >
+              <item.icon className="h-4 w-4 shrink-0" />
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="border-t border-slate-800 pt-4 mt-4">
+          <p className="px-3 text-xs font-medium text-white truncate">{user.fullName}</p>
+          <p className="px-3 font-mono text-[11px] text-slate-500">{user.adminAccount?.staffCode}</p>
+          <button
+            onClick={async () => { await logout(); navigate('/admin/login', true); }}
+            className="mt-3 flex w-full items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="border-b border-slate-800 bg-[#0d1527]/80 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="font-display text-xl font-bold text-white">
+              Global Operations Control Centre
+            </h1>
+            <p className="text-xs text-slate-400">
+              {overview?.providers.paymentsConfigured
+                ? `Paystack ${overview.providers.payments?.mode || 'ACTIVE'} (MoMo & Card)`
+                : 'Payment gateway awaiting PAYSTACK_SECRET_KEY'} ·{' '}
+              {overview?.providers.video.configured ? 'LiveKit SFU active' : 'WebSocket signaling active'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 lg:hidden">
+            {navItems.slice(0, 6).map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`rounded-md px-2.5 py-1 text-xs ${tab === item.id ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-300'}`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        <main className="flex-1 p-6 space-y-6 overflow-y-auto">
+          {error && <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-xs text-red-200">{error}</div>}
+          {notice && <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-3 text-xs text-emerald-200">{notice}</div>}
+
+          {tab === 'OVERVIEW' && kpis && (
+            <div className="space-y-6">
+              {/* Separated Login URL Quick Reference */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-violet-500/30 bg-[#111827] p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs text-violet-300">Head Admin Separate Login Link</p>
+                    <p className="font-mono text-sm font-semibold text-white mt-0.5">/admin/login</p>
+                  </div>
+                  <button
+                    onClick={() => copyPortalUrl('/admin/login')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500"
+                  >
+                    {copiedUrl === '/admin/login' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedUrl === '/admin/login' ? 'Copied' : 'Copy Link'}
+                  </button>
+                </div>
+                <div className="rounded-2xl border border-teal-500/30 bg-[#111827] p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs text-teal-300">Shared Collection &amp; Delivery Ops Link</p>
+                    <p className="font-mono text-sm font-semibold text-white mt-0.5">/ops/login</p>
+                  </div>
+                  <button
+                    onClick={() => copyPortalUrl('/ops/login')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-500"
+                  >
+                    {copiedUrl === '/ops/login' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedUrl === '/ops/login' ? 'Copied' : 'Copy Link'}
+                  </button>
+                </div>
+              </div>
+
+              {/* 5 KPI Cards matching DeliverX layout */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+                <div className="rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 p-5">
+                  <p className="text-xs text-blue-100">Total Orders</p>
+                  <p className="mt-2 font-mono text-3xl font-bold tabular-nums">{kpis.totalOrders}</p>
+                </div>
+                <div className="rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 p-5">
+                  <p className="text-xs text-emerald-100">Completed</p>
+                  <p className="mt-2 font-mono text-3xl font-bold tabular-nums">{kpis.completedOrders}</p>
+                </div>
+                <div className="rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 p-5">
+                  <p className="text-xs text-amber-100">Pending Traders</p>
+                  <p className="mt-2 font-mono text-3xl font-bold tabular-nums">{kpis.pendingTraders}</p>
+                </div>
+                <div className="rounded-2xl bg-gradient-to-br from-violet-600 to-purple-700 p-5">
+                  <p className="text-xs text-violet-100">Live Viewers</p>
+                  <p className="mt-2 font-mono text-3xl font-bold tabular-nums">{kpis.currentLiveViewers}</p>
+                </div>
+                <div className="rounded-2xl bg-gradient-to-br from-pink-600 to-rose-700 p-5">
+                  <p className="text-xs text-pink-100">Gross Sales</p>
+                  <p className="mt-2 font-mono text-2xl font-bold tabular-nums">{sym} {kpis.totalSales.toFixed(0)}</p>
+                </div>
+              </div>
+
+              {/* Financial Controls Row: Balances, Delivery Credits, Trader Settlements, Encounter Fees */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <button
+                  onClick={() => setTab('LEDGER')}
+                  className="rounded-2xl border border-emerald-500/30 bg-[#111827] p-5 text-left hover:border-emerald-400 transition-colors"
+                >
+                  <p className="text-xs text-emerald-300">Customer Funding Balances</p>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-white tabular-nums">
+                    {sym} {(kpis.totalCustomerWalletBalances ?? 0).toFixed(2)}
+                  </p>
+                </button>
+                <button
+                  onClick={() => setTab('LEDGER')}
+                  className="rounded-2xl border border-teal-500/30 bg-[#111827] p-5 text-left hover:border-teal-400 transition-colors"
+                >
+                  <p className="text-xs text-teal-300">Delivery Point Cash Credits</p>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-white tabular-nums">
+                    {sym} {(kpis.totalDeliveryPointCredits ?? 0).toFixed(2)}
+                  </p>
+                </button>
+                <button
+                  onClick={() => setTab('LEDGER')}
+                  className="rounded-2xl border border-amber-500/30 bg-[#111827] p-5 text-left hover:border-amber-400 transition-colors"
+                >
+                  <p className="text-xs text-amber-300">Trader Physical Settlements Paid</p>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-white tabular-nums">
+                    {sym} {(kpis.totalTraderSettlementsPaid ?? 0).toFixed(2)}
+                  </p>
+                </button>
+                <button
+                  onClick={() => setTab('LEDGER')}
+                  className="rounded-2xl border border-violet-500/30 bg-[#111827] p-5 text-left hover:border-violet-400 transition-colors"
+                >
+                  <p className="text-xs text-violet-300">Encounter Fees Earned</p>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-white tabular-nums">
+                    {sym} {(kpis.totalPlatformEncounterFees ?? 0).toFixed(2)}
+                  </p>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                {/* Order Status Donut */}
+                <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#111827] p-6">
+                  <h2 className="font-display text-base font-bold text-white mb-4">Order Status Distribution</h2>
+                  <div className="flex items-center gap-6">
+                    <svg viewBox="0 0 120 120" className="h-36 w-36 shrink-0">
+                      <circle cx="60" cy="60" r="46" fill="none" stroke="#1e293b" strokeWidth="14" />
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="46"
+                        fill="none"
+                        stroke="#10b981"
+                        strokeWidth="14"
+                        strokeDasharray={`${(compPct / 100) * 289} 289`}
+                        transform="rotate(-90 60 60)"
+                      />
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="46"
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeWidth="14"
+                        strokeDasharray={`${(transitPct / 100) * 289} 289`}
+                        strokeDashoffset={-((compPct / 100) * 289)}
+                        transform="rotate(-90 60 60)"
+                      />
+                      <text x="60" y="58" textAnchor="middle" className="fill-white text-xl font-bold font-mono">
+                        {kpis.totalOrders}
+                      </text>
+                      <text x="60" y="74" textAnchor="middle" className="fill-slate-400 text-[10px]">
+                        Orders
+                      </text>
+                    </svg>
+                    <div className="space-y-2.5 text-xs">
+                      <p className="text-emerald-400 tabular-nums">Delivered: {kpis.completedOrders}</p>
+                      <p className="text-amber-400 tabular-nums">In Transit: {kpis.inTransitOrders}</p>
+                      <p className="text-rose-400 tabular-nums">Pending: {kpis.pendingOrders}</p>
+                      <p className="text-slate-400 tabular-nums pt-2 border-t border-slate-800">
+                        Collection Hubs: {kpis.collectionCentresCount} · Delivery Points: {kpis.deliveryPointsCount}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Fleet & GPS Telemetry Honesty Panel */}
+                <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#111827] p-6">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                      <Navigation className="h-4 w-4 text-violet-400" />
+                      Fleet GPS Telemetry Readiness
+                    </h2>
+                    <span className="font-mono text-xs text-slate-400">
+                      {kpis.vehiclesCount} vehicles · {kpis.driversCount} drivers
+                    </span>
+                  </div>
+                  <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-6 text-center">
+                    <p className="text-sm font-medium text-slate-200">
+                      Awaiting real mobile / hardware GPS pings
+                    </p>
+                    <p className="mt-1.5 text-xs text-slate-400 max-w-md mx-auto">
+                      No fabricated vehicle markers are displayed. Once rider devices post consent-verified coordinates to <span className="font-mono text-violet-300">POST /api/fleet/gps-events</span>, live positions appear here.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'LEDGER' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">All Balances, Cash Credits, Settlements &amp; Ledger</h2>
+                  <p className="text-xs text-slate-400">Live master visibility across Delivery Points, Collection Centres, and Marketplace payments.</p>
+                </div>
+                <div className="flex gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                    <input
+                      value={ledgerQuery}
+                      onChange={(e) => setLedgerQuery(e.target.value)}
+                      placeholder="Filter Market ID, receipt, ref..."
+                      className="rounded-lg border border-slate-700 bg-slate-900 pl-9 pr-3 py-2 text-xs text-white w-64"
+                    />
+                  </div>
+                  <button onClick={() => void loadTab('LEDGER')} className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white">
+                    Refresh
+                  </button>
+                </div>
+              </div>
+
+              {/* Customer Funding Balances */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827] p-5">
+                <h3 className="text-sm font-bold text-white mb-3">Customer Funding Balances ({ledgerData.customerBalances.length})</h3>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-4">Market ID</th>
+                      <th className="py-2 pr-4">Customer</th>
+                      <th className="py-2 pr-4">Activation</th>
+                      <th className="py-2 pr-4 text-right">Total Funded</th>
+                      <th className="py-2 pr-4 text-right">Total Spent</th>
+                      <th className="py-2 text-right">Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {ledgerData.customerBalances.map((c) => (
+                      <tr key={c.customerId}>
+                        <td className="py-2.5 pr-4 font-mono text-violet-300">{c.marketId}</td>
+                        <td className="py-2.5 pr-4 text-white">{c.fullName} <span className="text-slate-500">· {c.email}</span></td>
+                        <td className="py-2.5 pr-4">{c.isActivated ? <span className="text-emerald-400">Activated</span> : <span className="text-slate-400">Pending</span>}</td>
+                        <td className="py-2.5 pr-4 text-right font-mono text-emerald-300 tabular-nums">{sym} {c.totalCredited}</td>
+                        <td className="py-2.5 pr-4 text-right font-mono text-slate-400 tabular-nums">{sym} {c.totalSpent}</td>
+                        <td className="py-2.5 text-right font-mono font-bold text-white tabular-nums">{sym} {c.balance}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Physical Trader Settlements (from Collection Centres) */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827] p-5">
+                <h3 className="text-sm font-bold text-white mb-3">Physical Trader Settlements ({ledgerData.traderSettlements.length})</h3>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-4">Ref</th>
+                      <th className="py-2 pr-4">Trader</th>
+                      <th className="py-2 pr-4">Method &amp; Receipt</th>
+                      <th className="py-2 pr-4">Settled By</th>
+                      <th className="py-2 pr-4 text-right">Amount</th>
+                      <th className="py-2">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {ledgerData.traderSettlements.map((st) => (
+                      <tr key={st.id}>
+                        <td className="py-2.5 pr-4 font-mono text-white">{st.settlementRef}</td>
+                        <td className="py-2.5 pr-4">{st.traderName} <span className="font-mono text-slate-400">{st.traderMarketId}</span></td>
+                        <td className="py-2.5 pr-4 text-amber-300">{st.method} · <span className="font-mono text-slate-300">{st.receiptRef || '—'}</span></td>
+                        <td className="py-2.5 pr-4 text-slate-400">{st.authorisedByEmail || st.authorisedByName || '—'}</td>
+                        <td className="py-2.5 pr-4 text-right font-mono font-bold text-emerald-400 tabular-nums">{sym} {Number(st.amount).toFixed(2)}</td>
+                        <td className="py-2.5 text-slate-500">{new Date(st.createdAt).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                    {ledgerData.traderSettlements.length === 0 && (
+                      <tr><td colSpan={6} className="py-6 text-center text-slate-500">No trader settlements recorded yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* All Payments (Delivery Point Cash Top-ups, Online Top-ups, Activations, Orders) */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827] p-5">
+                <h3 className="text-sm font-bold text-white mb-3">All Payments &amp; Top-Ups ({ledgerData.payments.length})</h3>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-4">Payment Ref</th>
+                      <th className="py-2 pr-4">Purpose</th>
+                      <th className="py-2 pr-4">Provider</th>
+                      <th className="py-2 pr-4">Customer</th>
+                      <th className="py-2 pr-4">Status</th>
+                      <th className="py-2 pr-4 text-right">Amount</th>
+                      <th className="py-2">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {ledgerData.payments.map((p) => (
+                      <tr key={p.id}>
+                        <td className="py-2.5 pr-4 font-mono text-white">{p.paymentRef}</td>
+                        <td className="py-2.5 pr-4 text-violet-300">{p.purpose}</td>
+                        <td className="py-2.5 pr-4 text-slate-300">{p.provider}</td>
+                        <td className="py-2.5 pr-4 font-mono text-slate-300">{p.customerMarketId || p.payerEmail || '—'}</td>
+                        <td className="py-2.5 pr-4 text-emerald-300">{p.status}</td>
+                        <td className="py-2.5 pr-4 text-right font-mono tabular-nums">{sym} {Number(p.amount).toFixed(2)}</td>
+                        <td className="py-2.5 text-slate-400 max-w-xs truncate">{p.rawStatusNote || '—'}</td>
+                      </tr>
+                    ))}
+                    {ledgerData.payments.length === 0 && (
+                      <tr><td colSpan={7} className="py-6 text-center text-slate-500">No payments recorded yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Complete Platform Ledger */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827] p-5">
+                <h3 className="text-sm font-bold text-white mb-3">Complete Platform Ledger ({ledgerData.ledgerEntries.length})</h3>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-4">Entry Ref</th>
+                      <th className="py-2 pr-4">Category</th>
+                      <th className="py-2 pr-4">Description</th>
+                      <th className="py-2 pr-4 text-right">Amount</th>
+                      <th className="py-2">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {ledgerData.ledgerEntries.map((l) => (
+                      <tr key={l.id}>
+                        <td className="py-2.5 pr-4 font-mono text-slate-300">{l.entryRef}</td>
+                        <td className="py-2.5 pr-4 text-violet-300">{l.category}</td>
+                        <td className="py-2.5 pr-4 text-slate-200">{l.description}</td>
+                        <td className={`py-2.5 pr-4 text-right font-mono font-bold tabular-nums ${l.direction === 'CREDIT' ? 'text-emerald-400' : 'text-rose-300'}`}>
+                          {l.direction === 'CREDIT' ? '+' : '-'}{sym} {Number(l.amount).toFixed(2)}
+                        </td>
+                        <td className="py-2.5 text-slate-500">{new Date(l.createdAt).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                    {ledgerData.ledgerEntries.length === 0 && (
+                      <tr><td colSpan={5} className="py-6 text-center text-slate-500">No ledger entries yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {tab === 'TRANSACTIONS' && (
+            <div className="space-y-4">
+              <div className="flex gap-2">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                  <input
+                    value={txQuery}
+                    onChange={(e) => setTxQuery(e.target.value)}
+                    placeholder="Search Order Ref, Customer Market ID, Delivery ID..."
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-9 pr-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <button onClick={() => void loadTab('TRANSACTIONS')} className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white">
+                  Search
+                </button>
+              </div>
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827]">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">Order Ref</th>
+                      <th className="px-4 py-3">Customer ID</th>
+                      <th className="px-4 py-3">Delivery Point</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Payment</th>
+                      <th className="px-4 py-3 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/80">
+                    {transactions.map((t) => (
+                      <tr key={String(t.id)} className="hover:bg-slate-800/40">
+                        <td className="px-4 py-3 font-mono text-white">{String(t.orderRef)}</td>
+                        <td className="px-4 py-3 font-mono text-slate-300">{String(t.customerMarketId)}</td>
+                        <td className="px-4 py-3 font-mono text-slate-400">{String(t.snapshotDeliveryCode || 'N/A')}</td>
+                        <td className="px-4 py-3 text-violet-300">{String(t.status)}</td>
+                        <td className="px-4 py-3 text-amber-300">{String(t.paymentStatus)}</td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums">{sym} {String(t.totalPayableAmount)}</td>
+                      </tr>
+                    ))}
+                    {transactions.length === 0 && (
+                      <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">No transactions found.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {tab === 'TRADERS' && (
+            <div className="space-y-3">
+              {traders.map((t) => (
+                <div key={t.id} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="font-mono text-xs text-violet-300">{t.marketId} · {t.verificationStatus} · Plan: {t.subscriptionStatus}</p>
+                    <h3 className="mt-1 text-base font-bold text-white">{t.businessName}</h3>
+                    <p className="text-xs text-slate-400">{t.businessAddress}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    {t.verificationStatus !== 'APPROVED' && (
+                      <button onClick={() => void reviewTrader(t.id, 'APPROVED')} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white">
+                        Approve + Start Trial
+                      </button>
+                    )}
+                    {t.verificationStatus === 'PENDING_VERIFICATION' && (
+                      <button onClick={() => void reviewTrader(t.id, 'REJECTED')} className="rounded-lg border border-red-500/40 bg-red-950/40 px-3.5 py-2 text-xs font-semibold text-red-200">
+                        Reject
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tab === 'SUBSCRIPTIONS' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">Trader Monthly Subscriptions &amp; Cash Approvals</h2>
+                  <p className="text-xs text-slate-400">
+                    Approve cash receipts logged by Collection Centres to automatically lift trader restrictions and unlock their shop for the next month.
+                  </p>
+                </div>
+                <button
+                  onClick={() => void loadTab('SUBSCRIPTIONS')}
+                  className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500"
+                >
+                  Refresh
+                </button>
+              </div>
+
+              {/* Pending & Recent Subscription Payments */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827] p-5">
+                <h3 className="text-sm font-bold text-white mb-3">
+                  Subscription Payments &amp; Pending Cash Confirmations ({subscriptionData.subscriptions.length})
+                </h3>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-4">Payment Ref</th>
+                      <th className="py-2 pr-4">Trader</th>
+                      <th className="py-2 pr-4">Method</th>
+                      <th className="py-2 pr-4">Status</th>
+                      <th className="py-2 pr-4 text-right">Amount</th>
+                      <th className="py-2 pr-4">Notes</th>
+                      <th className="py-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {subscriptionData.subscriptions.map((s) => (
+                      <tr key={s.id}>
+                        <td className="py-2.5 pr-4 font-mono text-white">{s.paymentRef}</td>
+                        <td className="py-2.5 pr-4">
+                          <span className="font-semibold text-white">{s.traderBusinessName}</span>
+                          <span className="ml-1.5 font-mono text-slate-400">{s.traderMarketId}</span>
+                        </td>
+                        <td className="py-2.5 pr-4 text-slate-300">{s.provider.replace(/_/g, ' ')}</td>
+                        <td className="py-2.5 pr-4">
+                          <span
+                            className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                              s.status === 'CONFIRMED'
+                                ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/30'
+                                : s.status === 'AWAITING_HEAD_ADMIN_APPROVAL'
+                                  ? 'bg-amber-950 text-amber-300 border border-amber-500/30'
+                                  : s.status === 'REJECTED'
+                                    ? 'bg-red-950 text-red-300 border border-red-500/30'
+                                    : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {s.status.replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-4 text-right font-mono font-bold text-white tabular-nums">
+                          {sym} {Number(s.amount).toFixed(2)}
+                        </td>
+                        <td className="py-2.5 pr-4 text-slate-400 max-w-xs truncate">{s.rawStatusNote || '—'}</td>
+                        <td className="py-2.5 text-right whitespace-nowrap">
+                          {s.status === 'AWAITING_HEAD_ADMIN_APPROVAL' ? (
+                            <div className="inline-flex gap-1.5">
+                              <button
+                                disabled={subDecisionBusy === s.id}
+                                onClick={() => void decideSubscription(s.id, 'APPROVE')}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                Approve &amp; Unlock
+                              </button>
+                              <button
+                                disabled={subDecisionBusy === s.id}
+                                onClick={() => void decideSubscription(s.id, 'REJECT')}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-red-200 hover:bg-red-900/50 disabled:opacity-50"
+                              >
+                                <XCircle className="h-3 w-3" />
+                                Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {subscriptionData.subscriptions.length === 0 && (
+                      <tr><td colSpan={7} className="py-6 text-center text-slate-500">No trader subscription payments logged yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Live Trader Subscription Status Matrix */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827] p-5">
+                <h3 className="text-sm font-bold text-white mb-3">All Traders — Subscription &amp; Grace Status ({subscriptionData.traders.length})</h3>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-4">Market ID</th>
+                      <th className="py-2 pr-4">Shop Name</th>
+                      <th className="py-2 pr-4">Phase</th>
+                      <th className="py-2 pr-4">Messaging</th>
+                      <th className="py-2 pr-4">Due / Trial Ends</th>
+                      <th className="py-2">Grace Ends</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {subscriptionData.traders.map((t) => {
+                      const st = t.subscriptionState;
+                      return (
+                        <tr key={t.id}>
+                          <td className="py-2.5 pr-4 font-mono text-violet-300">{t.marketId}</td>
+                          <td className="py-2.5 pr-4 font-semibold text-white">{t.businessName}</td>
+                          <td className="py-2.5 pr-4">
+                            <span
+                              className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                st?.isRestricted
+                                  ? 'bg-red-950 text-red-300 border border-red-500/30'
+                                  : st?.inGracePeriod
+                                    ? 'bg-amber-950 text-amber-300 border border-amber-500/30'
+                                    : st?.phase === 'TRIAL'
+                                      ? 'bg-blue-950 text-blue-300 border border-blue-500/30'
+                                      : 'bg-emerald-950 text-emerald-300 border border-emerald-500/30'
+                              }`}
+                            >
+                              {(st?.phase || t.subscriptionStatus).replace(/_/g, ' ')}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-4">
+                            {st?.isRestricted ? (
+                              <span className="text-rose-300 font-semibold">Paused</span>
+                            ) : (
+                              <span className="text-emerald-300">Open</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-4 text-slate-300">
+                            {st?.dueAt ? new Date(st.dueAt).toLocaleDateString() : '—'}
+                          </td>
+                          <td className="py-2.5 text-slate-400">
+                            {st?.graceEndsAt ? new Date(st.graceEndsAt).toLocaleDateString() : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {subscriptionData.traders.length === 0 && (
+                      <tr><td colSpan={6} className="py-6 text-center text-slate-500">No traders registered yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {tab === 'SPONSORS' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <form onSubmit={createSponsorAd} className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3 h-fit">
+                <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                  <Radio className="h-4 w-4 text-rose-400" />
+                  Publish Live Sponsor Ad
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Real sponsor campaigns published here appear immediately in the Live Sponsor spotlight on the Dwadie landing page.
+                </p>
+                <input required value={adSponsorName} onChange={(e) => setAdSponsorName(e.target.value)} placeholder="Sponsor Brand Name" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <input required value={adTitle} onChange={(e) => setAdTitle(e.target.value)} placeholder="Campaign Headline" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <textarea rows={2} value={adSubtitle} onChange={(e) => setAdSubtitle(e.target.value)} placeholder="Short promotional message..." className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <div className="grid grid-cols-2 gap-2">
+                  <input value={adBadgeLabel} onChange={(e) => setAdBadgeLabel(e.target.value)} placeholder="Badge (e.g., Live Sponsor)" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                  <input type="number" min={0} max={100} value={adPriority} onChange={(e) => setAdPriority(Number(e.target.value))} placeholder="Priority (0-100)" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                </div>
+                <input value={adImageUrl} onChange={(e) => setAdImageUrl(e.target.value)} placeholder="Banner Image URL (https://... or /images/...)" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <div className="grid grid-cols-2 gap-2">
+                  <input value={adCtaLabel} onChange={(e) => setAdCtaLabel(e.target.value)} placeholder="CTA Button Label" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                  <input value={adTargetUrl} onChange={(e) => setAdTargetUrl(e.target.value)} placeholder="Target URL (https://... or /path)" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                </div>
+                <div className="flex items-center gap-6 text-xs text-slate-300 pt-1">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={adIsLive} onChange={(e) => setAdIsLive(e.target.checked)} className="accent-rose-500" />
+                    Show LIVE badge
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={adActive} onChange={(e) => setAdActive(e.target.checked)} className="accent-emerald-500" />
+                    Active on landing page
+                  </label>
+                </div>
+                <button disabled={adBusy} type="submit" className="w-full rounded-lg bg-violet-600 py-2.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-60">
+                  {adBusy ? 'Publishing...' : 'Publish Sponsor Ad'}
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 space-y-3">
+                <h3 className="text-sm font-bold text-white">Published Sponsor Campaigns ({sponsorAds.length})</h3>
+                {sponsorAds.length === 0 ? (
+                  <div className="rounded-2xl border border-slate-800 bg-[#111827] p-10 text-center text-xs text-slate-400">
+                    No live sponsor ads published yet. The landing page honestly shows an open sponsor slot until you add a real sponsor campaign.
+                  </div>
+                ) : (
+                  sponsorAds.map((ad) => (
+                    <div key={ad.id} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="flex gap-4 min-w-0">
+                        {ad.imageUrl && (
+                          <img src={ad.imageUrl} alt={ad.sponsorName} referrerPolicy="no-referrer" className="h-16 w-24 rounded-lg object-cover shrink-0 border border-slate-700" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-mono text-violet-300">
+                            {ad.sponsorName} · Priority {ad.priority} · {ad.isLive ? 'LIVE' : 'Standard'} · {ad.active ? 'Active' : 'Paused'}
+                          </p>
+                          <h4 className="mt-0.5 text-sm font-bold text-white">{ad.title}</h4>
+                          {ad.subtitle && <p className="mt-1 text-xs text-slate-400 line-clamp-2">{ad.subtitle}</p>}
+                          {ad.targetUrl && <p className="mt-1 text-[11px] font-mono text-teal-300 truncate">{ad.targetUrl}</p>}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2 shrink-0">
+                        <button
+                          onClick={() => void toggleSponsorAd(ad, { active: !ad.active })}
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800"
+                        >
+                          {ad.active ? 'Pause' : 'Activate'}
+                        </button>
+                        <button
+                          onClick={() => void toggleSponsorAd(ad, { isLive: !ad.isLive })}
+                          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-900/50"
+                        >
+                          {ad.isLive ? 'Set Standard' : 'Mark Live'}
+                        </button>
+                        <button
+                          onClick={() => void deleteSponsorAd(ad)}
+                          title="Delete sponsor ad"
+                          className="rounded-lg border border-slate-700 p-1.5 text-slate-400 hover:text-rose-400 hover:border-rose-500/40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'LOCATIONS' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <form onSubmit={createCountry} className="lg:col-span-4 rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3 h-fit">
+                <h2 className="font-display text-base font-bold text-white">Add Country</h2>
+                <input required value={locCountryName} onChange={(e) => setLocCountryName(e.target.value)} placeholder="Country Name (e.g., Nigeria)" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <input required maxLength={4} value={locCountryCode} onChange={(e) => setLocCountryCode(e.target.value)} placeholder="Code (e.g., NG)" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-mono text-white" />
+                <button type="submit" className="w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white">Add Country</button>
+              </form>
+              <div className="lg:col-span-8 rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3">
+                <h2 className="font-display text-base font-bold text-white">Active Location Hierarchy</h2>
+                <p className="text-xs text-slate-400">
+                  Countries: {tree?.countries.length ?? 0} · Regions: {tree?.regions.length ?? 0} · Cities: {tree?.cities.length ?? 0} · Areas: {tree?.areas.length ?? 0}
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(tree?.areas ?? []).map((a) => (
+                    <div key={a.id} className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs">
+                      <span className="font-semibold text-white">{a.name}</span>
+                      <span className="mx-1.5 text-slate-600">·</span>
+                      <span className="font-mono text-slate-400">{a.serviceZone}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'FACILITIES' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <form onSubmit={createFacility} className="lg:col-span-4 rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3 h-fit">
+                <h2 className="font-display text-base font-bold text-white">Create Facility</h2>
+                <select value={facKind} onChange={(e) => setFacKind(e.target.value as 'collection' | 'delivery')} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+                  <option value="collection">Collection Centre (COL-...)</option>
+                  <option value="delivery">Delivery Point (DLV-...)</option>
+                </select>
+                <input required value={facName} onChange={(e) => setFacName(e.target.value)} placeholder="Facility name" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <select required value={facAreaId} onChange={(e) => setFacAreaId(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+                  {(tree?.areas ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+                <input required value={facAddress} onChange={(e) => setFacAddress(e.target.value)} placeholder="Street address" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <button type="submit" className="w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white">Create Facility</button>
+              </form>
+              <div className="lg:col-span-8 space-y-4">
+                <div className="rounded-2xl border border-slate-800 bg-[#111827] p-5">
+                  <h3 className="text-sm font-bold text-white mb-3">Collection Centres ({facilities.collectionCentres.length})</h3>
+                  <div className="space-y-2 text-xs">
+                    {facilities.collectionCentres.map((c) => (
+                      <div key={c.id} className="flex justify-between rounded-lg bg-slate-900/70 px-3 py-2">
+                        <span><strong>{c.name}</strong> — {c.streetAddress}</span>
+                        <span className="font-mono text-violet-300">{c.collectionCode}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-800 bg-[#111827] p-5">
+                  <h3 className="text-sm font-bold text-white mb-3">Delivery Points ({facilities.deliveryPoints.length})</h3>
+                  <div className="space-y-2 text-xs">
+                    {facilities.deliveryPoints.map((d) => (
+                      <div key={d.id} className="flex justify-between rounded-lg bg-slate-900/70 px-3 py-2">
+                        <span><strong>{d.name}</strong> — {d.streetAddress}</span>
+                        <span className="font-mono text-teal-300">{d.deliveryCode}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'STAFF' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <form onSubmit={createStaff} className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3 h-fit">
+                <h2 className="font-display text-base font-bold text-white">Provision Admin Staff Account</h2>
+                <p className="text-xs text-slate-400">
+                  Collection &amp; Delivery admins share the single login URL <span className="font-mono text-teal-300">/ops/login</span>. Head Admins use <span className="font-mono text-violet-300">/admin/login</span>.
+                </p>
+                <input required value={staffName} onChange={(e) => setStaffName(e.target.value)} placeholder="Staff Full Name" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <input required type="email" value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} placeholder="staff@yourdomain.com" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <input required minLength={8} type="password" value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} placeholder="Initial password (min 8 chars)" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <select value={staffRole} onChange={(e) => { setStaffRole(e.target.value as typeof staffRole); setStaffFacilityId(''); }} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+                  <option value="COLLECTION_POINT_ADMIN">Collection Point Admin (/ops/login)</option>
+                  <option value="DELIVERY_POINT_ADMIN">Delivery Point Admin (/ops/login)</option>
+                  <option value="MAIN_HEAD_ADMIN">Main Head Admin (/admin/login)</option>
+                </select>
+                {staffRole !== 'MAIN_HEAD_ADMIN' && (
+                  <select required value={staffFacilityId} onChange={(e) => setStaffFacilityId(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+                    <option value="">Assign facility...</option>
+                    {(staffRole === 'COLLECTION_POINT_ADMIN' ? facilities.collectionCentres : facilities.deliveryPoints).map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name} ({f.collectionCode || f.deliveryCode})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button type="submit" className="w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white">Create Staff Account</button>
+              </form>
+              <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-2">
+                <h3 className="text-sm font-bold text-white mb-3">Admin Staff Directory ({staff.length})</h3>
+                {staff.map((st) => (
+                  <div key={st.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-900/70 px-3 py-2.5 text-xs">
+                    <div>
+                      <p className="font-semibold text-white">{st.fullName} · {st.email}</p>
+                      <p className="font-mono text-slate-400">{st.staffCode} · {st.adminRole}</p>
+                    </div>
+                    <span className="font-mono text-[11px] text-violet-300">
+                      {st.adminRole === 'MAIN_HEAD_ADMIN' ? '/admin/login' : '/ops/login'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === 'FLEET' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <form onSubmit={createVehicle} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3">
+                <h2 className="font-display text-base font-bold text-white">Register Company Vehicle ({fleet.vehicles.length})</h2>
+                <div className="flex gap-2">
+                  <input required value={vehPlate} onChange={(e) => setVehPlate(e.target.value)} placeholder="Plate (e.g., GT-1234-26)" className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                  <select value={vehType} onChange={(e) => setVehType(e.target.value as typeof vehType)} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+                    <option value="MOTORCYCLE">Motorcycle</option>
+                    <option value="CAR">Car</option>
+                    <option value="PICKUP">Pickup Truck</option>
+                    <option value="VAN">Van</option>
+                  </select>
+                  <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white">Add</button>
+                </div>
+                <div className="space-y-2 text-xs">
+                  {fleet.vehicles.map((v) => (
+                    <div key={String(v.id)} className="flex justify-between rounded-lg bg-slate-900/60 px-3 py-2">
+                      <span>{String(v.plateNumber)} · {String(v.vehicleType)}</span>
+                      <span className="font-mono text-slate-400">{String(v.vehicleCode)} · {String(v.status)}</span>
+                    </div>
+                  ))}
+                </div>
+              </form>
+
+              <form onSubmit={createDriver} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3">
+                <h2 className="font-display text-base font-bold text-white">Register Rider / Driver ({fleet.drivers.length})</h2>
+                <input required value={drvName} onChange={(e) => setDrvName(e.target.value)} placeholder="Full name" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                <div className="flex gap-2">
+                  <input required value={drvPhone} onChange={(e) => setDrvPhone(e.target.value)} placeholder="Phone" className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                  <input required value={drvLicence} onChange={(e) => setDrvLicence(e.target.value)} placeholder="Licence #" className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                  <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white">Add</button>
+                </div>
+                <div className="space-y-2 text-xs">
+                  {fleet.drivers.map((d) => (
+                    <div key={String(d.id)} className="flex justify-between rounded-lg bg-slate-900/60 px-3 py-2">
+                      <span>{String(d.fullName)} · {String(d.phone)}</span>
+                      <span className="font-mono text-slate-400">{String(d.staffCode)} · {String(d.availability)}</span>
+                    </div>
+                  ))}
+                </div>
+              </form>
+            </div>
+          )}
+
+          {tab === 'DISPUTES' && (
+            <div className="space-y-3">
+              {disputesList.length === 0 ? (
+                <p className="text-sm text-slate-400">No disputes filed.</p>
+              ) : (
+                disputesList.map((d) => (
+                  <div key={String(d.id)} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 text-xs">
+                    <p className="font-mono text-violet-300">{String(d.disputeRef)} · {String(d.category)} · {String(d.status)}</p>
+                    <p className="mt-1 text-slate-200">{String(d.description)}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {tab === 'SETTINGS' && (
+            <form onSubmit={saveSettings} className="max-w-3xl rounded-2xl border border-slate-800 bg-[#111827] p-6 space-y-4">
+              <h2 className="font-display text-lg font-bold text-white">Configurable Business Rules &amp; Branding</h2>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 text-xs">
+                <div>
+                  <label className="mb-1 block text-slate-400">Brand Name</label>
+                  <input value={settingsDraft.brandName ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, brandName: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Tagline</label>
+                  <input value={settingsDraft.tagline ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, tagline: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">One-Time Customer Activation Fee ({sym})</label>
+                  <input type="number" step="0.01" value={settingsDraft.customerActivationFee ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, customerActivationFee: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Trader Monthly Subscription ({sym})</label>
+                  <input type="number" step="0.01" value={settingsDraft.traderSubscriptionFee ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, traderSubscriptionFee: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Trader Free Trial (Days)</label>
+                  <input type="number" value={settingsDraft.traderTrialDays ?? 7} onChange={(e) => setSettingsDraft({ ...settingsDraft, traderTrialDays: Number(e.target.value) })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Trader Encounter Fee per Paid Order ({sym})</label>
+                  <input type="number" step="0.01" value={settingsDraft.traderOrderFee ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, traderOrderFee: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Monthly Reminder Day (1–31, e.g., 29)</label>
+                  <input type="number" min={1} max={31} value={settingsDraft.billingDayOfMonth ?? 29} onChange={(e) => setSettingsDraft({ ...settingsDraft, billingDayOfMonth: Number(e.target.value) })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Grace Period After Due Date (Days)</label>
+                  <input type="number" min={0} max={30} value={settingsDraft.gracePeriodDays ?? 3} onChange={(e) => setSettingsDraft({ ...settingsDraft, gracePeriodDays: Number(e.target.value) })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Customer Referral Reward ({sym})</label>
+                  <input type="number" step="0.01" value={settingsDraft.customerReferralReward ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, customerReferralReward: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Trader Referral Reward ({sym})</label>
+                  <input type="number" step="0.01" value={settingsDraft.traderReferralReward ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, traderReferralReward: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                </div>
+              </div>
+              <button type="submit" className="rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-500">
+                Save Platform Settings
+              </button>
+            </form>
+          )}
+
+          {tab === 'AUDIT' && (
+            <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827]">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-800 text-slate-400">
+                  <tr>
+                    <th className="px-4 py-3">Timestamp</th>
+                    <th className="px-4 py-3">Action</th>
+                    <th className="px-4 py-3">Actor &amp; Role</th>
+                    <th className="px-4 py-3">Entity</th>
+                    <th className="px-4 py-3">Facility</th>
+                    <th className="px-4 py-3">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {auditList.map((e) => (
+                    <tr key={String(e.id)}>
+                      <td className="px-4 py-2.5 font-mono text-slate-400 whitespace-nowrap">{new Date(String(e.createdAt)).toLocaleString()}</td>
+                      <td className="px-4 py-2.5 text-white font-medium">{String(e.action)}</td>
+                      <td className="px-4 py-2.5">
+                        <span className="text-violet-300">{String(e.actorRole)}</span>
+                        {e.actorEmail ? <span className="block text-slate-400 text-[11px]">{String(e.actorEmail)}</span> : null}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-slate-300">{String(e.entityId || '—')}</td>
+                      <td className="px-4 py-2.5 font-mono text-teal-300">{String(e.facilityCode || '—')}</td>
+                      <td className="px-4 py-2.5 text-slate-400 max-w-xs truncate">{String(e.reason || (e.newValue ? JSON.stringify(e.newValue) : '—'))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

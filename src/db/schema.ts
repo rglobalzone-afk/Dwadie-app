@@ -1,0 +1,653 @@
+import {
+  pgTable,
+  uuid,
+  text,
+  integer,
+  numeric,
+  boolean,
+  timestamp,
+  jsonb,
+  doublePrecision,
+  uniqueIndex,
+  index,
+} from 'drizzle-orm/pg-core';
+
+// ── 1. Platform Configuration & Branding ─────────────────────────────────────
+export const platformSettings = pgTable('platform_settings', {
+  id: integer('id').primaryKey().default(1),
+  brandName: text('brand_name').notNull().default('Dwadie'),
+  tagline: text('tagline').notNull().default('Trade. Connect. Discover.'),
+  currencyCode: text('currency_code').notNull().default('GHS'),
+  currencySymbol: text('currency_symbol').notNull().default('GH₵'),
+  customerActivationFee: numeric('customer_activation_fee', { precision: 10, scale: 2 }).notNull().default('5.00'),
+  traderSubscriptionFee: numeric('trader_subscription_fee', { precision: 10, scale: 2 }).notNull().default('50.00'),
+  traderTrialDays: integer('trader_trial_days').notNull().default(7),
+  traderOrderFee: numeric('trader_order_fee', { precision: 10, scale: 2 }).notNull().default('3.00'),
+  customerReferralReward: numeric('customer_referral_reward', { precision: 10, scale: 2 }).notNull().default('2.00'),
+  traderReferralReward: numeric('trader_referral_reward', { precision: 10, scale: 2 }).notNull().default('10.00'),
+  billingDayOfMonth: integer('billing_day_of_month').notNull().default(29),
+  gracePeriodDays: integer('grace_period_days').notNull().default(3),
+  weightDiscrepancyTolerancePct: numeric('weight_discrepancy_tolerance_pct', { precision: 5, scale: 2 }).notNull().default('5.00'),
+  maxLiveSpeakers: integer('max_live_speakers').notNull().default(4),
+  maxLiveParticipants: integer('max_live_participants').notNull().default(500),
+  maxWaitingRequests: integer('max_waiting_requests').notNull().default(25),
+  purchaseRequestExpiryMinutes: integer('purchase_request_expiry_minutes').notNull().default(15),
+  standardMaxWaitMinutes: integer('standard_max_wait_minutes').notNull().default(180),
+  standardMinLoadPct: integer('standard_min_load_pct').notNull().default(60),
+  standardDispatchCutoff: text('standard_dispatch_cutoff').notNull().default('17:00'),
+  premiumDispatchTargetMinutes: integer('premium_dispatch_target_minutes').notNull().default(45),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ── 2. Dynamic Location Hierarchy (No hard-coded frontend locations) ─────────
+export const countries = pgTable('countries', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  code: text('code').notNull().unique(), // e.g., GH
+  name: text('name').notNull(),
+  currencyCode: text('currency_code').notNull().default('GHS'),
+  phonePrefix: text('phone_prefix').notNull().default('+233'),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const regions = pgTable('regions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  countryId: uuid('country_id').notNull().references(() => countries.id),
+  code: text('code').notNull(), // e.g., GA
+  name: text('name').notNull(),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => [uniqueIndex('regions_country_code_idx').on(t.countryId, t.code)]);
+
+export const cities = pgTable('cities', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  regionId: uuid('region_id').notNull().references(() => regions.id),
+  code: text('code').notNull(), // e.g., ACC
+  name: text('name').notNull(),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => [uniqueIndex('cities_region_code_idx').on(t.regionId, t.code)]);
+
+export const areas = pgTable('areas', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  cityId: uuid('city_id').notNull().references(() => cities.id),
+  code: text('code').notNull(), // e.g., OSU
+  name: text('name').notNull(),
+  serviceZone: text('service_zone').notNull().default('ZONE-A'),
+  deliveryPointEnabled: boolean('delivery_point_enabled').notNull().default(true),
+  homeDeliveryEnabled: boolean('home_delivery_enabled').notNull().default(true),
+  premiumDeliveryEnabled: boolean('premium_delivery_enabled').notNull().default(true),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => [uniqueIndex('areas_city_code_idx').on(t.cityId, t.code)]);
+
+// ── 3. Collection Centres & Delivery Points ──────────────────────────────────
+export const collectionCentres = pgTable('collection_centres', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  collectionCode: text('collection_code').notNull().unique(), // e.g., COL-GH-ACC-TUDU-001
+  name: text('name').notNull(),
+  countryId: uuid('country_id').notNull().references(() => countries.id),
+  regionId: uuid('region_id').notNull().references(() => regions.id),
+  cityId: uuid('city_id').notNull().references(() => cities.id),
+  areaId: uuid('area_id').notNull().references(() => areas.id),
+  streetAddress: text('street_address').notNull(),
+  gpsLat: doublePrecision('gps_lat'),
+  gpsLng: doublePrecision('gps_lng'),
+  operatingHours: text('operating_hours').notNull().default('07:00 - 19:00'),
+  coverageAreaIds: jsonb('coverage_area_ids').$type<string[]>().notNull().default([]),
+  capacityUnits: integer('capacity_units').notNull().default(500),
+  currentLoadUnits: integer('current_load_units').notNull().default(0),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const deliveryPoints = pgTable('delivery_points', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  deliveryCode: text('delivery_code').notNull().unique(), // e.g., DLV-GH-ACC-OSU-001
+  name: text('name').notNull(),
+  countryId: uuid('country_id').notNull().references(() => countries.id),
+  regionId: uuid('region_id').notNull().references(() => regions.id),
+  cityId: uuid('city_id').notNull().references(() => cities.id),
+  areaId: uuid('area_id').notNull().references(() => areas.id),
+  streetAddress: text('street_address').notNull(),
+  pickupInstructions: text('pickup_instructions').notNull().default('Present your pickup PIN and Market ID to staff.'),
+  gpsLat: doublePrecision('gps_lat'),
+  gpsLng: doublePrecision('gps_lng'),
+  operatingHours: text('operating_hours').notNull().default('08:00 - 20:00'),
+  coverageAreaIds: jsonb('coverage_area_ids').$type<string[]>().notNull().default([]),
+  capacityUnits: integer('capacity_units').notNull().default(400),
+  currentLoadUnits: integer('current_load_units').notNull().default(0),
+  cashCollectionEnabled: boolean('cash_collection_enabled').notNull().default(false),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ── 4. Delivery Pricing Rules ────────────────────────────────────────────────
+export const deliveryPricingRules = pgTable('delivery_pricing_rules', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: text('name').notNull(),
+  countryId: uuid('country_id').notNull().references(() => countries.id),
+  cityId: uuid('city_id').references(() => cities.id),
+  areaId: uuid('area_id').references(() => areas.id),
+  deliveryMethod: text('delivery_method').notNull(), // DELIVERY_POINT | HOME_DELIVERY
+  serviceLevel: text('service_level').notNull(), // STANDARD | PREMIUM
+  baseFee: numeric('base_fee', { precision: 10, scale: 2 }).notNull(),
+  perKgFee: numeric('per_kg_fee', { precision: 10, scale: 2 }).notNull().default('1.50'),
+  sizeSurcharge: numeric('size_surcharge', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  promoFreeActive: boolean('promo_free_active').notNull().default(false),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ── 5. Users & Exactly Three Admin Roles ─────────────────────────────────────
+export const users = pgTable('users', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  firebaseUid: text('firebase_uid').unique(),
+  email: text('email').notNull().unique(),
+  phone: text('phone'),
+  fullName: text('full_name').notNull(),
+  avatarUrl: text('avatar_url'),
+  // Roles: CUSTOMER | TRADER | MAIN_HEAD_ADMIN | COLLECTION_POINT_ADMIN | DELIVERY_POINT_ADMIN
+  role: text('role').notNull().default('CUSTOMER'),
+  status: text('status').notNull().default('ACTIVE'), // ACTIVE | SUSPENDED | PENDING
+  passwordHash: text('password_hash'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// Dedicated admin account directory with strict facility binding
+export const adminAccounts = pgTable('admin_accounts', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().unique().references(() => users.id),
+  staffCode: text('staff_code').notNull().unique(), // e.g., STF-HEAD-001, STF-COL-001, STF-DLV-001
+  adminRole: text('admin_role').notNull(), // MAIN_HEAD_ADMIN | COLLECTION_POINT_ADMIN | DELIVERY_POINT_ADMIN
+  assignedFacilityType: text('assigned_facility_type'), // null | COLLECTION_CENTRE | DELIVERY_POINT
+  assignedFacilityId: uuid('assigned_facility_id'), // references collectionCentres.id or deliveryPoints.id
+  mfaRequired: boolean('mfa_required').notNull().default(true),
+  mfaEnabled: boolean('mfa_enabled').notNull().default(false),
+  lastLoginAt: timestamp('last_login_at'),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// Immutable ID sequence counter table so Market IDs are never duplicated or reused
+export const idSequences = pgTable('id_sequences', {
+  key: text('key').primaryKey(),
+  currentValue: integer('current_value').notNull().default(0),
+});
+
+// ── 6. Customer Profiles ─────────────────────────────────────────────────────
+export const customerProfiles = pgTable('customer_profiles', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().unique().references(() => users.id),
+  marketId: text('market_id').notNull().unique(), // Permanent, never changes on relocation: CN-001-03-AN
+  countryId: uuid('country_id').references(() => countries.id),
+  regionId: uuid('region_id').references(() => regions.id),
+  cityId: uuid('city_id').references(() => cities.id),
+  areaId: uuid('area_id').references(() => areas.id),
+  streetAddress: text('street_address').default(''),
+  gpsLat: doublePrecision('gps_lat'),
+  gpsLng: doublePrecision('gps_lng'),
+  defaultDeliveryPointId: uuid('default_delivery_point_id').references(() => deliveryPoints.id),
+  locationCovered: boolean('location_covered').notNull().default(true),
+  isActivated: boolean('is_activated').notNull().default(false),
+  activationPaidAt: timestamp('activation_paid_at'),
+  referralCode: text('referral_code').notNull().unique(),
+  referredByCustomerId: uuid('referred_by_customer_id'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ── 7. Categories ────────────────────────────────────────────────────────────
+export const categories = pgTable('categories', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  description: text('description').default(''),
+  iconKey: text('icon_key').notNull().default('package'),
+  subcategories: jsonb('subcategories').$type<string[]>().notNull().default([]),
+  sortOrder: integer('sort_order').notNull().default(0),
+  active: boolean('active').notNull().default(true),
+});
+
+// ── 8. Trader Profiles ───────────────────────────────────────────────────────
+export const traderProfiles = pgTable('trader_profiles', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().unique().references(() => users.id),
+  marketId: text('market_id').notNull().unique(), // Permanent: TR-001-01-AG
+  businessName: text('business_name').notNull(),
+  description: text('description').default(''),
+  logoUrl: text('logo_url'),
+  bannerUrl: text('banner_url'),
+  categoryId: uuid('category_id').references(() => categories.id),
+  countryId: uuid('country_id').references(() => countries.id),
+  regionId: uuid('region_id').references(() => regions.id),
+  cityId: uuid('city_id').references(() => cities.id),
+  areaId: uuid('area_id').references(() => areas.id),
+  businessAddress: text('business_address').notNull().default(''),
+  operatingHours: text('operating_hours').notNull().default('07:00 - 18:00'),
+  idDocumentRef: text('id_document_ref'),
+  businessRegRef: text('business_reg_ref'),
+  // PENDING_VERIFICATION | APPROVED | REJECTED | SUSPENDED
+  verificationStatus: text('verification_status').notNull().default('PENDING_VERIFICATION'),
+  rejectionReason: text('rejection_reason'),
+  // PENDING | TRIAL | ACTIVE | PAYMENT_PENDING | OVERDUE | GRACE_PERIOD | SUSPENDED | CANCELLED | EXPIRED
+  subscriptionStatus: text('subscription_status').notNull().default('PENDING'),
+  trialEndsAt: timestamp('trial_ends_at'),
+  subscriptionRenewsAt: timestamp('subscription_renews_at'),
+  ratingAvg: numeric('rating_avg', { precision: 3, scale: 2 }).notNull().default('0.00'),
+  completedSalesCount: integer('completed_sales_count').notNull().default(0),
+  isOnline: boolean('is_online').notNull().default(false),
+  isLive: boolean('is_live').notNull().default(false),
+  referralCode: text('referral_code').notNull().unique(),
+  referredByTraderId: uuid('referred_by_trader_id'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const traderFollows = pgTable('trader_follows', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  customerId: uuid('customer_id').notNull().references(() => customerProfiles.id),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => [uniqueIndex('trader_follows_unique_idx').on(t.customerId, t.traderId)]);
+
+// ── 9. Products & Inventory ──────────────────────────────────────────────────
+export const products = pgTable('products', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  categoryId: uuid('category_id').references(() => categories.id),
+  subcategory: text('subcategory'),
+  name: text('name').notNull(),
+  description: text('description').default(''),
+  images: jsonb('images').$type<string[]>().notNull().default([]),
+  price: numeric('price', { precision: 10, scale: 2 }).notNull(),
+  unit: text('unit').notNull().default('basket'), // kg | g | bag | crate | basket | piece | bundle
+  weightKg: numeric('weight_kg', { precision: 8, scale: 2 }).notNull().default('1.00'),
+  packageSize: text('package_size').default('Standard'),
+  condition: text('condition').default('Fresh'),
+  variations: jsonb('variations').$type<string[]>().notNull().default([]),
+  stockQty: integer('stock_qty').notNull().default(0),
+  reservedQty: integer('reserved_qty').notNull().default(0),
+  available: boolean('available').notNull().default(true),
+  isPopular: boolean('is_popular').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ── 10. Live Video Shopping Rooms ────────────────────────────────────────────
+export const liveSessions = pgTable('live_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  title: text('title').notNull(),
+  announcement: text('announcement').default(''),
+  provider: text('provider').notNull().default('SIGNALING_ONLY'), // LIVEKIT | SIGNALING_ONLY
+  roomName: text('room_name').notNull().unique(),
+  activeProductId: uuid('active_product_id').references(() => products.id),
+  status: text('status').notNull().default('LIVE'), // SCHEDULED | LIVE | PAUSED | ENDED
+  viewerCount: integer('viewer_count').notNull().default(0),
+  startedAt: timestamp('started_at').defaultNow(),
+  endedAt: timestamp('ended_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const liveParticipants = pgTable('live_participants', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sessionId: uuid('session_id').notNull().references(() => liveSessions.id),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  marketId: text('market_id'),
+  displayName: text('display_name').notNull(),
+  role: text('role').notNull().default('VIEWER'), // HOST | VIEWER | SPEAKER
+  handRaised: boolean('hand_raised').notNull().default(false),
+  speakRequested: boolean('speak_requested').notNull().default(false),
+  videoRequested: boolean('video_requested').notNull().default(false),
+  bargainRequested: boolean('bargain_requested').notNull().default(false),
+  canSpeak: boolean('can_speak').notNull().default(false),
+  canVideo: boolean('can_video').notNull().default(false),
+  isMuted: boolean('is_muted').notNull().default(true),
+  isBlocked: boolean('is_blocked').notNull().default(false),
+  joinedAt: timestamp('joined_at').defaultNow().notNull(),
+  leftAt: timestamp('left_at'),
+}, (t) => [uniqueIndex('live_participants_session_user_idx').on(t.sessionId, t.userId)]);
+
+export const liveMessages = pgTable('live_messages', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sessionId: uuid('session_id').notNull().references(() => liveSessions.id),
+  senderUserId: uuid('sender_user_id').notNull().references(() => users.id),
+  senderName: text('sender_name').notNull(),
+  senderRole: text('sender_role').notNull(), // TRADER | CUSTOMER
+  senderMarketId: text('sender_market_id'),
+  kind: text('kind').notNull().default('CHAT'), // CHAT | QUESTION | BARGAIN_OFFER | ANNOUNCEMENT | REACTION
+  body: text('body').notNull(),
+  isPrivateToHost: boolean('is_private_to_host').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ── 11. Purchase Requests (Trader → Customer Approval) ───────────────────────
+export const purchaseRequests = pgTable('purchase_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  requestRef: text('request_ref').notNull().unique(),
+  sessionId: uuid('session_id').references(() => liveSessions.id),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  customerId: uuid('customer_id').notNull().references(() => customerProfiles.id),
+  customerMarketId: text('customer_market_id').notNull(),
+  traderMarketId: text('trader_market_id').notNull(),
+  productId: uuid('product_id').notNull().references(() => products.id),
+  productName: text('product_name').notNull(),
+  quantity: integer('quantity').notNull(),
+  unit: text('unit').notNull(),
+  declaredWeightKg: numeric('declared_weight_kg', { precision: 8, scale: 2 }).notNull().default('1.00'),
+  agreedUnitPrice: numeric('agreed_unit_price', { precision: 10, scale: 2 }).notNull(),
+  discountAmount: numeric('discount_amount', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  notes: text('notes').default(''),
+  status: text('status').notNull().default('AWAITING_CUSTOMER_APPROVAL'), // AWAITING_CUSTOMER_APPROVAL | ACCEPTED | REJECTED | EXPIRED | CLARIFICATION_REQUESTED
+  idempotencyKey: text('idempotency_key').unique(),
+  expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ── 12. Parent Orders & Trader Sub-Orders (Immutable Location Snapshots) ────
+export const parentOrders = pgTable('parent_orders', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  orderRef: text('order_ref').notNull().unique(), // e.g., ORD-2026-0001
+  customerId: uuid('customer_id').notNull().references(() => customerProfiles.id),
+  customerMarketId: text('customer_market_id').notNull(),
+  deliveryMethod: text('delivery_method').notNull(), // DELIVERY_POINT | HOME_DELIVERY
+  serviceLevel: text('service_level').notNull(), // STANDARD | PREMIUM
+  // Historical snapshot — MUST NEVER change if customer later relocates!
+  snapshotCountryName: text('snapshot_country_name').notNull(),
+  snapshotRegionName: text('snapshot_region_name').notNull(),
+  snapshotCityName: text('snapshot_city_name').notNull(),
+  snapshotAreaName: text('snapshot_area_name').notNull(),
+  snapshotStreetAddress: text('snapshot_street_address').notNull().default(''),
+  snapshotDeliveryPointId: uuid('snapshot_delivery_point_id').references(() => deliveryPoints.id),
+  snapshotDeliveryCode: text('snapshot_delivery_code'),
+  snapshotDeliveryPointName: text('snapshot_delivery_point_name'),
+  snapshotDeliveryPointAddress: text('snapshot_delivery_point_address'),
+  pickupPinHash: text('pickup_pin_hash').notNull(),
+  pickupPinPreview: text('pickup_pin_preview').notNull(), // Visible only to owning customer
+  subtotalAmount: numeric('subtotal_amount', { precision: 10, scale: 2 }).notNull(),
+  deliveryFeeAmount: numeric('delivery_fee_amount', { precision: 10, scale: 2 }).notNull(),
+  activationFeeAmount: numeric('activation_fee_amount', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  totalPayableAmount: numeric('total_payable_amount', { precision: 10, scale: 2 }).notNull(),
+  pricingRuleSnapshot: jsonb('pricing_rule_snapshot').$type<Record<string, unknown>>(),
+  status: text('status').notNull().default('AWAITING_PAYMENT'),
+  paymentStatus: text('payment_status').notNull().default('UNPAID'), // UNPAID | PROCESSING | CONFIRMED | AWAITING_PROVIDER_CONFIG | FAILED | REFUNDED
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const traderSubOrders = pgTable('trader_sub_orders', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  subOrderRef: text('sub_order_ref').notNull().unique(), // e.g., SUB-2026-0001-A
+  parentOrderId: uuid('parent_order_id').notNull().references(() => parentOrders.id),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  traderMarketId: text('trader_market_id').notNull(),
+  customerMarketId: text('customer_market_id').notNull(),
+  purchaseRequestId: uuid('purchase_request_id').references(() => purchaseRequests.id),
+  assignedCollectionCentreId: uuid('assigned_collection_centre_id').references(() => collectionCentres.id),
+  snapshotCollectionCode: text('snapshot_collection_code'),
+  snapshotCollectionName: text('snapshot_collection_name'),
+  snapshotCollectionAddress: text('snapshot_collection_address'),
+  needsAdminIntervention: boolean('needs_admin_intervention').notNull().default(false),
+  grossAmount: numeric('gross_amount', { precision: 10, scale: 2 }).notNull(),
+  platformOrderFee: numeric('platform_order_fee', { precision: 10, scale: 2 }).notNull().default('3.00'),
+  netTraderEarnings: numeric('net_trader_earnings', { precision: 10, scale: 2 }).notNull(),
+  // Earnings lifecycle: SALE_RECORDED | AWAITING_TRADER_DELIVERY | AWAITING_INSPECTION | INSPECTION_PASSED | DISCREPANCY_UNDER_REVIEW | VERIFIED_EARNINGS | SETTLEMENT_PENDING | PAID
+  earningsStatus: text('earnings_status').notNull().default('SALE_RECORDED'),
+  status: text('status').notNull().default('AWAITING_PAYMENT'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (t) => [index('trader_sub_orders_parent_idx').on(t.parentOrderId), index('trader_sub_orders_trader_idx').on(t.traderId)]);
+
+export const orderItems = pgTable('order_items', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  subOrderId: uuid('sub_order_id').notNull().references(() => traderSubOrders.id),
+  productId: uuid('product_id').notNull().references(() => products.id),
+  productName: text('product_name').notNull(),
+  unit: text('unit').notNull(),
+  quantity: integer('quantity').notNull(),
+  declaredWeightKg: numeric('declared_weight_kg', { precision: 8, scale: 2 }).notNull().default('1.00'),
+  verifiedWeightKg: numeric('verified_weight_kg', { precision: 8, scale: 2 }),
+  unitPrice: numeric('unit_price', { precision: 10, scale: 2 }).notNull(),
+  lineTotal: numeric('line_total', { precision: 10, scale: 2 }).notNull(),
+});
+
+export const orderStatusEvents = pgTable('order_status_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  parentOrderId: uuid('parent_order_id').notNull().references(() => parentOrders.id),
+  subOrderId: uuid('sub_order_id').references(() => traderSubOrders.id),
+  customerMarketId: text('customer_market_id').notNull(),
+  traderMarketId: text('trader_market_id'),
+  actingUserId: uuid('acting_user_id'),
+  actingRole: text('acting_role').notNull(),
+  previousStatus: text('previous_status'),
+  newStatus: text('new_status').notNull(),
+  facilityCode: text('facility_code'),
+  notes: text('notes').default(''),
+  evidenceUrl: text('evidence_url'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ── 13. Payments, Financial Ledger, Settlements & Referrals ──────────────────
+export const payments = pgTable('payments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  paymentRef: text('payment_ref').notNull().unique(),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  parentOrderId: uuid('parent_order_id').references(() => parentOrders.id),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  purpose: text('purpose').notNull(), // ORDER_PAYMENT | CUSTOMER_ACTIVATION | TRADER_SUBSCRIPTION
+  provider: text('provider').notNull().default('PAYSTACK_GH'),
+  providerTransactionId: text('provider_transaction_id'),
+  amount: numeric('amount', { precision: 10, scale: 2 }).notNull(),
+  currencyCode: text('currency_code').notNull().default('GHS'),
+  status: text('status').notNull().default('AWAITING_PROVIDER_CONFIG'), // PENDING | AWAITING_PROVIDER_CONFIG | CONFIRMED | FAILED | REFUND_PENDING | REFUNDED
+  rawStatusNote: text('raw_status_note').default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const ledgerEntries = pgTable('ledger_entries', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  entryRef: text('entry_ref').notNull().unique(),
+  // CUSTOMER_PAYMENT | TRADER_SALE | PLATFORM_FEE | DELIVERY_FEE | PROVIDER_CHARGE | REFUND | TRADER_EARNING | TRADER_SETTLEMENT | REFERRAL_REWARD | FACILITY_CASH
+  category: text('category').notNull(),
+  direction: text('direction').notNull(), // CREDIT | DEBIT
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  currencyCode: text('currency_code').notNull().default('GHS'),
+  parentOrderId: uuid('parent_order_id').references(() => parentOrders.id),
+  subOrderId: uuid('sub_order_id').references(() => traderSubOrders.id),
+  traderId: uuid('trader_id').references(() => traderProfiles.id),
+  customerId: uuid('customer_id').references(() => customerProfiles.id),
+  description: text('description').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const traderSettlements = pgTable('trader_settlements', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  settlementRef: text('settlement_ref').notNull().unique(),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  amount: numeric('amount', { precision: 10, scale: 2 }).notNull(),
+  method: text('method').notNull().default('MOMO'), // MOMO | BANK | OFFICE_CASH
+  status: text('status').notNull().default('PENDING'), // PENDING | PAID | CANCELLED
+  authorisedByUserId: uuid('authorised_by_user_id').references(() => users.id),
+  receiptRef: text('receipt_ref'),
+  notes: text('notes').default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const referralRewards = pgTable('referral_rewards', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  programType: text('program_type').notNull(), // CUSTOMER | TRADER
+  referrerUserId: uuid('referrer_user_id').notNull().references(() => users.id),
+  referredUserId: uuid('referred_user_id').notNull().references(() => users.id),
+  rewardAmount: numeric('reward_amount', { precision: 10, scale: 2 }).notNull(),
+  status: text('status').notNull().default('PENDING'), // PENDING | QUALIFIED | CREDITED | REVERSED
+  qualifyingPaymentId: uuid('qualifying_payment_id').references(() => payments.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ── 14. Collection Centre Inspections ────────────────────────────────────────
+export const inspectionRecords = pgTable('inspection_records', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  subOrderId: uuid('sub_order_id').notNull().references(() => traderSubOrders.id),
+  collectionCentreId: uuid('collection_centre_id').notNull().references(() => collectionCentres.id),
+  inspectorUserId: uuid('inspector_user_id').notNull().references(() => users.id),
+  declaredQty: integer('declared_qty').notNull(),
+  actualQty: integer('actual_qty').notNull(),
+  declaredWeightKg: numeric('declared_weight_kg', { precision: 8, scale: 2 }).notNull(),
+  actualWeightKg: numeric('actual_weight_kg', { precision: 8, scale: 2 }).notNull(),
+  condition: text('condition').notNull().default('GOOD'), // GOOD | MINOR_DAMAGE | DAMAGED | SPOILED
+  discrepancyFlagged: boolean('discrepancy_flagged').notNull().default(false),
+  decision: text('decision').notNull(), // ACCEPTED | REJECTED | REVIEW_REQUIRED
+  notes: text('notes').default(''),
+  evidenceUrls: jsonb('evidence_urls').$type<string[]>().notNull().default([]),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ── 15. Company-Owned Fleet, Dispatch & Real GPS Events ──────────────────────
+export const vehicles = pgTable('vehicles', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  vehicleCode: text('vehicle_code').notNull().unique(), // e.g., FLT-MOTO-001
+  plateNumber: text('plate_number').notNull().unique(),
+  vehicleType: text('vehicle_type').notNull(), // MOTORCYCLE | CAR | PICKUP | VAN
+  carryingCapacityPackages: integer('carrying_capacity_packages').notNull().default(15),
+  weightCapacityKg: numeric('weight_capacity_kg', { precision: 8, scale: 2 }).notNull().default('40.00'),
+  assignedZone: text('assigned_zone').notNull().default('ZONE-A'),
+  status: text('status').notNull().default('AVAILABLE'), // AVAILABLE | BUSY | UNDER_MAINTENANCE | OUT_OF_SERVICE
+  fuelCostTotal: numeric('fuel_cost_total', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  maintenanceNotes: text('maintenance_notes').default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const drivers = pgTable('drivers', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  staffCode: text('staff_code').notNull().unique(), // e.g., RDR-001
+  fullName: text('full_name').notNull(),
+  phone: text('phone').notNull(),
+  licenceNumber: text('licence_number').notNull(),
+  assignedVehicleId: uuid('assigned_vehicle_id').references(() => vehicles.id),
+  assignedZone: text('assigned_zone').notNull().default('ZONE-A'),
+  availability: text('availability').notNull().default('AVAILABLE'), // AVAILABLE | ON_ROUTE | OFF_DUTY
+  employmentStatus: text('employment_status').notNull().default('ACTIVE'),
+  completedDeliveries: integer('completed_deliveries').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const dispatchBatches = pgTable('dispatch_batches', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  batchCode: text('batch_code').notNull().unique(),
+  serviceLevel: text('service_level').notNull(), // STANDARD | PREMIUM
+  destinationZone: text('destination_zone').notNull(),
+  vehicleId: uuid('vehicle_id').references(() => vehicles.id),
+  driverId: uuid('driver_id').references(() => drivers.id),
+  status: text('status').notNull().default('OPEN'), // OPEN | DISPATCHED | IN_TRANSIT | COMPLETED
+  maxWaitDeadlineAt: timestamp('max_wait_deadline_at'),
+  dispatchedAt: timestamp('dispatched_at'),
+  completedAt: timestamp('completed_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const deliveryJobs = pgTable('delivery_jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  jobCode: text('job_code').notNull().unique(),
+  batchId: uuid('batch_id').references(() => dispatchBatches.id),
+  subOrderId: uuid('sub_order_id').notNull().references(() => traderSubOrders.id),
+  parentOrderId: uuid('parent_order_id').notNull().references(() => parentOrders.id),
+  originCollectionCentreId: uuid('origin_collection_centre_id').references(() => collectionCentres.id),
+  destinationDeliveryPointId: uuid('destination_delivery_point_id').references(() => deliveryPoints.id),
+  deliveryMethod: text('delivery_method').notNull(), // DELIVERY_POINT | HOME_DELIVERY
+  serviceLevel: text('service_level').notNull(), // STANDARD | PREMIUM
+  driverId: uuid('driver_id').references(() => drivers.id),
+  vehicleId: uuid('vehicle_id').references(() => vehicles.id),
+  status: text('status').notNull().default('AWAITING_FLEET_COLLECTION'), // AWAITING_FLEET_COLLECTION | ASSIGNED | IN_TRANSIT | ARRIVED_AT_DELIVERY_POINT | OUT_FOR_HOME_DELIVERY | COMPLETED | FAILED
+  failureReason: text('failure_reason'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const gpsEvents = pgTable('gps_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  vehicleId: uuid('vehicle_id').notNull().references(() => vehicles.id),
+  driverId: uuid('driver_id').references(() => drivers.id),
+  lat: doublePrecision('lat').notNull(),
+  lng: doublePrecision('lng').notNull(),
+  speedKmh: doublePrecision('speed_kmh'),
+  heading: doublePrecision('heading'),
+  consentVerified: boolean('consent_verified').notNull().default(true),
+  recordedAt: timestamp('recorded_at').defaultNow().notNull(),
+});
+
+export const proofOfDelivery = pgTable('proof_of_delivery', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  parentOrderId: uuid('parent_order_id').notNull().references(() => parentOrders.id),
+  subOrderId: uuid('sub_order_id').references(() => traderSubOrders.id),
+  deliveryPointId: uuid('delivery_point_id').references(() => deliveryPoints.id),
+  releasedByUserId: uuid('released_by_user_id').notNull().references(() => users.id),
+  recipientName: text('recipient_name').notNull(),
+  pinVerified: boolean('pin_verified').notNull().default(false),
+  signatureText: text('signature_text'),
+  photoEvidenceUrl: text('photo_evidence_url'),
+  cashCollectedAmount: numeric('cash_collected_amount', { precision: 10, scale: 2 }).default('0.00'),
+  notes: text('notes').default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ── 16. Reviews, Disputes, Notifications & Immutable Audit Log ───────────────
+export const reviews = pgTable('reviews', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  customerId: uuid('customer_id').notNull().references(() => customerProfiles.id),
+  parentOrderId: uuid('parent_order_id').references(() => parentOrders.id),
+  rating: integer('rating').notNull(),
+  comment: text('comment').default(''),
+  verifiedPurchase: boolean('verified_purchase').notNull().default(true),
+  traderResponse: text('trader_response'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const disputes = pgTable('disputes', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  disputeRef: text('dispute_ref').notNull().unique(),
+  parentOrderId: uuid('parent_order_id').notNull().references(() => parentOrders.id),
+  subOrderId: uuid('sub_order_id').references(() => traderSubOrders.id),
+  openedByUserId: uuid('opened_by_user_id').notNull().references(() => users.id),
+  category: text('category').notNull(), // WRONG_PRODUCT | MISSING_QTY | DAMAGED | POOR_QUALITY | WEIGHT_ERROR | NON_DELIVERY | OTHER
+  description: text('description').notNull(),
+  traderResponse: text('trader_response'),
+  status: text('status').notNull().default('OPEN'), // OPEN | UNDER_REVIEW | RESOLVED_REFUND | RESOLVED_RELEASE | DISMISSED
+  resolutionNotes: text('resolution_notes'),
+  resolvedByUserId: uuid('resolved_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const notifications = pgTable('notifications', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  title: text('title').notNull(),
+  message: text('message').notNull(),
+  channel: text('channel').notNull().default('IN_APP'), // IN_APP | SMS | EMAIL | PUSH
+  linkPath: text('link_path'),
+  read: boolean('read').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const auditEvents = pgTable('audit_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  actorUserId: uuid('actor_user_id'),
+  actorEmail: text('actor_email'),
+  actorRole: text('actor_role').notNull(),
+  action: text('action').notNull(),
+  entityType: text('entity_type').notNull(),
+  entityId: text('entity_id'),
+  facilityCode: text('facility_code'),
+  previousValue: jsonb('previous_value').$type<Record<string, unknown>>(),
+  newValue: jsonb('new_value').$type<Record<string, unknown>>(),
+  reason: text('reason'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});

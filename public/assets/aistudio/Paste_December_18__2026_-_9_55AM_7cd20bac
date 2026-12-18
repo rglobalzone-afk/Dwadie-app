@@ -1,0 +1,2085 @@
+# MASTER PRODUCT REQUIREMENTS & IMPLEMENTATION PROMPT
+## Build a Complete, Production-Ready Live Commerce Marketplace
+
+You are acting as a senior software architect, product designer, full-stack engineer, database engineer, security specialist and DevOps engineer.
+
+Your task is to inspect the existing GitHub repository and build a complete, scalable, production-ready live-commerce marketplace.
+
+This is a standalone business and must remain completely separate from Nanivio and any other existing application.
+
+The platform will launch in Ghana first, but its architecture must support expansion into other African countries and international markets without rebuilding the system.
+
+**Important:** Do not build only a landing page, UI demonstration or clickable prototype. Build a functional application with real authentication, database persistence, live video infrastructure, payments, orders, location management, delivery operations, administration and reporting.
+
+---
+
+# 1. PRODUCT VISION
+
+Build a modern live-commerce marketplace where verified traders and business owners can present and sell their products through live video sessions.
+
+Customers can enter live shopping rooms, watch product demonstrations, ask questions, negotiate prices and purchase products while the trader is presenting.
+
+The marketplace should combine:
+
+- Live video shopping.
+- Verified trader storefronts.
+- Product catalogues.
+- Customer and trader accounts.
+- Live questions and bargaining.
+- Purchase requests and customer approval.
+- Secure payment processing.
+- Collection centres.
+- Company-operated delivery services.
+- Delivery-point collection.
+- Home delivery.
+- Premium fast delivery.
+- Fleet and rider management.
+- Referral rewards.
+- Trader subscriptions.
+- Centralised administration and financial monitoring.
+
+The overall experience should feel like a professional, modern, trustworthy and premium digital marketplace.
+
+Use a mobile-first design, with responsive web support and architecture that can support dedicated Android and iOS customer and trader applications.
+
+The final brand name has not yet been selected. Use a configurable placeholder such as MARKETPLACE BRAND until the owner supplies the approved brand identity.
+
+Do not use Nanivio as the brand.
+
+---
+
+# 2. APPLICATION ARCHITECTURE
+
+Build three principal application experiences sharing one secure backend.
+
+### A. Customer application
+
+For customers who browse traders, watch live markets, negotiate, purchase products, pay, track deliveries and collect orders.
+
+### B. Trader application
+
+For approved shop owners and traders who manage storefronts, products, live sessions, customers, purchase requests, orders and earnings.
+
+### C. Administration platform
+
+A secure web-based administration platform with exactly three administrative role types:
+
+1. Main Head Admin.
+2. Collection Point Admin.
+3. Delivery Point Admin.
+
+The administration platform must also include a dedicated Fleet Management Centre, accessible according to assigned permissions.
+
+Use a shared backend, shared database and clearly separated role-based interfaces.
+
+The architecture must support future mobile applications and multiple countries.
+
+---
+
+# 3. CUSTOMER REGISTRATION AND ACCOUNT MANAGEMENT
+
+Customers must be able to register securely using appropriate authentication methods, such as email, phone number or supported social authentication.
+
+Each customer receives:
+
+- A unique permanent Customer Market ID.
+- A customer profile.
+- Registered country.
+- Region or state.
+- City or district.
+- Area or neighbourhood.
+- Registered address where required.
+- GPS coordinates when voluntarily provided and permitted.
+- Default assigned delivery point.
+- Referral code.
+- Account activation status.
+- Purchase and delivery history.
+
+### Customer Market ID
+
+Create an immutable internal UUID and a separate readable public Market ID.
+
+Example:
+
+CN-001-03-AN
+
+The example is illustrative only. Design an ID-generation system that guarantees uniqueness across the entire platform.
+
+Customer Market IDs must never be duplicated or reused, even when an account is suspended or deleted.
+
+The readable ID must not depend on a customer's current location. A customer relocating must retain the same permanent Market ID.
+
+### Customer location registration
+
+During registration, customers select their location using dynamic dropdowns:
+
+- Country.
+- Region.
+- City or district.
+- Area or neighbourhood.
+
+These options must come from the location database managed by the Main Head Admin.
+
+Do not hard-code Ghanaian locations into the frontend.
+
+When the Main Head Admin creates a new country, region, city, area or service zone, the relevant location must become available in the registration system automatically.
+
+### Important: Customer location changes after relocation
+
+Customers must be able to change their registered location from their account/profile page whenever they relocate.
+
+Provide an easy-to-find option such as:
+
+**Account → My Location → Change Location**
+
+The customer must be able to update:
+
+- Country.
+- Region or state.
+- City or district.
+- Area or neighbourhood.
+- Street or residential address.
+- Optional GPS location.
+
+When a customer changes location:
+
+1. Validate the new location against the active location database.
+2. Check whether the platform serves the new area.
+3. Automatically recalculate the customer's default delivery point.
+4. Update the customer's delivery eligibility and available delivery services.
+5. Display the new assigned delivery point, including its name, address and Delivery ID.
+6. Notify the customer that their registered delivery location has changed.
+7. Update future orders to use the new location and delivery assignment.
+8. Retain the customer's permanent Market ID.
+
+**Historical order protection is mandatory.** Never rewrite the delivery address, assigned delivery point or location snapshot on an existing order just because the customer relocates. Existing orders must retain the address and destination applicable when the order was created. A customer may request an address change for an existing order, but that must be handled as a controlled order amendment with validation, approval where necessary and a complete audit record.
+
+If the customer moves to an area that is not yet covered, clearly notify them and prevent the system from assigning an unavailable delivery point.
+
+---
+
+# 4. CUSTOMER MARKET EXPERIENCE
+
+Create a premium customer home screen with:
+
+- Search bar.
+- Product categories.
+- Featured traders.
+- Traders currently live.
+- Upcoming live sessions.
+- Recommended products.
+- Nearby traders.
+- Popular products.
+- Recently viewed products.
+- Customer notifications.
+- Account and Market ID access.
+
+Example product categories:
+
+- Agriculture and Farm Produce.
+- Groceries.
+- Fruits and Vegetables.
+- Meat and Poultry.
+- Fish and Seafood.
+- Food and Beverages.
+- Clothing and Fashion.
+- Electronics.
+- Phones and Accessories.
+- Home and Kitchen.
+- Beauty and Personal Care.
+- Building Materials.
+- General Merchandise.
+
+Categories and subcategories must be configurable by the Main Head Admin.
+
+### Trader discovery
+
+Customers should be able to browse traders by:
+
+- Category.
+- Location.
+- Area.
+- Online status.
+- Currently live status.
+- Rating.
+- Product availability.
+- Price range.
+
+Display the trader's:
+
+- Business name.
+- Business description.
+- Verified status.
+- Trader Market ID.
+- Business location.
+- Product catalogue.
+- Ratings and reviews.
+- Live status.
+- Number of completed transactions where appropriate.
+
+Customers should be able to follow or save favourite traders.
+
+---
+
+# 5. TRADER REGISTRATION AND VERIFICATION
+
+Traders must register separately from customers.
+
+Every trader must provide appropriate information, including:
+
+- Full name.
+- Phone number.
+- Email address.
+- Business name.
+- Business address.
+- Business category.
+- Operating location.
+- Identity verification documents.
+- Business registration information where applicable.
+- Other verification information required by the platform.
+
+A trader must not automatically receive full selling privileges immediately after registration.
+
+The registration process must follow these stages:
+
+1. Trader submits registration.
+2. Application enters pending verification.
+3. Main Head Admin reviews the information.
+4. Main Head Admin approves or rejects the application.
+5. Approved trader receives a unique Trader Market ID.
+6. Approved trader receives access to their storefront and trader dashboard.
+7. Approved trader receives the configured free trial.
+8. Trader can begin selling and hosting live sessions according to their subscription and account status.
+
+Rejected traders must receive a reason and be allowed to correct and resubmit information where appropriate.
+
+### Trader Market ID
+
+Every trader receives a unique, permanent Trader Market ID, backed by an immutable internal UUID.
+
+It must never conflict with customer IDs.
+
+---
+
+# 6. TRADER STOREFRONT AND PRODUCT MANAGEMENT
+
+Each approved trader must have a professional digital storefront.
+
+The trader can:
+
+- Upload a business profile image or logo.
+- Add a business description.
+- Add business contact information.
+- Set operating hours.
+- Set business location.
+- Upload products.
+- Edit product information.
+- Manage product availability.
+- Update inventory.
+- View orders.
+- View ratings and reviews.
+- Schedule live sessions.
+
+### Product registration
+
+Every product must support:
+
+- Product name.
+- Product category.
+- Subcategory.
+- Detailed description.
+- Product images.
+- Indicative selling price.
+- Available quantity.
+- Unit of measurement.
+- Weight where relevant.
+- Package size where relevant.
+- Product condition where applicable.
+- Availability status.
+- Product variations where relevant.
+
+Require at least four product photographs where practical, with support for a fifth or additional photographs.
+
+For agricultural products, support units such as:
+
+- Kilograms.
+- Grams.
+- Bags.
+- Crates.
+- Baskets.
+- Pieces.
+- Bundles.
+- Other configurable units.
+
+For products sold by weight, capture declared weight and actual verified weight during collection inspection.
+
+Traders must be able to update prices and inventory, but any change must be handled safely where the product is already reserved for an active order.
+
+---
+
+# 7. LIVE VIDEO MARKETPLACE
+
+Live shopping is one of the platform's most important features.
+
+Traders should be able to start a live market session from their trader application.
+
+Customers should be able to discover and enter active live sessions.
+
+### Customer live experience
+
+Customers enter a live room as viewers by default.
+
+They should be able to:
+
+- Watch the trader presenting products.
+- Hear the trader.
+- View the product being demonstrated.
+- Ask questions.
+- Send reactions.
+- Raise a hand.
+- Request permission to speak.
+- Request permission to appear on video.
+- Request a private bargain discussion with the trader.
+- Select products being presented.
+- Submit a purchase request.
+
+Customers must not be able to privately call or privately message other customers through the live marketplace.
+
+The trader remains the central host and controls the session.
+
+### Live-room permissions
+
+A customer should not automatically appear on video simply by joining.
+
+Customers must request permission before speaking or appearing on camera.
+
+The trader can:
+
+- Approve or reject a request.
+- Mute a participant.
+- Remove a participant.
+- Block abusive participants.
+- End a participant's speaking session.
+- Control who can appear on video.
+
+Do not render hundreds of simultaneous customer video tiles.
+
+Use a scalable architecture where all viewers can watch the trader, while only a manageable, configurable number of approved customers can speak or appear on video at a time.
+
+The maximum number of active speakers, waiting requests and live-room participants must be configurable by the Main Head Admin.
+
+### Trader Live Control Centre
+
+Build a professional live dashboard with:
+
+- Trader's live video.
+- Session title.
+- Session duration.
+- Viewer count.
+- Active participants.
+- Customer request queue.
+- Customer names and Market IDs.
+- Customer connection status.
+- Chat and questions.
+- Product presentation panel.
+- Current product details.
+- Purchase requests.
+- Bargaining requests.
+- Reactions.
+- Sales statistics.
+- Mute and remove controls.
+- Report and block controls.
+- Pause and resume session.
+- End live session.
+
+The trader must be able to present one product at a time while also showing relevant product information to viewers.
+
+### Live infrastructure
+
+Use a genuine scalable live video provider or infrastructure.
+
+Do not simulate video sessions with static images or fake online indicators.
+
+Implement:
+
+- Secure room creation.
+- Authentication tokens.
+- Viewer presence.
+- Host and participant permissions.
+- Network reconnection.
+- Audio/video controls.
+- Moderation.
+- Session recording only where legally appropriate and explicitly configured.
+- Connection quality monitoring.
+- Low-bandwidth optimisation.
+
+Keep the video provider replaceable through an abstraction layer.
+
+---
+
+# 8. PURCHASE REQUEST AND CUSTOMER APPROVAL
+
+The purchasing process must be controlled and transparent.
+
+When a customer wants to purchase a product during a live session, the trader should be able to prepare a purchase request.
+
+The trader enters:
+
+- Customer Market ID.
+- Product.
+- Quantity.
+- Unit.
+- Agreed price.
+- Any applicable discount.
+- Any relevant product or weight details.
+
+The system must validate that the customer exists and that the trader is authorised.
+
+The trader submits the purchase request.
+
+The customer receives an in-app notification and an approval screen showing:
+
+- Trader name.
+- Trader Market ID.
+- Product.
+- Quantity.
+- Agreed price.
+- Applicable fees.
+- Delivery options.
+- Estimated delivery cost.
+- Total payable amount.
+
+The customer can:
+
+- Accept.
+- Reject.
+- Request clarification where supported.
+
+**No payment should be collected for a rejected purchase request.**
+
+When the customer accepts:
+
+1. Create the order.
+2. Reserve available inventory.
+3. Calculate applicable fees.
+4. Calculate delivery charges.
+5. Present the final amount.
+6. Process payment through the configured licensed payment provider.
+7. Confirm payment through a verified provider response or webhook.
+8. Update the order status.
+9. Notify the trader and customer.
+
+Use payment idempotency to prevent duplicate charges.
+
+Unaccepted purchase requests must expire after a configurable period.
+
+---
+
+# 9. MULTIPLE TRADER PURCHASES AND ORDER CONSOLIDATION
+
+A customer may purchase from several traders within the same area or shopping period.
+
+Support a parent order containing separate trader sub-orders.
+
+Example:
+
+- Customer purchases vegetables from Trader A.
+- Customer purchases fish from Trader B.
+- Customer purchases groceries from Trader C.
+
+The customer sees one consolidated shopping order, but each trader has a separate sub-order.
+
+Each sub-order must have:
+
+- Its own trader ID.
+- Product details.
+- Quantity.
+- Price.
+- Trader fee.
+- Collection assignment.
+- Inspection status.
+- Settlement status.
+
+The system should consolidate eligible packages for the same customer and delivery destination.
+
+Do not incorrectly combine products from different traders into a single trader settlement record.
+
+---
+
+# 10. COLLECTION CENTRE NETWORK
+
+The company operates its own collection-centre network.
+
+Collection centres receive goods directly from traders after a customer has approved and paid for the relevant order.
+
+The Main Head Admin must be able to create unlimited collection centres.
+
+### Collection centre information
+
+Each centre must have:
+
+- Internal immutable UUID.
+- Unique public Collection ID.
+- Country.
+- Region.
+- City.
+- Area.
+- Street address.
+- GPS coordinates.
+- Operating hours.
+- Service coverage.
+- Assigned Collection Point Admin.
+- Staff information.
+- Capacity.
+- Active or inactive status.
+
+Example:
+
+COL-GH-ACC-TUDU-001
+
+This represents an illustrative Collection Centre in Tudu, Accra.
+
+The ID format must be generated automatically and must be unique.
+
+Do not reuse a Collection ID after a centre is deactivated.
+
+### Automatic collection assignment
+
+When an order is accepted and paid:
+
+- Identify the trader's registered location.
+- Identify available collection centres serving that location.
+- Evaluate distance, capacity, operating status and availability.
+- Automatically assign the most suitable centre.
+- Display the centre name, address, area and Collection ID to the trader.
+- Display the same information in the order instructions.
+
+The trader must not be left guessing where to deliver goods.
+
+If no suitable centre exists, flag the order for administrative intervention rather than assigning an invalid location.
+
+---
+
+# 11. COLLECTION POINT ADMIN DASHBOARD
+
+Collection Point Admins manage only their assigned collection facilities unless the Main Head Admin explicitly grants broader permissions.
+
+The dashboard must support:
+
+- Secure login.
+- Assigned facility overview.
+- Incoming trader deliveries.
+- Search by Customer Market ID.
+- Search by Trader Market ID.
+- Search by order reference.
+- Product verification.
+- Quantity verification.
+- Weight verification.
+- Condition inspection.
+- Damage reporting.
+- Photograph uploads.
+- Acceptance or rejection of goods.
+- Inspection notes.
+- Discrepancy reporting.
+- Goods received records.
+- Handover to company fleet.
+- Collection inventory.
+- Facility activity reports.
+
+For agricultural products and other weight-based goods, staff must be able to enter actual measured weight.
+
+Compare declared and verified quantities and weights.
+
+The Main Head Admin should be able to configure acceptable discrepancy tolerances.
+
+Any discrepancy outside the permitted tolerance must be flagged for review.
+
+### Trader earnings verification
+
+Trader earnings must not automatically become payable simply because a customer has paid.
+
+Use controlled earnings states:
+
+- Sale recorded.
+- Awaiting trader delivery.
+- Awaiting inspection.
+- Inspection passed.
+- Discrepancy under review.
+- Verified earnings.
+- Settlement pending.
+- Paid.
+
+Only goods verified under the configured settlement policy should become eligible for trader settlement.
+
+---
+
+# 12. COMPANY-OWNED DELIVERY NETWORK
+
+The company owns and operates its own delivery services.
+
+This is a core business requirement.
+
+Do not build the main delivery workflow around DHL, FedEx or external courier companies.
+
+The platform must support the company's own:
+
+- Motorcycles.
+- Motorbike riders.
+- Cars.
+- Pickup trucks.
+- Larger transport vehicles where required.
+- Drivers.
+- Dispatch officers.
+- Local fleet supervisors.
+- Delivery-point staff.
+
+Design the system to support additional vehicle types and new operational regions.
+
+There is no conventional multi-day shipping model.
+
+Use the terminology:
+
+- Delivery.
+- Standard Delivery.
+- Premium Delivery.
+- Fast Delivery.
+- Delivery Point.
+- Home Delivery.
+- Collection Point.
+
+### Customer delivery methods
+
+Support both:
+
+1. Delivery-point pickup.
+2. Home delivery.
+
+The Main Head Admin must be able to enable or disable delivery methods by location and service area.
+
+### Standard Delivery
+
+Standard Delivery is a paid, lower-cost service.
+
+It should use grouped orders and route planning to improve efficiency.
+
+The system can group eligible packages by:
+
+- Destination area.
+- Delivery point.
+- Geographic route.
+- Vehicle capacity.
+- Package size.
+- Weight.
+- Dispatch schedule.
+
+Standard Delivery is intended to be same-day under normal operating conditions.
+
+However, it must not wait indefinitely for a vehicle to become full.
+
+The Main Head Admin must configure:
+
+- Maximum waiting time.
+- Minimum load threshold.
+- Dispatch cut-off.
+- Dispatch schedule.
+- Maximum permitted delivery delay.
+- Route grouping rules.
+- Operating hours.
+- Service targets.
+
+If the maximum waiting time is reached, the system must dispatch according to the configured policy even if the vehicle is not full.
+
+### Premium/Fast Delivery
+
+Premium Delivery is a higher-priced priority service.
+
+It should receive:
+
+- Priority dispatch.
+- Faster handling.
+- Suitable motorcycle or other appropriate vehicle assignment.
+- Priority route treatment.
+- Reduced waiting time.
+- More frequent status updates.
+
+Premium delivery is subject to operating hours, package suitability, geographic coverage and vehicle availability.
+
+Do not promise impossible delivery times.
+
+### Delivery charges
+
+Both Standard and Premium Delivery must be paid services by default.
+
+Standard should normally cost less than Premium.
+
+The Main Head Admin must control all delivery prices.
+
+Support pricing rules based on:
+
+- Country.
+- Region.
+- City.
+- Area.
+- Distance.
+- Weight.
+- Package size.
+- Delivery type.
+- Service level.
+- Delivery-point pickup versus home delivery.
+
+Promotional free delivery may be configured for limited campaigns, but Standard Delivery must not be permanently free by default.
+
+The pricing engine must be configurable and must not rely on hard-coded amounts.
+
+The system should record the pricing calculation and the applicable fee rules on every order.
+
+---
+
+# 13. AUTOMATIC DELIVERY-POINT ASSIGNMENT
+
+Every active delivery point must have:
+
+- Immutable internal UUID.
+- Unique public Delivery ID.
+- Country.
+- Region.
+- City.
+- Area.
+- Street address.
+- GPS coordinates.
+- Service coverage.
+- Operating hours.
+- Capacity.
+- Assigned Delivery Point Admin.
+- Staff.
+- Active or inactive status.
+
+Example:
+
+DLV-GH-ACC-OSU-MANTE-001
+
+This is an illustrative delivery point in the Osu/Mante area of Accra.
+
+### Automatic assignment based on customer location
+
+When a customer registers, the system must identify their eligible delivery destination based on their selected registered area.
+
+When an order is created:
+
+1. Read the customer's registered location.
+2. Identify active delivery points covering that location.
+3. Evaluate distance, capacity, operating status and availability.
+4. Assign the most suitable delivery point automatically.
+5. Save the assignment to the order.
+6. Display the assigned destination to the customer.
+7. Display the destination in delivery instructions and notifications.
+
+The customer must not be forced to search for and manually select a delivery point for every order.
+
+If several delivery points serve the area, the system should choose the most suitable based on configurable rules.
+
+The customer may be allowed to choose an alternative eligible delivery point for an individual order if the Main Head Admin enables that option.
+
+The system must never assign a closed, suspended, unavailable or out-of-service delivery point.
+
+### Delivery ID display
+
+The customer should see:
+
+- Delivery point name.
+- Area.
+- City.
+- Address.
+- Delivery ID.
+- Operating hours.
+- Pickup instructions.
+
+The trader and fleet staff should see the same destination information where relevant.
+
+---
+
+# 14. DELIVERY POINT ADMIN DASHBOARD
+
+Delivery Point Admins must manage only their assigned facilities unless given broader permission.
+
+Their dashboard must include:
+
+- Incoming parcels.
+- Expected deliveries.
+- Parcel arrival confirmation.
+- Customer Market ID search.
+- Delivery ID search.
+- Order reference search.
+- Package verification.
+- Package condition.
+- Package inventory.
+- Customer collection.
+- Home-delivery dispatch handover.
+- Pickup PIN verification.
+- Customer signature or authorised proof of collection.
+- Proof-of-delivery records.
+- Cash reconciliation where cash collection is enabled.
+- Missing parcel reporting.
+- Damaged parcel reporting.
+- Delayed parcel reporting.
+- Facility activity reports.
+
+When a customer arrives to collect a package:
+
+1. Verify the customer and order.
+2. Request the appropriate pickup PIN or secure verification.
+3. Confirm the package is eligible for release.
+4. Record the handover.
+5. Capture signature or other configured proof.
+6. Update the order to completed.
+7. Notify the customer.
+
+Do not release a parcel based only on someone knowing a Market ID.
+
+---
+
+# 15. FLEET MANAGEMENT CENTRE
+
+Build a dedicated Fleet Management Centre as part of the administration platform.
+
+The Main Head Admin must have global oversight of the fleet.
+
+The Fleet Management Centre must include:
+
+### Vehicle management
+
+- Vehicle registration.
+- Vehicle ID.
+- Registration plate.
+- Vehicle type.
+- Carrying capacity.
+- Weight capacity.
+- Assigned branch or zone.
+- Current status.
+- Available.
+- Busy.
+- Under maintenance.
+- Out of service.
+- Maintenance history.
+- Fuel and operating expenses.
+
+### Rider and driver management
+
+- Full name.
+- Staff ID.
+- Contact information.
+- Identity verification.
+- Licence information.
+- Assigned vehicle.
+- Assigned zone.
+- Employment status.
+- Availability.
+- Performance history.
+
+### Dispatch management
+
+- Create delivery jobs.
+- Assign riders and drivers.
+- Assign vehicles.
+- Group packages.
+- Build delivery batches.
+- Assign destinations.
+- Monitor dispatch status.
+- Record failed deliveries.
+- Reassign jobs.
+- Manage urgent deliveries.
+- View completed deliveries.
+
+### GPS tracking
+
+Implement real GPS tracking for company vehicles and riders, subject to consent, applicable law and configured permissions.
+
+The Main Head Admin should be able to see:
+
+- Current vehicle position.
+- Rider location.
+- Assigned route.
+- Current delivery jobs.
+- Last reported location.
+- Route history.
+- Delivery progress.
+- Unexpected route deviations where supported.
+
+If GPS hardware or mobile location permissions are not available during initial development, implement the integration architecture and clearly identify the missing requirements. Do not display fake live GPS locations.
+
+### Fleet reporting
+
+Provide reports on:
+
+- Deliveries per vehicle.
+- Deliveries per rider.
+- Fuel and operating costs.
+- Vehicle utilisation.
+- Late deliveries.
+- Failed deliveries.
+- Maintenance.
+- Delivery performance by zone.
+
+Use central dispatch with local fleet supervisors where appropriate.
+
+---
+
+# 16. ORDER STATUS AND END-TO-END TRANSACTION TRACKING
+
+Every order must have a detailed, traceable lifecycle.
+
+Implement statuses such as:
+
+1. Purchase request submitted.
+2. Awaiting customer approval.
+3. Rejected by customer.
+4. Accepted by customer.
+5. Awaiting payment.
+6. Payment processing.
+7. Payment confirmed.
+8. Inventory reserved.
+9. Awaiting trader delivery.
+10. Trader en route to collection centre.
+11. Received at collection centre.
+12. Awaiting inspection.
+13. Inspection passed.
+14. Discrepancy flagged.
+15. Under administrative review.
+16. Verified for settlement.
+17. Awaiting fleet collection.
+18. Assigned to delivery batch.
+19. Dispatched.
+20. In transit.
+21. Arrived at delivery point.
+22. Ready for customer pickup.
+23. Out for home delivery.
+24. Delivery completed.
+25. Cancelled.
+26. Refund pending.
+27. Refunded.
+28. Disputed.
+
+Not every order must pass through every status. Implement valid transitions based on the selected delivery method and order type.
+
+Each transition must record:
+
+- Order ID.
+- Parent order ID where relevant.
+- Trader sub-order ID.
+- Customer Market ID.
+- Trader Market ID.
+- Acting user.
+- Acting role.
+- Timestamp.
+- Previous status.
+- New status.
+- Facility or location.
+- Notes.
+- Supporting evidence where applicable.
+
+The Main Head Admin must be able to view the complete history from the original purchase request until final completion or cancellation.
+
+---
+
+# 17. PAYMENT PROCESSING AND FINANCIAL CONTROLS
+
+Use a real payment provider that is legally permitted to process the platform's payments in the relevant markets.
+
+The system should support an integration layer for suitable licensed payment providers, including relevant Ghanaian payment methods such as supported mobile money and bank/card payment options.
+
+The final provider must be selected and configured by the owner.
+
+Do not invent payment API credentials.
+
+Do not simulate successful payments.
+
+### Payment requirements
+
+- Secure payment initiation.
+- Verified payment confirmation.
+- Webhook processing.
+- Signature verification.
+- Idempotency.
+- Transaction references.
+- Payment reconciliation.
+- Refund support.
+- Failed-payment handling.
+- Duplicate-payment prevention.
+- Audit logs.
+
+### Financial separation
+
+Keep separate accounting records for:
+
+- Customer payments.
+- Trader sales.
+- Platform fees.
+- Delivery fees.
+- Payment provider charges.
+- Refunds.
+- Trader earnings.
+- Trader settlements.
+- Referral rewards.
+- Cash received at facilities, if enabled.
+
+Do not treat a database balance as real money held in custody.
+
+Do not create a fake customer wallet or trader wallet that claims to hold withdrawable money without a properly licensed financial arrangement.
+
+Use a proper ledger and settlement records.
+
+### Trader earnings
+
+The trader dashboard should display:
+
+- Total sales.
+- Pending verification.
+- Verified earnings.
+- Settlement pending.
+- Settled amount.
+- Deductions.
+- Platform fees.
+- Settlement history.
+
+Physical cash settlement at an approved company office may be supported if the business adopts that model.
+
+If enabled, require:
+
+- Authorised settlement officer.
+- Trader identity verification.
+- Settlement PIN or equivalent confirmation.
+- Receipt.
+- Settlement reference.
+- Cash reconciliation.
+- Audit trail.
+- Appropriate cash limits and dual controls.
+
+Mobile money and bank settlement can be added through approved payment integrations.
+
+---
+
+# 18. BUSINESS MODEL AND PLATFORM FEES
+
+All fees must be configurable by the Main Head Admin.
+
+Initial proposed business model:
+
+### Customer activation
+
+- One-time customer activation fee: GH₵5.
+- Customer registration and browsing should remain free.
+- The activation fee is charged only once per customer.
+- It should be clearly disclosed before the first confirmed purchase.
+- Do not charge the same customer repeatedly.
+
+The system must record activation payment and status.
+
+### Trader subscription
+
+- Proposed monthly trader subscription: GH₵50.
+- New approved traders receive a free trial.
+- Proposed trial duration: 7 days.
+- The Main Head Admin must be able to configure the trial duration.
+
+### Trader order fee
+
+- Proposed fee: GH₵3 per completed trader order.
+- Charge per trader sub-order, not per individual product.
+- If a customer buys three products from one trader in one order, the fee is GH₵3.
+- If a customer buys from two different traders, each trader sub-order attracts its own fee.
+
+The trader must see the fee clearly in their financial statement.
+
+All charges must be disclosed before payment or settlement.
+
+### Subscription renewal system
+
+Implement calendar-aligned monthly billing.
+
+Recommended default policy:
+
+1. Start a 7-day free trial after trader approval.
+2. At the end of the trial, calculate a prorated amount for the remaining period until the next monthly billing date.
+3. Charge the full GH₵50 on the first day of the following month.
+4. Renew monthly on the first day of each month.
+
+For example, if 23 days remain in a 30-day month:
+
+GH₵50 × 23 / 30 = GH₵38.33.
+
+This is an illustration; the system must calculate based on the actual billing period and configured rules.
+
+The Main Head Admin must be able to configure:
+
+- Trial duration.
+- Subscription price.
+- Billing day.
+- Proration policy.
+- Grace period.
+- Reminder schedule.
+- Suspension policy.
+- Reactivation policy.
+
+Support both authorised recurring payments and manual renewal where the payment provider and business model permit.
+
+Send reminders before subscription expiry.
+
+Subscription states should include:
+
+- Pending.
+- Trial.
+- Active.
+- Payment pending.
+- Overdue.
+- Grace period.
+- Suspended.
+- Cancelled.
+- Expired.
+
+If a trader fails to renew, apply the configured restriction to paid selling and live-market features.
+
+Preserve the trader's profile, products and transaction history.
+
+---
+
+# 19. REFERRAL PROGRAMME
+
+Implement two separate referral programmes.
+
+### Customer referral
+
+An existing customer can refer a new customer.
+
+The new customer must:
+
+1. Register.
+2. Receive a unique Market ID.
+3. Complete the required one-time GH₵5 activation payment.
+
+Only after successful payment validation should the referral qualify for a reward.
+
+### Trader referral
+
+An existing trader can refer another trader.
+
+The new trader must:
+
+1. Register.
+2. Pass verification.
+3. Be approved.
+4. Complete the first qualifying monthly subscription payment.
+
+Only after successful payment validation should the referral qualify for a reward.
+
+### Referral reward configuration
+
+The Main Head Admin must be able to configure separate rewards for:
+
+- Customer referrals.
+- Trader referrals.
+
+The reward amounts must not be hard-coded.
+
+Support rewards as platform credits or approved cash rewards, depending on the legally and operationally approved payment arrangement.
+
+Provide a referral dashboard showing:
+
+- Referral code.
+- Referrals submitted.
+- Pending referrals.
+- Qualified referrals.
+- Reward earned.
+- Reward paid or credited.
+- Referral history.
+
+Prevent:
+
+- Self-referrals.
+- Duplicate accounts.
+- Fake identities.
+- Repeated reward claims.
+- Fraudulent transactions.
+- Reward claims based on unpaid registrations.
+
+Maintain a complete referral reward ledger.
+
+If a qualifying transaction is reversed or refunded, apply the configured reward reversal policy.
+
+---
+
+# 20. MAIN HEAD ADMIN — GLOBAL CONTROL CENTRE
+
+The Main Head Admin has the highest administrative authority.
+
+This dashboard is the central command centre of the entire business.
+
+It must provide a complete global view of the platform.
+
+### Global dashboard
+
+Display:
+
+- Total registered customers.
+- Active customers.
+- Activated customers.
+- Total traders.
+- Pending trader approvals.
+- Approved traders.
+- Active subscriptions.
+- Expired subscriptions.
+- Live traders.
+- Active live sessions.
+- Current live viewers.
+- Total orders.
+- Pending purchase requests.
+- Orders awaiting trader delivery.
+- Orders awaiting inspection.
+- Verified orders.
+- Orders in transit.
+- Completed orders.
+- Cancelled orders.
+- Disputes.
+- Total sales.
+- Platform revenue.
+- Delivery revenue.
+- Trader earnings awaiting settlement.
+- Trader earnings settled.
+- Referral rewards.
+- Collection centre performance.
+- Delivery point performance.
+- Fleet performance.
+- Cash reconciliation reports where enabled.
+
+### Global transaction monitoring
+
+The Main Head Admin must be able to search by:
+
+- Customer Market ID.
+- Trader Market ID.
+- Order reference.
+- Parent order ID.
+- Collection ID.
+- Delivery ID.
+- Vehicle ID.
+- Rider or driver ID.
+- Payment reference.
+- Date range.
+- Status.
+- Country.
+- Region.
+- City.
+- Area.
+
+The Head Admin must see every transaction, including unfinished and rejected transactions.
+
+The dashboard must show the complete lifecycle from the original purchase request to payment, inspection, settlement, delivery and completion.
+
+The Head Admin must be able to inspect:
+
+- Customer information.
+- Trader information.
+- Products.
+- Prices.
+- Quantities.
+- Negotiated amounts.
+- Fees.
+- Payment status.
+- Collection status.
+- Inspection evidence.
+- Delivery assignment.
+- Fleet dispatch.
+- Proof of delivery.
+- Settlement records.
+- Refunds.
+- Disputes.
+- Full audit history.
+
+### Administrative interventions
+
+The Main Head Admin may:
+
+- Approve or reject traders.
+- Suspend or reactivate accounts.
+- Create and manage facilities.
+- Assign administrators.
+- Change pricing rules.
+- Configure service areas.
+- Manage subscription rules.
+- Configure referral rewards.
+- Review and resolve disputes.
+- Approve exceptional refunds.
+- Apply controlled order corrections.
+- Manage delivery policies.
+- Manage fleet resources.
+- Control live-room capacities.
+
+Any action that affects money, order status, customer records or trader earnings must be permission-controlled and audited.
+
+Require a reason for sensitive overrides.
+
+Never allow administrators to silently erase financial or transaction history.
+
+---
+
+# 21. THE THREE ADMINISTRATIVE ROLE TYPES
+
+The platform must have exactly three administrative role types.
+
+There may be multiple staff accounts within each role.
+
+### Role 1: Main Head Admin
+
+Full platform oversight and management.
+
+Can view and manage:
+
+- All customers.
+- All traders.
+- All live sessions.
+- All products.
+- All orders.
+- All payments.
+- All settlements.
+- All collection centres.
+- All delivery points.
+- All fleet operations.
+- All staff.
+- All subscriptions.
+- All referrals.
+- All reports.
+- All disputes.
+- All platform settings.
+
+Can create and assign Collection Point Admins and Delivery Point Admins.
+
+Can configure role permissions and service policies.
+
+### Role 2: Collection Point Admin
+
+Can manage assigned collection facilities only.
+
+Can:
+
+- Receive goods.
+- Search Market IDs and order references.
+- Inspect products.
+- Verify quantity and weight.
+- Upload evidence.
+- Record discrepancies.
+- Accept or reject deliveries.
+- Update collection status.
+- Prepare goods for fleet transfer.
+- View assigned facility reports.
+
+Cannot modify global financial settings, manage unrelated facilities or alter other locations' records.
+
+### Role 3: Delivery Point Admin
+
+Can manage assigned delivery facilities only.
+
+Can:
+
+- Receive parcels.
+- Verify incoming packages.
+- Search customer IDs and order references.
+- Manage pickup.
+- Record handover.
+- Verify pickup PINs.
+- Update delivery statuses.
+- Manage assigned parcel inventory.
+- Record authorised cash receipts if enabled.
+- Report missing or damaged goods.
+- Reconcile facility activity.
+
+Cannot manage unrelated facilities or modify global platform settings.
+
+### Permissions and audit trail
+
+Use role-based access control.
+
+Require stronger authentication and MFA for administrative accounts.
+
+Record:
+
+- User.
+- Role.
+- Action.
+- Date and time.
+- Facility.
+- Previous value.
+- New value.
+- Reason.
+- Supporting evidence where applicable.
+
+The Main Head Admin must be able to review the activities of both operational administrator types.
+
+---
+
+# 22. LOCATION MANAGEMENT SYSTEM
+
+Build a complete location management module.
+
+It must support:
+
+- Countries.
+- Regions or states.
+- Cities.
+- Districts.
+- Areas.
+- Neighbourhoods.
+- Collection centres.
+- Delivery points.
+- Service zones.
+
+The Main Head Admin must be able to add unlimited locations.
+
+### Dynamic location behaviour
+
+When a new location or service area is created:
+
+- It should become available in customer registration dropdowns where applicable.
+- It should become available in trader registration and profile forms.
+- It should become available in collection and delivery administration.
+- It should be available to the automatic assignment engine.
+- It should be available to delivery pricing rules.
+
+When a new delivery point is added, the system should automatically update the relevant service-area assignment options.
+
+Do not hard-code a fixed number of collection centres or delivery points.
+
+### Location history
+
+Do not delete historical location records needed by existing transactions.
+
+If a centre is relocated, renamed, suspended or closed:
+
+- Retain its historical identity.
+- Preserve past order snapshots.
+- Prevent new assignments where inactive.
+- Record the administrative change.
+
+---
+
+# 23. NOTIFICATIONS AND COMMUNICATION
+
+Build a reliable notification system.
+
+Support in-app notifications and integration-ready push, email and SMS notifications.
+
+Notify customers about:
+
+- Registration.
+- Activation payment.
+- Trader purchase request.
+- Purchase approval.
+- Payment confirmation.
+- Order status changes.
+- Collection-centre assignment.
+- Delivery-point assignment.
+- Dispatch.
+- Arrival at delivery point.
+- Ready for pickup.
+- Home delivery progress.
+- Completed delivery.
+- Refunds.
+- Referral rewards.
+- Account location changes.
+
+Notify traders about:
+
+- Account approval or rejection.
+- Trial start.
+- Subscription reminders.
+- Subscription payment.
+- Customer purchase requests.
+- Order approval.
+- Payment confirmation.
+- Collection-centre assignment.
+- Delivery deadline.
+- Inspection result.
+- Earnings verification.
+- Settlement.
+
+Notify administrators about:
+
+- New trader applications.
+- Payment failures.
+- Suspicious activity.
+- Inspection discrepancies.
+- Missing or damaged parcels.
+- Late dispatches.
+- Delivery failures.
+- Cash reconciliation problems.
+- Disputes.
+- System alerts.
+
+Notifications must be linked to real events and stored in the database.
+
+---
+
+# 24. RATINGS, REVIEWS AND DISPUTES
+
+After an eligible completed transaction, customers should be able to rate and review traders.
+
+Support:
+
+- Star ratings.
+- Written reviews.
+- Verified purchase indicator.
+- Trader response where enabled.
+- Review moderation.
+- Report review.
+- Dispute submission.
+
+Customers should be able to report:
+
+- Wrong product.
+- Missing quantity.
+- Damaged goods.
+- Poor quality.
+- Incorrect weight.
+- Non-delivery.
+- Other transaction problems.
+
+Traders should be able to respond.
+
+Collection and Delivery Point Admins may submit supporting evidence within their permissions.
+
+The Main Head Admin must have a dispute-resolution dashboard.
+
+All dispute decisions must be recorded with reasons and evidence.
+
+---
+
+# 25. INVENTORY, CANCELLATIONS AND REFUNDS
+
+Implement inventory reservation when a customer approves a purchase and payment is being processed.
+
+Prevent overselling.
+
+Handle:
+
+- Insufficient stock.
+- Expired purchase requests.
+- Customer rejection.
+- Payment failure.
+- Trader cancellation.
+- Inspection rejection.
+- Quantity discrepancies.
+- Delivery failure.
+- Refunds.
+- Partial refunds where supported.
+- Disputed transactions.
+
+Inventory should be released when a purchase is cancelled or expires under the configured rules.
+
+Refunds must be initiated through the appropriate payment provider integration and confirmed through verified responses.
+
+Never mark a refund successful simply because an administrator clicked a button.
+
+---
+
+# 26. DATABASE AND BACKEND ARCHITECTURE
+
+Use a robust relational database, preferably PostgreSQL, unless the existing repository has a strong, justified alternative.
+
+Design a clean schema with appropriate indexes, constraints and relationships.
+
+At minimum, plan data models for:
+
+- Users.
+- Customer profiles.
+- Trader profiles.
+- Admin accounts.
+- Roles and permissions.
+- Identity verification.
+- Locations.
+- Regions.
+- Areas.
+- Service zones.
+- Collection centres.
+- Delivery points.
+- Collection assignments.
+- Delivery assignments.
+- Products.
+- Product images.
+- Inventory.
+- Categories.
+- Live sessions.
+- Live participants.
+- Live permissions.
+- Questions and messages.
+- Purchase requests.
+- Parent orders.
+- Trader sub-orders.
+- Order items.
+- Payments.
+- Refunds.
+- Fees.
+- Trader earnings.
+- Settlements.
+- Referral codes.
+- Referral relationships.
+- Referral rewards.
+- Vehicles.
+- Riders and drivers.
+- Fleet assignments.
+- Dispatch batches.
+- Delivery jobs.
+- GPS events.
+- Inspection records.
+- Proof of delivery.
+- Notifications.
+- Reviews.
+- Disputes.
+- Audit events.
+- Platform settings.
+
+Use immutable UUIDs for primary internal identity.
+
+Use separate human-readable public identifiers for Market IDs, Collection IDs, Delivery IDs and order references.
+
+Implement database transactions for critical operations such as order creation, inventory reservation, payment confirmation and settlement updates.
+
+Use idempotent APIs and webhook processing.
+
+Financial and audit history must be append-only where appropriate.
+
+---
+
+# 27. SECURITY, PRIVACY AND FRAUD PREVENTION
+
+Security is mandatory.
+
+Implement:
+
+- Secure password hashing.
+- Secure session management.
+- Role-based access control.
+- MFA for administrators.
+- Rate limiting.
+- Input validation.
+- Output encoding.
+- CSRF protection where applicable.
+- Secure file uploads.
+- Access-controlled identity documents.
+- Encrypted sensitive data.
+- Secure secrets management.
+- API authentication.
+- Webhook signature verification.
+- Audit logging.
+- Account suspension.
+- Login monitoring.
+- Fraud detection rules.
+- Data backup and recovery.
+
+Do not expose identity documents, private addresses or sensitive customer data to unauthorised users.
+
+GPS location must be collected only with appropriate consent and permissions.
+
+Build in compliance considerations for Ghana's applicable data protection, consumer, payment and business regulations, and make the architecture extensible for other countries.
+
+Do not claim legal compliance automatically. Identify any legal, payment or regulatory approvals that the business owner must obtain before launch.
+
+---
+
+# 28. DESIGN AND USER EXPERIENCE
+
+The design must be premium, modern, professional and easy to understand.
+
+Use a mobile-first approach.
+
+The interface should not be overcrowded.
+
+Prioritise:
+
+- Clear navigation.
+- Modern typography.
+- Strong visual hierarchy.
+- Professional product cards.
+- Attractive trader storefronts.
+- Smooth live video experience.
+- Clear order progress.
+- Easy location selection.
+- Simple payment screens.
+- Intuitive dashboards.
+- Accessible controls.
+- Responsive layouts.
+
+Create separate design systems for:
+
+1. Customer application.
+2. Trader application.
+3. Admin platform.
+
+Use a configurable brand theme so the final business name, logo and colours can be added without redesigning the entire application.
+
+The live room should feel like a shopping experience rather than a conventional video-conferencing meeting.
+
+The trader dashboard should be efficient and practical for real business operations.
+
+The Head Admin dashboard should be information-rich without becoming confusing.
+
+Provide empty states, loading states, error states and success confirmations.
+
+Support low-bandwidth users and unreliable network conditions common in emerging markets.
+
+---
+
+# 29. TECHNICAL IMPLEMENTATION AND DEVELOPMENT RULES
+
+Before writing code:
+
+1. Inspect the entire existing repository.
+2. Identify the current frontend and backend frameworks.
+3. Identify the database and current schema.
+4. Identify existing authentication.
+5. Identify existing API routes.
+6. Identify existing integrations.
+7. Identify build and deployment configuration.
+8. Identify reusable components.
+9. Identify incomplete or broken features.
+10. Prepare a concise architecture and implementation report.
+
+Do not blindly replace existing working code.
+
+Preserve useful existing functionality.
+
+If the repository is empty or unsuitable, propose a suitable production architecture before implementation.
+
+### Implementation principles
+
+- Use clean modular architecture.
+- Separate frontend, backend and shared types where appropriate.
+- Use validated API contracts.
+- Implement database migrations.
+- Implement real authentication and authorisation.
+- Implement genuine data persistence.
+- Use secure object storage for product images and evidence.
+- Use background jobs for notifications and scheduled tasks.
+- Use real-time infrastructure for live sessions and status updates.
+- Use provider abstractions for payments, video and notifications.
+- Add structured logging and error monitoring.
+- Add database backups.
+- Add automated tests.
+- Add API documentation.
+- Add environment configuration documentation.
+
+Do not use mock data as a substitute for production features.
+
+Development seed data may be provided, but it must be clearly separated from real production data.
+
+If an external API key or account is unavailable:
+
+- Build the proper integration interface.
+- Document the exact credential required.
+- Provide setup instructions.
+- Clearly mark the feature as awaiting configuration.
+- Do not fake successful operation.
+
+---
+
+# 30. TESTING REQUIREMENTS
+
+Test the complete user journey, not just individual screens.
+
+### Customer tests
+
+- Registration.
+- Unique Market ID generation.
+- Location selection.
+- Location change after relocation.
+- Automatic delivery-point reassignment.
+- Browsing.
+- Live session entry.
+- Request to speak.
+- Purchase request approval.
+- Payment.
+- Order tracking.
+- Delivery-point pickup.
+- Home delivery.
+- Reviews.
+- Referral qualification.
+
+### Trader tests
+
+- Registration.
+- Verification.
+- Approval.
+- Market ID creation.
+- Free trial.
+- Subscription billing.
+- Product uploads.
+- Inventory management.
+- Live session creation.
+- Customer permission management.
+- Purchase request submission.
+- Order tracking.
+- Collection inspection.
+- Earnings verification.
+- Settlement records.
+- Trader referrals.
+
+### Collection and delivery tests
+
+- Facility creation.
+- Automatic assignment.
+- Admin access restrictions.
+- Product inspection.
+- Weight discrepancies.
+- Parcel handover.
+- Dispatch.
+- Delivery-point receipt.
+- Customer pickup PIN.
+- Home delivery proof.
+- Missing and damaged parcel reporting.
+
+### Head Admin tests
+
+- Global monitoring.
+- Customer search.
+- Trader search.
+- Transaction search.
+- Facility creation.
+- Staff assignment.
+- Pricing configuration.
+- Subscription configuration.
+- Referral configuration.
+- Fleet management.
+- Dispute resolution.
+- Audit trail review.
+
+### Security and reliability tests
+
+- Duplicate payment prevention.
+- Duplicate Market ID prevention.
+- Invalid role access.
+- Unauthorised facility access.
+- Invalid status transitions.
+- Webhook verification.
+- Inventory race conditions.
+- Session security.
+- Data recovery.
+- API rate limits.
+
+Provide unit, integration and end-to-end tests for critical workflows.
+
+---
+
+# 31. DEPLOYMENT AND HANDOVER
+
+Prepare the application for production deployment.
+
+Provide:
+
+- Production build configuration.
+- Database migration instructions.
+- Environment variable example file.
+- Payment provider setup instructions.
+- Live video provider setup instructions.
+- Object storage setup instructions.
+- Notification provider setup instructions.
+- Domain and HTTPS configuration.
+- Deployment instructions.
+- Backup and recovery instructions.
+- Monitoring instructions.
+- Admin account creation procedure.
+- Production security checklist.
+
+Never commit real API keys, secrets, passwords or private credentials to GitHub.
+
+The application must be deployable through a documented process.
+
+---
+
+# 32. REQUIRED DELIVERY MILESTONES
+
+Do not attempt to deliver a superficial application with every menu present but no working backend.
+
+Build in controlled stages.
+
+### Phase 1 — Foundation
+
+- Repository audit.
+- Architecture.
+- Database.
+- Authentication.
+- Role management.
+- Customer registration.
+- Trader registration.
+- Market ID generation.
+- Location database.
+
+### Phase 2 — Marketplace
+
+- Customer home screen.
+- Trader storefront.
+- Product catalogue.
+- Search and categories.
+- Inventory.
+- Trader approval.
+
+### Phase 3 — Live Commerce
+
+- Live video.
+- Viewer experience.
+- Participant permissions.
+- Trader Live Control Centre.
+- Questions.
+- Bargaining.
+- Purchase requests.
+
+### Phase 4 — Orders and Payments
+
+- Customer approval.
+- Parent orders.
+- Trader sub-orders.
+- Inventory reservation.
+- Payment provider integration.
+- Platform fees.
+- Trader earnings records.
+
+### Phase 5 — Collection and Delivery
+
+- Collection centre management.
+- Collection Admin dashboard.
+- Automatic collection assignment.
+- Delivery point management.
+- Automatic delivery assignment.
+- Customer location changes.
+- Delivery Point Admin dashboard.
+- Pickup and home delivery.
+
+### Phase 6 — Fleet Operations
+
+- Vehicle management.
+- Rider and driver management.
+- Dispatch.
+- Standard and Premium delivery.
+- Route grouping.
+- GPS integration.
+- Delivery tracking.
+
+### Phase 7 — Administration and Monetisation
+
+- Global Head Admin.
+- Subscription management.
+- Trial and proration.
+- Referral programme.
+- Fee configuration.
+- Global transaction monitoring.
+- Reports and reconciliation.
+
+### Phase 8 — Testing and Launch
+
+- Security testing.
+- Performance testing.
+- End-to-end testing.
+- Production deployment.
+- Documentation.
+- Final handover.
+
+The owner must be able to review each milestone before proceeding to the next major stage.
+
+---
+
+# 33. CONFIGURATION ITEMS THAT MUST NOT BE INVENTED
+
+Build these as configurable settings or clearly identified owner decisions:
+
+- Final marketplace brand name.
+- Logo and brand colours.
+- Payment provider and production credentials.
+- Live video provider and production credentials.
+- SMS, email and push notification providers.
+- Exact referral reward amounts.
+- Final trial duration.
+- Final subscription billing policy.
+- Delivery prices by area and service type.
+- Standard and Premium delivery targets.
+- Maximum live-room participant and speaker capacity.
+- Collection and delivery facility addresses.
+- Staff and fleet information.
+- GPS provider or hardware.
+- Applicable legal and operational approvals.
+
+Use the proposed starting values in this specification as defaults where appropriate, but make them editable through the Head Admin dashboard.
+
+Do not fabricate actual operating facilities, staff, payment accounts, fleet vehicles or live GPS positions.
+
+---
+
+# 34. FINAL ACCEPTANCE CRITERIA
+
+The project is not complete merely because the application looks attractive.
+
+The application is complete only when the following are genuinely functional:
+
+1. Customers can register and receive permanent unique Market IDs.
+2. Traders can register, be verified and receive permanent Trader Market IDs.
+3. Approved traders can manage products and storefronts.
+4. Traders can host genuine live shopping sessions.
+5. Customers can watch and request speaking permissions.
+6. Traders can manage live participants.
+7. Customers can bargain and submit purchase requests.
+8. Traders can submit purchases for customer approval.
+9. Customers can accept or reject purchases.
+10. Accepted orders can be paid through a real configured payment integration.
+11. Multiple trader orders can be grouped under a parent customer order.
+12. Collection centres can be created and automatically assigned.
+13. Collection staff can inspect goods and record discrepancies.
+14. Delivery points can be created and automatically assigned.
+15. Customers can change their registered location from their account.
+16. Location changes correctly affect future delivery assignments without corrupting existing orders.
+17. Standard and Premium paid delivery services work.
+18. Company-owned fleet resources can be managed.
+19. Dispatch and delivery progress can be tracked.
+20. Customers can collect packages securely or receive home delivery.
+21. Traders can view verified earnings and settlement history.
+22. Subscription trials, monthly billing and reminders work.
+23. Customer and trader referral programmes work.
+24. Collection Point Admins and Delivery Point Admins have restricted facility-level access.
+25. The Main Head Admin can monitor every customer, trader, facility, order and transaction.
+26. Every important transaction and administrative action has an audit trail.
+27. Payment, inventory, order and settlement operations are protected against duplication and inconsistent updates.
+28. The application has appropriate security, testing, deployment documentation and production configuration.
+
+---
+
+# 35. YOUR FIRST RESPONSE AND WORKING METHOD
+
+Start by auditing the supplied GitHub repository.
+
+Do not immediately redesign everything or delete existing working features.
+
+First provide:
+
+1. Current technology stack.
+2. Existing functionality that can be reused.
+3. Missing functionality.
+4. Database and backend assessment.
+5. Recommended architecture.
+6. External services and credentials required.
+7. Potential technical risks.
+8. A realistic implementation plan.
+
+Then proceed with implementation in the phases above.
+
+For each phase, explain:
+
+- What has been implemented.
+- Which database tables and APIs were created or changed.
+- Which workflows are genuinely working.
+- Which external credentials are still required.
+- Which tests have passed.
+- Which issues remain.
+
+Do not claim a feature is complete if it is only a frontend mock-up.
+
+Do not silently skip requirements.
+
+Do not replace real integrations with fake success responses.
+
+If a requirement creates a technical, financial, legal or operational risk, explain the issue and propose a safe implementation.
+
+**Your ultimate objective is to deliver a genuine, scalable, secure and commercially usable live-commerce marketplace—not simply a visually impressive demo.**

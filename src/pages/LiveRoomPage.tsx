@@ -1,0 +1,583 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Eye,
+  Hand,
+  Mic,
+  Video,
+  Send,
+  ShoppingBag,
+  Users,
+  Shield,
+  MessageSquare,
+  Lock,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react';
+import { ActivationGateModal } from '../components/ActivationGateModal.tsx';
+import { apiFetch } from '../lib/firebase.ts';
+import { navigate } from '../lib/router.ts';
+import { useAuth } from '../context/AuthContext.tsx';
+import type { LiveSessionRecord, ProductRecord, TraderRecord } from '../types.ts';
+
+interface LiveMessage {
+  id: string;
+  senderName: string;
+  senderRole: string;
+  senderMarketId?: string | null;
+  kind: string;
+  body: string;
+  isPrivateToHost?: boolean;
+  createdAt: string;
+}
+
+interface LiveParticipant {
+  userId: string;
+  displayName: string;
+  role: string;
+  marketId?: string | null;
+  handRaised?: boolean;
+  speakRequested?: boolean;
+  videoRequested?: boolean;
+  canSpeak?: boolean;
+  canVideo?: boolean;
+  isMuted?: boolean;
+}
+
+interface RecentPurchase {
+  id: string;
+  customerMarketId: string;
+  productSummary: string;
+  status: string;
+  createdAt: string;
+}
+
+interface SessionPayload {
+  session: LiveSessionRecord;
+  trader: TraderRecord;
+  products: ProductRecord[];
+  activeProduct: ProductRecord | null;
+  participants: LiveParticipant[];
+  messages: LiveMessage[];
+  recentPurchases: RecentPurchase[];
+  canJoinLive: boolean;
+  canParticipate: boolean;
+  activationRequired: boolean;
+  activationFee: string;
+  providerStatus: { provider: string; configured: boolean; note: string };
+}
+
+export function LiveRoomPage({ sessionId }: { sessionId: string }) {
+  const { user, settings } = useAuth();
+  const [data, setData] = useState<SessionPayload | null>(null);
+  const [messages, setMessages] = useState<LiveMessage[]>([]);
+  const [participants, setParticipants] = useState<LiveParticipant[]>([]);
+  const [recentPurchases, setRecentPurchases] = useState<RecentPurchase[]>([]);
+  const [viewerCount, setViewerCount] = useState(0);
+  const [activeProduct, setActiveProduct] = useState<ProductRecord | null>(null);
+  const [chatText, setChatText] = useState('');
+  const [bargainMode, setBargainMode] = useState(false);
+  const [incomingRequest, setIncomingRequest] = useState<{ requestRef: string; productName: string; quantity: number; agreedUnitPrice: string } | null>(null);
+  const [notice, setNotice] = useState('');
+  const [gateOpen, setGateOpen] = useState(false);
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const isCustomer = user?.role === 'CUSTOMER';
+  const isActivatedCustomer = Boolean(isCustomer && user?.customerProfile?.isActivated);
+  const canConverse = Boolean(user && (user.role === 'TRADER' || user.role === 'MAIN_HEAD_ADMIN' || isActivatedCustomer));
+
+  useEffect(() => {
+    apiFetch(`/api/live/sessions/${sessionId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload: SessionPayload | null) => {
+        if (!payload) return;
+        setData(payload);
+        setMessages(payload.messages || []);
+        setParticipants(payload.participants || []);
+        setRecentPurchases(payload.recentPurchases || []);
+        setViewerCount(payload.session.viewerCount);
+        setActiveProduct(payload.activeProduct);
+      })
+      .catch(() => {});
+  }, [sessionId, user?.userId, isActivatedCustomer]);
+
+  // Connect WebSocket: activated users join as participants; unactivated customers & guests watch read-only via room:observe
+  useEffect(() => {
+    let closed = false;
+
+    if (user && canConverse) {
+      void apiFetch(`/api/live/sessions/${sessionId}/join`, { method: 'POST' }).then(async (r) => {
+        if (!r.ok && !closed) {
+          const json = (await r.json().catch(() => ({}))) as { error?: string };
+          if (json.error) setNotice(json.error);
+        }
+      });
+    }
+
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/live`);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      if (user && canConverse) {
+        ws.send(
+          JSON.stringify({
+            type: 'room:join',
+            sessionId,
+            userId: user.userId,
+            displayName: user.fullName,
+            role: user.role === 'TRADER' ? 'HOST' : 'CUSTOMER',
+            marketId: user.customerProfile?.marketId || user.traderProfile?.marketId || null,
+          }),
+        );
+      } else {
+        ws.send(JSON.stringify({ type: 'room:observe', sessionId }));
+      }
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data) as { event: string; payload: unknown };
+        if (msg.event === 'room:error') {
+          const errPayload = msg.payload as { code?: string; message?: string };
+          if (errPayload.code === 'ACTIVATION_REQUIRED') {
+            setGateOpen(true);
+          } else if (errPayload.code === 'TRADER_SUBSCRIPTION_REQUIRED') {
+            setNotice(errPayload.message || 'Trader subscription renewal required before sending messages or responding to customers.');
+          } else if (errPayload.message) {
+            setNotice(errPayload.message);
+          }
+        } else if (msg.event === 'presence:updated') {
+          const p = msg.payload as { viewerCount: number; participants: LiveParticipant[] };
+          setViewerCount(p.viewerCount);
+          if (p.participants) setParticipants(p.participants);
+        } else if (msg.event === 'message:created') {
+          const m = msg.payload as LiveMessage;
+          setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+        } else if (msg.event === 'product:featured') {
+          const p = msg.payload as { product: ProductRecord };
+          if (p.product) setActiveProduct(p.product);
+        } else if (msg.event === 'purchase_request:created') {
+          setIncomingRequest(msg.payload as { requestRef: string; productName: string; quantity: number; agreedUnitPrice: string });
+        } else if (msg.event === 'participant:updated') {
+          const u = msg.payload as Partial<LiveParticipant> & { userId: string };
+          setParticipants((prev) => prev.map((x) => (x.userId === u.userId ? { ...x, ...u } : x)));
+        }
+      } catch {
+        // ignore malformed WS frame
+      }
+    };
+
+    return () => {
+      closed = true;
+      ws.close();
+      wsRef.current = null;
+    };
+  }, [sessionId, user?.userId, canConverse]);
+
+  const requireActivationOrRun = (fn: () => void) => {
+    if (!canConverse) {
+      setGateOpen(true);
+      return;
+    }
+    fn();
+  };
+
+  const sendAction = (type: string, body?: string, kind?: string) => {
+    requireActivationOrRun(() => {
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        setNotice('Connecting to live room signaling...');
+        return;
+      }
+      wsRef.current.send(JSON.stringify({ type, body, kind }));
+      if (type === 'room:request_speak') setNotice('Permission to speak requested from trader.');
+      if (type === 'room:request_video') setNotice('Permission to appear on video requested.');
+      if (type === 'room:raise_hand') setNotice('Hand raised in live queue.');
+    });
+  };
+
+  const handleChatSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canConverse) {
+      setGateOpen(true);
+      return;
+    }
+    if (!chatText.trim()) return;
+    sendAction('room:chat', chatText.trim(), bargainMode ? 'BARGAIN_OFFER' : 'CHAT');
+    setChatText('');
+    setBargainMode(false);
+  };
+
+  const sym = settings?.currencySymbol || 'GH₵';
+  const activationFee = data?.activationFee || settings?.customerActivationFee || '5.00';
+
+  if (!data) {
+    return (
+      <div className="min-h-screen bg-[#0f0b20] text-white flex items-center justify-center text-sm">
+        Loading live market room...
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0f0b20] text-white flex flex-col">
+      <header className="border-b border-white/10 bg-[#15102c] px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button onClick={() => navigate('/')} className="text-slate-300 hover:text-white shrink-0">
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            {data.trader?.logoUrl ? (
+              <img
+                src={data.trader.logoUrl}
+                alt={data.trader.businessName}
+                referrerPolicy="no-referrer"
+                className="h-9 w-9 rounded-full object-cover shrink-0 border border-violet-400/40"
+              />
+            ) : (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet-700 to-indigo-600 font-display text-xs font-bold text-white">
+                {(data.trader?.businessName || 'S').slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-base font-bold text-white">{data.session.title}</h1>
+              <p className="text-xs text-violet-200/75">
+                {data.trader?.businessName} · {data.trader?.marketId} · {viewerCount} watching
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0 text-xs">
+            {!canConverse && (
+              <button
+                onClick={() => setGateOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                Activate ({sym} {Number(activationFee).toFixed(2)})
+              </button>
+            )}
+            <span className="font-semibold text-rose-400">{data.session.status}</span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-slate-300 tabular-nums">
+              <Users className="h-3.5 w-3.5" />
+              {viewerCount}
+            </span>
+          </div>
+        </div>
+      </header>
+
+      {data.trader?.subscriptionState?.isRestricted && (
+        <div className="bg-amber-950/85 border-b border-amber-500/40 px-4 py-3">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+            <span className="inline-flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
+              <strong>{data.trader.subscriptionState.customerFacingLabel || 'Limited Availability'}</strong>
+              <span className="hidden sm:inline text-amber-200/85">
+                — Host trader cannot respond to customers until their monthly subscription is settled and approved.
+              </span>
+            </span>
+            {user?.role === 'TRADER' && user.traderProfile?.id === data.trader.id && (
+              <button
+                onClick={() => navigate('/trader')}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Settle Subscription
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {incomingRequest && (
+        <div className="bg-emerald-950/90 border-b border-emerald-500/40 px-4 py-3">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 text-sm">
+            <span>
+              New Purchase Request <strong>{incomingRequest.requestRef}</strong>: {incomingRequest.quantity}× {incomingRequest.productName} at {sym} {Number(incomingRequest.agreedUnitPrice).toFixed(2)}
+            </span>
+            <button
+              onClick={() => navigate('/orders')}
+              className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              Review &amp; Approve
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-6 p-4 lg:grid-cols-12 sm:p-6">
+        <section className="lg:col-span-8 flex flex-col gap-5">
+          {/* Live Stage */}
+          <div className="relative overflow-hidden rounded-2xl border border-violet-500/25 bg-[#090616] aspect-[16/10] sm:aspect-[16/9]">
+            <img
+              src={data.trader?.bannerUrl || '/images/hero_live_market.jpg'}
+              alt={data.trader?.businessName || 'Live trader stage'}
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover opacity-70"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
+
+            <div className="absolute top-4 left-4 right-4 flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="rounded-lg bg-black/65 px-3 py-1.5 text-xs text-slate-100 backdrop-blur-sm">
+                  Host: {data.trader?.businessName} · {data.session.provider}
+                </span>
+                {!canConverse && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 backdrop-blur-sm">
+                    <Eye className="h-3.5 w-3.5" />
+                    Preview Mode
+                  </span>
+                )}
+              </div>
+              {!data.providerStatus.configured && (
+                <div className="max-w-xs rounded-lg border border-amber-400/35 bg-black/75 px-3 py-1.5 text-[11px] text-amber-200 backdrop-blur-sm">
+                  WebSocket signaling active · Add LiveKit keys for live SFU video
+                </div>
+              )}
+            </div>
+
+            <div className="absolute bottom-4 left-4 right-4 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="text-xs text-violet-200">{data.session.announcement}</p>
+                <p className="mt-1 text-xs text-slate-300 flex items-center gap-1.5">
+                  <Shield className="h-3.5 w-3.5 text-emerald-400" />
+                  Customers talk strictly with the host trader. Private customer-to-customer DMs are disabled.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => sendAction('room:raise_hand')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-xs font-medium text-white backdrop-blur-sm hover:bg-white/25"
+                >
+                  <Hand className="h-3.5 w-3.5" />
+                  Raise Hand
+                </button>
+                <button
+                  onClick={() => sendAction('room:request_speak')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-xs font-medium text-white backdrop-blur-sm hover:bg-white/25"
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                  Request Speak
+                </button>
+                <button
+                  onClick={() => sendAction('room:request_video')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-xs font-medium text-white backdrop-blur-sm hover:bg-white/25"
+                >
+                  <Video className="h-3.5 w-3.5" />
+                  Request Video
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {notice && (
+            <div className="rounded-xl border border-violet-500/35 bg-violet-950/60 px-4 py-2.5 text-xs text-violet-100">
+              {notice}
+            </div>
+          )}
+
+          {/* Featured Product Card */}
+          {activeProduct && (
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#171130] p-4">
+              <div className="flex items-center gap-4">
+                <img
+                  src={activeProduct.images?.[0] || '/images/product_tomatoes.jpg'}
+                  alt={activeProduct.name}
+                  referrerPolicy="no-referrer"
+                  className="h-16 w-20 rounded-lg object-cover shrink-0"
+                />
+                <div>
+                  <p className="text-xs text-violet-300">Currently Presenting</p>
+                  <h2 className="text-base font-bold text-white">{activeProduct.name}</h2>
+                  <p className="font-mono text-sm font-semibold text-amber-300 tabular-nums">
+                    {sym} {Number(activeProduct.price).toFixed(2)} / {activeProduct.unit} · {activeProduct.weightKg} kg
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  onClick={() =>
+                    requireActivationOrRun(() => {
+                      setBargainMode(true);
+                      setChatText(`Offer for ${activeProduct.name}: `);
+                    })
+                  }
+                  className="flex-1 sm:flex-none rounded-lg border border-violet-400/40 px-4 py-2 text-xs font-semibold text-violet-100 hover:bg-violet-900/60"
+                >
+                  Private Bargain
+                </button>
+                <button
+                  onClick={() =>
+                    requireActivationOrRun(() => {
+                      sendAction(
+                        'room:chat',
+                        `I'd like to buy ${activeProduct.name} (Market ID: ${user?.customerProfile?.marketId || 'N/A'})`,
+                        'QUESTION',
+                      );
+                      setNotice('Purchase interest sent to trader. They will send an approval request to your Orders screen.');
+                    })
+                  }
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  Request Buy
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Active Trader & Online Activated Customers Grid (Visible to Observers too!) */}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="rounded-2xl border border-white/10 bg-[#15102c] p-4">
+              <h3 className="text-xs font-semibold text-violet-200 mb-3 flex items-center gap-1.5">
+                <Users className="h-4 w-4 text-violet-400" />
+                Active in This Room ({participants.length})
+              </h3>
+              {participants.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  No activated customers have joined the stage yet. Be the first once activated.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {participants.slice(0, 8).map((p) => (
+                    <div key={p.userId} className="rounded-xl bg-white/5 border border-white/10 p-2.5 text-xs">
+                      <p className="font-semibold text-white truncate">{p.displayName}</p>
+                      <p className="text-[11px] text-violet-300 mt-0.5">
+                        {p.role === 'HOST'
+                          ? 'Trader (Host)'
+                          : p.canSpeak
+                            ? 'Speaking Live'
+                            : p.handRaised
+                              ? 'Hand Raised'
+                              : p.marketId || 'Customer'}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#15102c] p-4">
+              <h3 className="text-xs font-semibold text-emerald-300 mb-3 flex items-center gap-1.5">
+                <ShoppingBag className="h-4 w-4 text-emerald-400" />
+                Recent Purchases in This Market ({recentPurchases.length})
+              </h3>
+              {recentPurchases.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  Confirmed orders from activated shoppers in this market appear here live.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {recentPurchases.slice(0, 5).map((rp) => (
+                    <div key={rp.id} className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-3 py-2 text-[11px]">
+                      <span className="truncate text-slate-200">
+                        <strong className="font-mono text-emerald-300">{rp.customerMarketId}</strong> · {rp.productSummary}
+                      </span>
+                      <span className="text-slate-400 shrink-0">{rp.status.replace(/_/g, ' ')}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Live Public Conversation Rail — Read-Only Preview for Unactivated Customers */}
+        <aside className="lg:col-span-4 flex flex-col rounded-2xl border border-white/10 bg-[#15102c] overflow-hidden min-h-[500px]">
+          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <MessageSquare className="h-4 w-4 text-violet-400" />
+              {canConverse ? 'Live Conversation' : 'Live Activity Preview'}
+            </div>
+            <span className="text-xs text-slate-400 tabular-nums">{messages.length} msgs</span>
+          </div>
+
+          {!canConverse && (
+            <div className="border-b border-amber-400/25 bg-amber-950/40 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="text-[11px] leading-snug text-amber-100">
+                <strong className="text-amber-300">Read-only preview.</strong> Activate once ({sym} {Number(activationFee).toFixed(2)}) to chat &amp; order.
+              </div>
+              <button
+                onClick={() => setGateOpen(true)}
+                className="rounded-lg bg-violet-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-500 whitespace-nowrap shrink-0"
+              >
+                Activate
+              </button>
+            </div>
+          )}
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            {messages.length === 0 && (
+              <p className="text-xs text-slate-400 flex items-center gap-1.5">
+                {canConverse ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                    You are activated. Ask the trader about quality, weight, or delivery times.
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+                    Public messages from the host trader and activated customers will stream here live.
+                  </>
+                )}
+              </p>
+            )}
+            {messages.map((m) => (
+              <div key={m.id} className={`rounded-xl px-3 py-2 text-xs ${m.isPrivateToHost ? 'bg-amber-950/60 border border-amber-500/30' : 'bg-white/5'}`}>
+                <div className="flex items-center justify-between text-[11px] text-violet-300">
+                  <span className="font-semibold">
+                    {m.senderName} {m.senderRole === 'TRADER' ? '(Host)' : ''}
+                  </span>
+                  {m.isPrivateToHost && <span className="text-amber-300">Private Bargain</span>}
+                </div>
+                <p className="mt-1 text-slate-100 leading-relaxed">{m.body}</p>
+              </div>
+            ))}
+          </div>
+
+          <form onSubmit={handleChatSubmit} className="border-t border-white/10 p-3 space-y-2">
+            {bargainMode && (
+              <div className="flex items-center justify-between text-[11px] text-amber-300">
+                <span>Private bargain message (visible only to trader)</span>
+                <button type="button" onClick={() => setBargainMode(false)} className="underline">Cancel</button>
+              </div>
+            )}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                onFocus={() => {
+                  if (!canConverse) setGateOpen(true);
+                }}
+                readOnly={!canConverse}
+                placeholder={
+                  canConverse
+                    ? bargainMode
+                      ? 'Enter price offer...'
+                      : 'Talk to the trader...'
+                    : `Activate (${sym} ${Number(activationFee).toFixed(2)} once) to join chat`
+                }
+                className="flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-xs text-white placeholder-slate-400 focus:border-violet-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-violet-600 px-3 py-2 text-white hover:bg-violet-500"
+                aria-label="Send message"
+              >
+                {canConverse ? <Send className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+              </button>
+            </div>
+          </form>
+        </aside>
+      </main>
+
+      <ActivationGateModal
+        open={gateOpen}
+        onClose={() => setGateOpen(false)}
+        contextLabel={data.trader?.businessName}
+        activationFee={activationFee}
+        previewButtonLabel="Continue Watching Live Preview"
+      />
+    </div>
+  );
+}
