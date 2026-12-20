@@ -1,9 +1,9 @@
+import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
 import { and, desc, eq, gt, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -98,8 +98,6 @@ import {
   loadSponsorAds,
   isSafeHttpOrRelativeUrl,
 } from './src/server/subscriptions.ts';
-
-dotenv.config();
 
 const app = express();
 app.set('trust proxy', 1);
@@ -589,36 +587,149 @@ app.get('/api/payments/config', async (_req, res) => {
   }
 });
 
+interface LocationsTreePayload {
+  countries: Array<typeof countries.$inferSelect>;
+  regions: Array<typeof regions.$inferSelect>;
+  cities: Array<typeof cities.$inferSelect>;
+  areas: Array<typeof areas.$inferSelect>;
+  deliveryPoints: Array<typeof deliveryPoints.$inferSelect>;
+  collectionCentres: Array<typeof collectionCentres.$inferSelect>;
+}
+
+const LOCATIONS_CACHE_TTL_MS = 10 * 60_000;
+let cachedLocationsTree: { data: LocationsTreePayload; fetchedAt: number } | null = null;
+let locationsFetchInFlight: Promise<LocationsTreePayload> | null = null;
+
+function invalidateLocationsCache() {
+  cachedLocationsTree = null;
+}
+
+function extractSafeDbErrorCode(err: unknown): string {
+  const chain: unknown[] = [];
+  let cur: unknown = err;
+  for (let i = 0; i < 4 && cur; i++) {
+    chain.push(cur);
+    if (typeof cur === 'object' && cur !== null && 'cause' in cur) {
+      cur = (cur as { cause?: unknown }).cause;
+    } else {
+      break;
+    }
+  }
+  for (const item of chain) {
+    if (item && typeof item === 'object' && 'code' in item) {
+      const code = (item as { code?: unknown }).code;
+      if (typeof code === 'string' && code.length > 0 && code.length <= 40) {
+        return code;
+      }
+    }
+  }
+  for (const item of chain) {
+    const msg = item instanceof Error ? item.message : typeof item === 'string' ? item : '';
+    if (!msg) continue;
+    if (/client password must be a string/i.test(msg)) return 'MISSING_SQL_PASSWORD';
+    if (/connection terminated due to connection timeout/i.test(msg)) return 'CONN_TIMEOUT';
+    if (/connection terminated unexpectedly/i.test(msg)) return 'CONN_TERMINATED';
+    if (/timeout exceeded when trying to connect/i.test(msg)) return 'POOL_CONNECT_TIMEOUT';
+    if (/no such file or directory/i.test(msg)) return 'SOCKET_ENOENT';
+    if (/econnrefused/i.test(msg)) return 'ECONNREFUSED';
+    if (/econnreset/i.test(msg)) return 'ECONNRESET';
+    if (/relation .* does not exist/i.test(msg)) return 'MISSING_TABLE';
+    if (/column .* does not exist/i.test(msg)) return 'MISSING_COLUMN';
+    if (/sasl|scram/i.test(msg)) return 'AUTH_SASL';
+    if (/ssl/i.test(msg)) return 'SSL_ERROR';
+    if (/terminating connection/i.test(msg)) return 'DB_TERMINATED';
+    if (/starting up/i.test(msg)) return 'DB_STARTING';
+  }
+  if (!process.env['SQL_HOST']) return 'MISSING_SQL_HOST';
+  const deepest = chain[chain.length - 1];
+  if (deepest instanceof Error && deepest.name) return deepest.name;
+  return 'UNKNOWN';
+}
+
+async function fetchLocationsTreeFromDb(): Promise<LocationsTreePayload> {
+  // Run sequentially so loading locations uses 1 pooled connection instead of 6 parallel ones
+  const allCountries = await db.select().from(countries).where(eq(countries.active, true));
+  const allRegions = await db.select().from(regions).where(eq(regions.active, true));
+  const allCities = await db.select().from(cities).where(eq(cities.active, true));
+  const allAreas = await db.select().from(areas).where(eq(areas.active, true));
+  const allDlv = await db.select().from(deliveryPoints).where(eq(deliveryPoints.active, true));
+  const allCol = await db.select().from(collectionCentres).where(eq(collectionCentres.active, true));
+  return {
+    countries: allCountries,
+    regions: allRegions,
+    cities: allCities,
+    areas: allAreas,
+    deliveryPoints: allDlv,
+    collectionCentres: allCol,
+  };
+}
+
+async function loadLocationsTreeWithRetry(): Promise<LocationsTreePayload> {
+  if (locationsFetchInFlight) return locationsFetchInFlight;
+  const retryDelaysMs = [400, 1000, 2000, 3000];
+  const task = (async () => {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      try {
+        const data = await fetchLocationsTreeFromDb();
+        cachedLocationsTree = { data, fetchedAt: Date.now() };
+        return data;
+      } catch (err) {
+        lastErr = err;
+        const code = extractSafeDbErrorCode(err);
+        if (attempt < retryDelaysMs.length) {
+          console.warn(
+            `Locations query transient failure (attempt ${attempt + 1}, code=${code}), retrying in ${retryDelaysMs[attempt]}ms`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+        }
+      }
+    }
+    throw lastErr;
+  })();
+  locationsFetchInFlight = task;
+  try {
+    return await task;
+  } finally {
+    if (locationsFetchInFlight === task) locationsFetchInFlight = null;
+  }
+}
+
+// Automatically clear locations cache when Head Admin updates locations or facilities
+app.use('/api/admin', (req, res, next) => {
+  if (
+    req.method !== 'GET' &&
+    (req.path.startsWith('/locations/') || req.path.startsWith('/facilities/'))
+  ) {
+    res.on('finish', () => {
+      if (res.statusCode < 400) invalidateLocationsCache();
+    });
+  }
+  next();
+});
+
 app.get('/api/locations/tree', async (_req, res) => {
-  const queryLocations = () =>
-    Promise.all([
-      db.select().from(countries).where(eq(countries.active, true)),
-      db.select().from(regions).where(eq(regions.active, true)),
-      db.select().from(cities).where(eq(cities.active, true)),
-      db.select().from(areas).where(eq(areas.active, true)),
-      db.select().from(deliveryPoints).where(eq(deliveryPoints.active, true)),
-      db.select().from(collectionCentres).where(eq(collectionCentres.active, true)),
-    ]);
+  res.setHeader('Cache-Control', 'no-store');
+  const now = Date.now();
+  if (cachedLocationsTree) {
+    res.json(cachedLocationsTree.data);
+    if (now - cachedLocationsTree.fetchedAt >= LOCATIONS_CACHE_TTL_MS) {
+      // Stale-while-revalidate in the background so users never hit cold-proxy errors
+      loadLocationsTreeWithRetry().catch((err) => {
+        const code = extractSafeDbErrorCode(err);
+        console.warn(`Background locations refresh failed (code=${code})`);
+      });
+    }
+    return;
+  }
 
   try {
-    res.setHeader('Cache-Control', 'no-store');
-    let rows: Awaited<ReturnType<typeof queryLocations>>;
-    try {
-      rows = await queryLocations();
-    } catch {
-      rows = await queryLocations();
-    }
-    const [allCountries, allRegions, allCities, allAreas, allDlv, allCol] = rows;
-    res.json({
-      countries: allCountries,
-      regions: allRegions,
-      cities: allCities,
-      areas: allAreas,
-      deliveryPoints: allDlv,
-      collectionCentres: allCol,
-    });
+    const data = await loadLocationsTreeWithRetry();
+    res.json(data);
   } catch (err) {
-    handleRouteError(res, err, 'Failed to load locations.');
+    const code = extractSafeDbErrorCode(err);
+    console.error(`Failed to load locations (code=${code}):`, err);
+    res.status(500).json({ error: 'Failed to load locations.', code });
   }
 });
 
@@ -6141,6 +6252,17 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Dwadie Live Marketplace server listening on http://0.0.0.0:${PORT}`);
+    // Pre-warm locations cache with retries so Cloud SQL proxy wake-up never causes a blank dropdown
+    const warmLocations = (remaining = 3) => {
+      loadLocationsTreeWithRetry().catch((err) => {
+        const code = extractSafeDbErrorCode(err);
+        console.warn(`Locations cache warm-up deferred (code=${code})`);
+        if (remaining > 0) {
+          setTimeout(() => warmLocations(remaining - 1), 5000);
+        }
+      });
+    };
+    warmLocations();
   });
 }
 

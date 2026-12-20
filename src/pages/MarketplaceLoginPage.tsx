@@ -215,11 +215,6 @@ export function MarketplaceLoginPage() {
           <ArrowLeft className="h-4 w-4" />
           Back to Marketplace
         </button>
-        <div className="flex items-center gap-4 text-xs text-slate-500">
-          <button onClick={() => navigate('/ops/login')} className="hover:text-[#07193f]">
-            Facility Ops Login
-          </button>
-        </div>
       </div>
 
       <div className="mx-auto w-full max-w-xl my-auto py-8">
@@ -394,8 +389,8 @@ export function MarketplaceLoginPage() {
                     </div>
                     <p className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] leading-relaxed text-emerald-900">
                       Each trader receives a unique stall tag counted per market location with the shortened market code (for example,{' '}
-                      <strong className="font-mono">AB-0000001-MK</strong> in Mokola, then{' '}
-                      <strong className="font-mono">GK-0000002-MK</strong>) so the Khaya Assistant can quickly locate your stall for pickups.
+                      <strong className="font-mono">AB-01-MK</strong> in Mokola, then{' '}
+                      <strong className="font-mono">GK-02-MK</strong>) so the Khaya Assistant can quickly locate your stall for pickups.
                     </p>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">Shop / Stall Street Address</label>

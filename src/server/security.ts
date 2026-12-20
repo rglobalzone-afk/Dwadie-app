@@ -412,7 +412,7 @@ export async function generateTraderPickupTag(businessName: string, marketLocati
   const seq = await nextSequence(`trader_loc_${locKey}`);
   const initials = computeTraderInitials(businessName);
   const locCode = computeLocationCode(marketLocation);
-  return `${initials}-${String(seq).padStart(7, '0')}-${locCode}`;
+  return `${initials}-${String(seq).padStart(2, '0')}-${locCode}`;
 }
 
 export async function generateReferralCode(prefix: 'CR' | 'TR'): Promise<string> {

@@ -237,7 +237,7 @@ export const traderProfiles = pgTable('trader_profiles', {
   areaId: uuid('area_id').references(() => areas.id),
   marketLocation: text('market_location').notNull().default(''), // e.g., Mokola
   marketCorner: text('market_corner').notNull().default(''), // e.g., Bookshop
-  pickupTag: text('pickup_tag'), // Short per-location identity for Khaya Assistant, e.g., AB0000001
+  pickupTag: text('pickup_tag'), // Short per-location identity for Khaya Assistant, e.g., AB-01-MK
   businessAddress: text('business_address').notNull().default(''),
   operatingHours: text('operating_hours').notNull().default('07:00 - 18:00'),
   idDocumentRef: text('id_document_ref'),

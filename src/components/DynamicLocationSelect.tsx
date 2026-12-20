@@ -29,7 +29,14 @@ export function DynamicLocationSelect({ valueAreaId, onChangeArea, dark = false 
         });
         const contentType = r.headers.get('content-type') || '';
         if (!r.ok) {
-          throw new Error(`HTTP ${r.status}`);
+          let detail = `HTTP ${r.status}`;
+          if (contentType.includes('application/json')) {
+            const errBody = (await r.json().catch(() => null)) as { error?: string; code?: string } | null;
+            if (errBody?.error || errBody?.code) {
+              detail = `HTTP ${r.status}: ${[errBody.error, errBody.code ? `(${errBody.code})` : ''].filter(Boolean).join(' ')}`;
+            }
+          }
+          throw new Error(detail);
         }
         if (!contentType.includes('application/json')) {
           throw new Error('Unexpected non-JSON response (preview session may need a refresh)');

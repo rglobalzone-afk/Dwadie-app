@@ -307,16 +307,10 @@ export function MarketplaceHomePage() {
                 <div>
                   <p className="text-sm font-bold text-[#07193f]">Live Sponsor Placement Open</p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    No active sponsor campaign is running yet. The Head Admin can publish a live sponsor banner from the admin portal.
+                    Verified sponsor campaigns and live market promotions will appear here.
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => navigate('/admin/login')}
-                className="rounded-xl bg-[#07193f] px-4 py-2 text-xs font-bold text-white hover:bg-[#102a63] whitespace-nowrap"
-              >
-                Manage Sponsor Slot
-              </button>
             </div>
           )}
         </section>
@@ -583,21 +577,6 @@ export function MarketplaceHomePage() {
           )}
         </section>
 
-        {/* Quiet Separated Portal Links */}
-        <section className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200/80 pt-6 text-xs text-slate-500">
-          <p className="font-semibold text-[#07193f]">Access Portals</p>
-          <div className="flex flex-wrap items-center gap-6">
-            <button onClick={() => navigate('/login')} className="hover:text-[#07193f] transition-colors whitespace-nowrap">
-              Customer &amp; Trader Portal
-            </button>
-            <button onClick={() => navigate('/ops/login')} className="hover:text-[#07193f] transition-colors whitespace-nowrap">
-              Collection &amp; Delivery Ops
-            </button>
-            <button onClick={() => navigate('/admin/login')} className="hover:text-[#07193f] transition-colors whitespace-nowrap">
-              Head Admin
-            </button>
-          </div>
-        </section>
       </main>
 
       <DwadieTrustFooter />

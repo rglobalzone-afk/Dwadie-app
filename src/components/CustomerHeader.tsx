@@ -110,12 +110,6 @@ export function MarketplaceFooter() {
           <button onClick={() => navigate('/login')} className="hover:text-violet-900 transition-colors whitespace-nowrap">
             Customer &amp; Trader Portal
           </button>
-          <button onClick={() => navigate('/ops/login')} className="hover:text-violet-900 transition-colors whitespace-nowrap">
-            Collection &amp; Delivery Ops
-          </button>
-          <button onClick={() => navigate('/admin/login')} className="hover:text-violet-900 transition-colors whitespace-nowrap">
-            Head Admin
-          </button>
         </div>
       </div>
     </footer>
