@@ -133,6 +133,24 @@ export function HeadAdminDashboardPage() {
   const [adActive, setAdActive] = useState(true);
   const [adBusy, setAdBusy] = useState(false);
   const [subDecisionBusy, setSubDecisionBusy] = useState<string | null>(null);
+  const [walletDeposits, setWalletDeposits] = useState<
+    Array<{
+      id: string;
+      paymentRef: string;
+      amount: string;
+      currencyCode: string;
+      receiptRef: string | null;
+      status: string;
+      note: string | null;
+      createdAt: string;
+      customerMarketId: string | null;
+      customerName: string | null;
+      customerEmail: string | null;
+      currentBalance: string;
+    }>
+  >([]);
+  const [depositBusyId, setDepositBusyId] = useState<string | null>(null);
+  const [liveReports, setLiveReports] = useState<Array<Record<string, unknown>>>([]);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -157,6 +175,22 @@ export function HeadAdminDashboardPage() {
 
   // Editable settings draft
   const [settingsDraft, setSettingsDraft] = useState<Partial<PlatformSettings>>({});
+  const [pricingRules, setPricingRules] = useState<Array<{
+    id: string;
+    name: string;
+    countryId: string;
+    deliveryMethod: string;
+    serviceLevel: string;
+    baseFee: string;
+    perKgFee: string;
+    promoFreeActive: boolean;
+    active: boolean;
+  }>>([]);
+  const [ruleName, setRuleName] = useState('');
+  const [ruleMethod, setRuleMethod] = useState<'DELIVERY_POINT' | 'HOME_DELIVERY'>('DELIVERY_POINT');
+  const [ruleService, setRuleService] = useState<'STANDARD' | 'PREMIUM'>('STANDARD');
+  const [ruleBaseFee, setRuleBaseFee] = useState('15.00');
+  const [rulePerKgFee, setRulePerKgFee] = useState('1.50');
 
   const loadAll = async () => {
     const [ov, loc, fac] = await Promise.all([
@@ -179,8 +213,15 @@ export function HeadAdminDashboardPage() {
 
   const loadTab = async (active: AdminTab) => {
     if (active === 'LEDGER') {
-      const r = await apiFetch(`/api/admin/ledger?q=${encodeURIComponent(ledgerQuery)}`);
+      const [r, dRes] = await Promise.all([
+        apiFetch(`/api/admin/ledger?q=${encodeURIComponent(ledgerQuery)}`),
+        apiFetch('/api/admin/wallet-deposits'),
+      ]);
       if (r.ok) setLedgerData((await r.json()) as typeof ledgerData);
+      if (dRes.ok) {
+        const dJson = (await dRes.json()) as { deposits: typeof walletDeposits };
+        setWalletDeposits(dJson.deposits || []);
+      }
     } else if (active === 'TRANSACTIONS') {
       const r = await apiFetch(`/api/admin/transactions?q=${encodeURIComponent(txQuery)}`);
       if (r.ok) setTransactions(((await r.json()) as { orders: Array<Record<string, unknown>> }).orders);
@@ -200,8 +241,18 @@ export function HeadAdminDashboardPage() {
       const r = await apiFetch('/api/admin/fleet');
       if (r.ok) setFleet((await r.json()) as typeof fleet);
     } else if (active === 'DISPUTES') {
-      const r = await apiFetch('/api/admin/disputes');
+      const [r, repRes] = await Promise.all([
+        apiFetch('/api/admin/disputes'),
+        apiFetch('/api/admin/live-reports'),
+      ]);
       if (r.ok) setDisputesList(((await r.json()) as { disputes: Array<Record<string, unknown>> }).disputes);
+      if (repRes.ok) setLiveReports(((await repRes.json()) as { reports: Array<Record<string, unknown>> }).reports || []);
+    } else if (active === 'SETTINGS') {
+      const r = await apiFetch('/api/admin/pricing-rules');
+      if (r.ok) {
+        const json = (await r.json()) as { rules: typeof pricingRules };
+        setPricingRules(json.rules || []);
+      }
     } else if (active === 'AUDIT') {
       const r = await apiFetch('/api/admin/audit-events');
       if (r.ok) setAuditList(((await r.json()) as { events: Array<Record<string, unknown>> }).events);
@@ -448,6 +499,8 @@ export function HeadAdminDashboardPage() {
         billingDayOfMonth: Number(settingsDraft.billingDayOfMonth ?? 29),
         gracePeriodDays: Number(settingsDraft.gracePeriodDays ?? 3),
         traderOrderFee: Number(settingsDraft.traderOrderFee),
+        khayaAssistanceFee: Number(settingsDraft.khayaAssistanceFee ?? 3),
+        productsHandlingFee: Number(settingsDraft.productsHandlingFee ?? 2),
         customerReferralReward: Number(settingsDraft.customerReferralReward),
         traderReferralReward: Number(settingsDraft.traderReferralReward),
         maxLiveSpeakers: Number(settingsDraft.maxLiveSpeakers),
@@ -458,6 +511,62 @@ export function HeadAdminDashboardPage() {
       setNotice('Platform settings saved and audited.');
       await refreshSettings();
       await loadAll();
+    }
+  };
+
+  const createPricingRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const countryId = tree?.countries[0]?.id;
+    if (!countryId) {
+      setError('Add a country in Locations before creating delivery fare rules.');
+      return;
+    }
+    setError('');
+    setNotice('');
+    const r = await apiFetch('/api/admin/pricing-rules', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: ruleName.trim(),
+        countryId,
+        deliveryMethod: ruleMethod,
+        serviceLevel: ruleService,
+        baseFee: Number(ruleBaseFee),
+        perKgFee: Number(rulePerKgFee),
+      }),
+    });
+    const json = (await r.json().catch(() => ({}))) as { error?: string };
+    if (!r.ok) {
+      setError(json.error || 'Could not add delivery fare rule.');
+      return;
+    }
+    setRuleName('');
+    setNotice('Delivery fare rule added.');
+    await loadTab('SETTINGS');
+  };
+
+  const handleDepositDecision = async (depositId: string, decision: 'APPROVE' | 'REJECT') => {
+    setError('');
+    setNotice('');
+    setDepositBusyId(depositId);
+    try {
+      const res = await apiFetch(`/api/admin/wallet-deposits/${depositId}/decision`, {
+        method: 'POST',
+        body: JSON.stringify({ decision }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; payment?: { paymentRef: string }; balanceAfter?: string };
+      if (!res.ok) {
+        setError(json.error || 'Could not update cash deposit.');
+        return;
+      }
+      setNotice(
+        decision === 'APPROVE'
+          ? `Deposit ${json.payment?.paymentRef || ''} approved and credited! Customer balance: ${sym} ${json.balanceAfter || '0.00'}.`
+          : `Deposit ${json.payment?.paymentRef || ''} rejected.`,
+      );
+      await loadTab('LEDGER');
+      await loadAll();
+    } finally {
+      setDepositBusyId(null);
     }
   };
 
@@ -742,6 +851,84 @@ export function HeadAdminDashboardPage() {
                 </div>
               </div>
 
+              {/* Pending Delivery Point Cash Deposits awaiting Head Admin confirmation */}
+              <div className="overflow-x-auto rounded-2xl border border-amber-500/30 bg-[#111827] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">
+                      Delivery Point Cash Deposits ({walletDeposits.filter((d) => d.status === 'PENDING_ADMIN_APPROVAL').length} pending approval)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Confirm verified cash receipts from Delivery Points to credit the customer&apos;s closed-loop Dwadie Shopping Balance.
+                    </p>
+                  </div>
+                </div>
+                {walletDeposits.length === 0 ? (
+                  <p className="text-xs text-slate-400">No Delivery Point cash deposits recorded yet.</p>
+                ) : (
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 text-slate-400">
+                      <tr>
+                        <th className="py-2 pr-4">Ref</th>
+                        <th className="py-2 pr-4">Customer</th>
+                        <th className="py-2 pr-4">Receipt</th>
+                        <th className="py-2 pr-4 text-right">Amount</th>
+                        <th className="py-2 pr-4">Status</th>
+                        <th className="py-2 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {walletDeposits.map((dep) => (
+                        <tr key={dep.id}>
+                          <td className="py-2.5 pr-4 font-mono text-amber-300">{dep.paymentRef}</td>
+                          <td className="py-2.5 pr-4 text-white">
+                            <span className="font-mono text-violet-300">{dep.customerMarketId || '—'}</span>
+                            <span className="ml-1.5 text-slate-300">{dep.customerName || ''}</span>
+                          </td>
+                          <td className="py-2.5 pr-4 font-mono text-slate-300">{dep.receiptRef || '—'}</td>
+                          <td className="py-2.5 pr-4 text-right font-mono font-bold text-emerald-300 tabular-nums">
+                            {sym} {Number(dep.amount).toFixed(2)}
+                          </td>
+                          <td className="py-2.5 pr-4">
+                            {dep.status === 'PENDING_ADMIN_APPROVAL' ? (
+                              <span className="font-semibold text-amber-300">Pending Approval</span>
+                            ) : dep.status === 'CONFIRMED' ? (
+                              <span className="font-semibold text-emerald-400">Approved &amp; Credited</span>
+                            ) : (
+                              <span className="font-semibold text-rose-400">Rejected</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 text-right whitespace-nowrap">
+                            {dep.status === 'PENDING_ADMIN_APPROVAL' ? (
+                              <div className="inline-flex gap-2">
+                                <button
+                                  type="button"
+                                  disabled={depositBusyId === dep.id}
+                                  onClick={() => void handleDepositDecision(dep.id, 'APPROVE')}
+                                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                                >
+                                  {depositBusyId === dep.id ? '...' : 'Approve & Credit'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={depositBusyId === dep.id}
+                                  onClick={() => void handleDepositDecision(dep.id, 'REJECT')}
+                                  className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-900/60 disabled:opacity-50"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-slate-500">{new Date(dep.createdAt).toLocaleDateString()}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
               {/* Customer Funding Balances */}
               <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111827] p-5">
                 <h3 className="text-sm font-bold text-white mb-3">Customer Funding Balances ({ledgerData.customerBalances.length})</h3>
@@ -924,9 +1111,18 @@ export function HeadAdminDashboardPage() {
               {traders.map((t) => (
                 <div key={t.id} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <p className="font-mono text-xs text-violet-300">{t.marketId} · {t.verificationStatus} · Plan: {t.subscriptionStatus}</p>
+                    <p className="font-mono text-xs text-violet-300">
+                      {t.marketId}
+                      {t.pickupTag ? ` · Tag: ${t.pickupTag}` : ''}
+                      {' '}· {t.verificationStatus} · Plan: {t.subscriptionStatus}
+                    </p>
                     <h3 className="mt-1 text-base font-bold text-white">{t.businessName}</h3>
-                    <p className="text-xs text-slate-400">{t.businessAddress}</p>
+                    <p className="text-xs text-slate-400">
+                      {t.marketLocation || t.marketCorner
+                        ? `${[t.marketCorner, t.marketLocation].filter(Boolean).join(', ')} · `
+                        : ''}
+                      {t.businessAddress}
+                    </p>
                   </div>
                   <div className="flex gap-2">
                     {t.verificationStatus !== 'APPROVED' && (
@@ -1345,17 +1541,50 @@ export function HeadAdminDashboardPage() {
           )}
 
           {tab === 'DISPUTES' && (
-            <div className="space-y-3">
-              {disputesList.length === 0 ? (
-                <p className="text-sm text-slate-400">No disputes filed.</p>
-              ) : (
-                disputesList.map((d) => (
-                  <div key={String(d.id)} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 text-xs">
-                    <p className="font-mono text-violet-300">{String(d.disputeRef)} · {String(d.category)} · {String(d.status)}</p>
-                    <p className="mt-1 text-slate-200">{String(d.description)}</p>
-                  </div>
-                ))
-              )}
+            <div className="space-y-6">
+              <div className="space-y-3">
+                <h2 className="font-display text-lg font-bold text-white">Order Disputes ({disputesList.length})</h2>
+                {disputesList.length === 0 ? (
+                  <p className="text-sm text-slate-400">No disputes filed.</p>
+                ) : (
+                  disputesList.map((d) => (
+                    <div key={String(d.id)} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 text-xs">
+                      <p className="font-mono text-violet-300">{String(d.disputeRef)} · {String(d.category)} · {String(d.status)}</p>
+                      <p className="mt-1 text-slate-200">{String(d.description)}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="space-y-3 border-t border-slate-800 pt-6">
+                <h2 className="font-display text-lg font-bold text-white">Live Room Safety Reports ({liveReports.length})</h2>
+                {liveReports.length === 0 ? (
+                  <p className="text-sm text-slate-400">No live room content or user reports submitted.</p>
+                ) : (
+                  liveReports.map((rep) => {
+                    const meta = (rep.newValue as Record<string, unknown>) || {};
+                    return (
+                      <div key={String(rep.id)} className="rounded-2xl border border-rose-500/30 bg-[#111827] p-5 text-xs space-y-1.5">
+                        <p className="font-mono text-rose-300">
+                          {String(meta.reportRef || 'RPT')} · {String(meta.reason || 'REPORT')} · Reported by {String(meta.reporterName || rep.actorEmail || 'User')}
+                        </p>
+                        <p className="text-white font-semibold">
+                          Target: {String(meta.reportedDisplayName || 'Live Room')} · Room: {String(meta.sessionTitle || rep.entityId)}
+                        </p>
+                        {Boolean(meta.messageSnippet) && (
+                          <p className="rounded-lg bg-black/30 px-3 py-2 text-slate-300">
+                            &ldquo;{String(meta.messageSnippet)}&rdquo;
+                          </p>
+                        )}
+                        {Boolean(rep.reason) && (
+                          <p className="text-slate-400">Details: {String(rep.reason)}</p>
+                        )}
+                        <p className="text-[11px] text-slate-500">{new Date(String(rep.createdAt)).toLocaleString()}</p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
           )}
 
@@ -1388,6 +1617,49 @@ export function HeadAdminDashboardPage() {
                   <input type="number" step="0.01" value={settingsDraft.traderOrderFee ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, traderOrderFee: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
                 </div>
                 <div>
+                  <label className="mb-1 block text-slate-400">Khaya Assistance Fee ({sym})</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={settingsDraft.khayaAssistanceFee ?? '3.00'}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, khayaAssistanceFee: e.target.value })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Products Handling Fee ({sym})</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={settingsDraft.productsHandlingFee ?? '2.00'}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, productsHandlingFee: e.target.value })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-200">
+                  <span>
+                    Total Service Fee per Order:{' '}
+                    <strong className="font-mono text-white">
+                      {sym}{' '}
+                      {(
+                        Number(settingsDraft.khayaAssistanceFee ?? 3) +
+                        Number(settingsDraft.productsHandlingFee ?? 2)
+                      ).toFixed(2)}
+                    </strong>{' '}
+                    (Khaya Assistance {sym} {Number(settingsDraft.khayaAssistanceFee ?? 3).toFixed(2)} + Products Handling{' '}
+                    {sym} {Number(settingsDraft.productsHandlingFee ?? 2).toFixed(2)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => document.getElementById('delivery-fare-rules')?.scrollIntoView({ behavior: 'smooth' })}
+                    className="font-semibold text-violet-300 underline hover:text-white"
+                  >
+                    Regulate Delivery Fares ↓
+                  </button>
+                </div>
+                <div>
                   <label className="mb-1 block text-slate-400">Monthly Reminder Day (1–31, e.g., 29)</label>
                   <input type="number" min={1} max={31} value={settingsDraft.billingDayOfMonth ?? 29} onChange={(e) => setSettingsDraft({ ...settingsDraft, billingDayOfMonth: Number(e.target.value) })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
                 </div>
@@ -1408,6 +1680,66 @@ export function HeadAdminDashboardPage() {
                 Save Platform Settings
               </button>
             </form>
+          )}
+
+          {tab === 'SETTINGS' && (
+            <div id="delivery-fare-rules" className="mt-6 max-w-3xl rounded-2xl border border-slate-800 bg-[#111827] p-6 space-y-4">
+              <div>
+                <h3 className="font-display text-base font-bold text-white">Delivery Fare Pricing Rules</h3>
+                <p className="text-xs text-slate-400">
+                  Regulate base delivery fares and per-kilogram rates applied alongside Khaya Assistance and Products Handling fees.
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-3">Rule</th>
+                      <th className="py-2 pr-3">Method</th>
+                      <th className="py-2 pr-3">Tier</th>
+                      <th className="py-2 pr-3 text-right">Base Fare</th>
+                      <th className="py-2 text-right">Per Extra kg</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {pricingRules.map((rule) => (
+                      <tr key={rule.id}>
+                        <td className="py-2.5 pr-3 text-white font-medium">{rule.name}</td>
+                        <td className="py-2.5 pr-3 text-slate-300">{rule.deliveryMethod.replace(/_/g, ' ')}</td>
+                        <td className="py-2.5 pr-3 text-violet-300">{rule.serviceLevel}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-white">{sym} {Number(rule.baseFee).toFixed(2)}</td>
+                        <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">{sym} {Number(rule.perKgFee).toFixed(2)}</td>
+                      </tr>
+                    ))}
+                    {pricingRules.length === 0 && (
+                      <tr><td colSpan={5} className="py-4 text-center text-slate-500">No custom delivery fare rules yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <form onSubmit={createPricingRule} className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-2 text-xs">
+                <input
+                  required
+                  value={ruleName}
+                  onChange={(e) => setRuleName(e.target.value)}
+                  placeholder="Rule name (e.g. Accra Standard Pickup)"
+                  className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                />
+                <select value={ruleMethod} onChange={(e) => setRuleMethod(e.target.value as 'DELIVERY_POINT' | 'HOME_DELIVERY')} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white">
+                  <option value="DELIVERY_POINT">Delivery Point Pickup</option>
+                  <option value="HOME_DELIVERY">Home Delivery</option>
+                </select>
+                <select value={ruleService} onChange={(e) => setRuleService(e.target.value as 'STANDARD' | 'PREMIUM')} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white">
+                  <option value="STANDARD">Standard</option>
+                  <option value="PREMIUM">Premium Fast</option>
+                </select>
+                <input type="number" min={0} step="0.01" required value={ruleBaseFee} onChange={(e) => setRuleBaseFee(e.target.value)} placeholder={`Base Fare (${sym})`} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                <input type="number" min={0} step="0.01" required value={rulePerKgFee} onChange={(e) => setRulePerKgFee(e.target.value)} placeholder={`Per Extra kg (${sym})`} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                <button type="submit" className="sm:col-span-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
+                  Add Delivery Fare Rule
+                </button>
+              </form>
+            </div>
           )}
 
           {tab === 'AUDIT' && (

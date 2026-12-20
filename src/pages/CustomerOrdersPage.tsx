@@ -41,6 +41,9 @@ interface OrderRecord {
   pickupPinPreview: string;
   subtotalAmount: string;
   deliveryFeeAmount: string;
+  khayaAssistanceFee?: string;
+  productsHandlingFee?: string;
+  serviceFeeTotal?: string;
   activationFeeAmount: string;
   totalPayableAmount: string;
   status: string;
@@ -316,6 +319,11 @@ export function CustomerOrdersPage() {
                             Reject
                           </button>
                         </div>
+                        <p className="text-[11px] text-slate-500">
+                          Service fees apply: Khaya Assistance {sym} {Number(settings?.khayaAssistanceFee ?? 3).toFixed(2)} + Products Handling{' '}
+                          {sym} {Number(settings?.productsHandlingFee ?? 2).toFixed(2)} = {sym}{' '}
+                          {(Number(settings?.khayaAssistanceFee ?? 3) + Number(settings?.productsHandlingFee ?? 2)).toFixed(2)} (+ Delivery Fare)
+                        </p>
                       </div>
                     )}
                   </div>
@@ -344,6 +352,12 @@ export function CustomerOrdersPage() {
                       </h3>
                       <p className="mt-1 text-xs text-slate-500">
                         Payment: {ord.paymentStatus.replace(/_/g, ' ')} · Subtotal {sym} {ord.subtotalAmount} · Delivery {sym} {ord.deliveryFeeAmount}
+                        {Number(ord.serviceFeeTotal ?? 0) > 0 && (
+                          <>
+                            {' '}· Khaya Assistance {sym} {Number(ord.khayaAssistanceFee ?? 0).toFixed(2)} · Products Handling {sym}{' '}
+                            {Number(ord.productsHandlingFee ?? 0).toFixed(2)} (Service {sym} {Number(ord.serviceFeeTotal ?? 0).toFixed(2)})
+                          </>
+                        )}
                       </p>
                     </div>
                     <div className="text-right">

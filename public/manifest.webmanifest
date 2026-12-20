@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Dwadie Ghana Live Marketplace",
+  "short_name": "Dwadie",
+  "description": "Shop live with verified traders across Ghana, track orders with PIN-protected pickup, and manage your Dwadie store credit balance.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#07193f",
+  "theme_color": "#07193f",
+  "categories": ["shopping", "lifestyle", "business"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

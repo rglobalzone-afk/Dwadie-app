@@ -13,8 +13,13 @@ import {
   Lock,
   CheckCircle2,
   AlertCircle,
+  MicOff,
+  UserX,
+  Flag,
+  X,
 } from 'lucide-react';
 import { ActivationGateModal } from '../components/ActivationGateModal.tsx';
+import { LiveKitStage } from '../components/LiveKitStage.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -80,6 +85,14 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const [incomingRequest, setIncomingRequest] = useState<{ requestRef: string; productName: string; quantity: number; agreedUnitPrice: string } | null>(null);
   const [notice, setNotice] = useState('');
   const [gateOpen, setGateOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<{
+    messageId?: string;
+    reportedDisplayName?: string;
+    messageSnippet?: string;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState<'SPAM' | 'HARASSMENT' | 'SCAM_FRAUD' | 'COUNTERFEIT' | 'INAPPROPRIATE' | 'OTHER'>('INAPPROPRIATE');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
 
   const isCustomer = user?.role === 'CUSTOMER';
@@ -208,8 +221,68 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
     setBargainMode(false);
   };
 
+  const moderateParticipant = async (
+    targetUserId: string,
+    action: 'APPROVE_SPEAK' | 'APPROVE_VIDEO' | 'MUTE' | 'REMOVE' | 'BLOCK',
+  ) => {
+    setNotice('');
+    const res = await apiFetch(`/api/live/sessions/${sessionId}/moderate`, {
+      method: 'POST',
+      body: JSON.stringify({ targetUserId, action }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      setNotice(json.error || 'Could not update participant permission.');
+      return;
+    }
+    setNotice(`Moderation action applied: ${action.replace(/_/g, ' ')}.`);
+  };
+
+  const openReportModal = (target?: { messageId?: string; reportedDisplayName?: string; messageSnippet?: string }) => {
+    if (!user) {
+      navigate('/login');
+      return;
+    }
+    setReportReason('INAPPROPRIATE');
+    setReportDetails('');
+    setReportTarget(target || { reportedDisplayName: data?.trader?.businessName || 'Live Room' });
+  };
+
+  const submitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportTarget) return;
+    setReportBusy(true);
+    setNotice('');
+    try {
+      const res = await apiFetch(`/api/live/sessions/${sessionId}/report`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reason: reportReason,
+          details: reportDetails.trim() || undefined,
+          messageId: reportTarget.messageId,
+          reportedDisplayName: reportTarget.reportedDisplayName,
+          messageSnippet: reportTarget.messageSnippet,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; reportRef?: string };
+      if (!res.ok) {
+        setNotice(json.error || 'Could not submit safety report.');
+        return;
+      }
+      setNotice(`Report ${json.reportRef || ''} sent to Dwadie Head Admin for review.`);
+      setReportTarget(null);
+      setReportDetails('');
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
   const sym = settings?.currencySymbol || 'GH₵';
   const activationFee = data?.activationFee || settings?.customerActivationFee || '5.00';
+  const isHostTrader = Boolean(user?.role === 'TRADER' && data && user.traderProfile?.id === data.trader?.id);
+  const isTraderRestricted = Boolean(data?.trader?.subscriptionState?.isRestricted);
+  const myPart = user ? participants.find((p) => p.userId === user.userId) : undefined;
+  const permissionKey = `${user?.userId || 'guest'}-${isHostTrader ? 'host' : canConverse ? 'act' : 'obs'}-${myPart?.canSpeak ? 's1' : 's0'}-${myPart?.canVideo ? 'v1' : 'v0'}-${myPart?.isMuted ? 'm1' : 'm0'}-${isTraderRestricted ? 'r1' : 'r0'}`;
 
   if (!data) {
     return (
@@ -257,6 +330,15 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
                 Activate ({sym} {Number(activationFee).toFixed(2)})
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => openReportModal({ reportedDisplayName: data.trader?.businessName || 'Live Room' })}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-white/10 hover:text-white transition-colors"
+              title="Report this live room"
+            >
+              <Flag className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Report</span>
+            </button>
             <span className="font-semibold text-rose-400">{data.session.status}</span>
             <span className="hidden sm:inline-flex items-center gap-1.5 text-slate-300 tabular-nums">
               <Users className="h-3.5 w-3.5" />
@@ -306,67 +388,52 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
 
       <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-6 p-4 lg:grid-cols-12 sm:p-6">
         <section className="lg:col-span-8 flex flex-col gap-5">
-          {/* Live Stage */}
-          <div className="relative overflow-hidden rounded-2xl border border-violet-500/25 bg-[#090616] aspect-[16/10] sm:aspect-[16/9]">
-            <img
-              src={data.trader?.bannerUrl || '/images/hero_live_market.jpg'}
-              alt={data.trader?.businessName || 'Live trader stage'}
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover opacity-70"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
+          {/* Live Video / Audio Stage (LiveKit SFU with clean Signaling-Only fallback) */}
+          <LiveKitStage
+            sessionId={sessionId}
+            traderName={data.trader?.businessName || 'Trader'}
+            bannerUrl={data.trader?.bannerUrl}
+            isHost={isHostTrader}
+            isRestricted={isTraderRestricted}
+            isObserver={!canConverse}
+            permissionKey={permissionKey}
+            onNotice={setNotice}
+          />
 
-            <div className="absolute top-4 left-4 right-4 flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="rounded-lg bg-black/65 px-3 py-1.5 text-xs text-slate-100 backdrop-blur-sm">
-                  Host: {data.trader?.businessName} · {data.session.provider}
-                </span>
-                {!canConverse && (
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 backdrop-blur-sm">
-                    <Eye className="h-3.5 w-3.5" />
-                    Preview Mode
-                  </span>
-                )}
-              </div>
-              {!data.providerStatus.configured && (
-                <div className="max-w-xs rounded-lg border border-amber-400/35 bg-black/75 px-3 py-1.5 text-[11px] text-amber-200 backdrop-blur-sm">
-                  WebSocket signaling active · Add LiveKit keys for live SFU video
-                </div>
-              )}
+          {/* Session Info & Customer Queue Actions Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#15102c] px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-xs text-violet-200 truncate">{data.session.announcement || 'Live showcase in progress.'}</p>
+              <p className="mt-0.5 text-[11px] text-slate-400 flex items-center gap-1.5">
+                <Shield className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                Customers talk strictly with the host trader. Private customer-to-customer DMs are disabled.
+              </p>
             </div>
-
-            <div className="absolute bottom-4 left-4 right-4 flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="text-xs text-violet-200">{data.session.announcement}</p>
-                <p className="mt-1 text-xs text-slate-300 flex items-center gap-1.5">
-                  <Shield className="h-3.5 w-3.5 text-emerald-400" />
-                  Customers talk strictly with the host trader. Private customer-to-customer DMs are disabled.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+            {!isHostTrader && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   onClick={() => sendAction('room:raise_hand')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-xs font-medium text-white backdrop-blur-sm hover:bg-white/25"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20"
                 >
                   <Hand className="h-3.5 w-3.5" />
                   Raise Hand
                 </button>
                 <button
                   onClick={() => sendAction('room:request_speak')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-xs font-medium text-white backdrop-blur-sm hover:bg-white/25"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20"
                 >
                   <Mic className="h-3.5 w-3.5" />
                   Request Speak
                 </button>
                 <button
                   onClick={() => sendAction('room:request_video')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-xs font-medium text-white backdrop-blur-sm hover:bg-white/25"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20"
                 >
                   <Video className="h-3.5 w-3.5" />
                   Request Video
                 </button>
               </div>
-            </div>
+            )}
           </div>
 
           {notice && (
@@ -439,17 +506,55 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
               ) : (
                 <div className="grid grid-cols-2 gap-2">
                   {participants.slice(0, 8).map((p) => (
-                    <div key={p.userId} className="rounded-xl bg-white/5 border border-white/10 p-2.5 text-xs">
-                      <p className="font-semibold text-white truncate">{p.displayName}</p>
-                      <p className="text-[11px] text-violet-300 mt-0.5">
-                        {p.role === 'HOST'
-                          ? 'Trader (Host)'
-                          : p.canSpeak
-                            ? 'Speaking Live'
-                            : p.handRaised
-                              ? 'Hand Raised'
-                              : p.marketId || 'Customer'}
-                      </p>
+                    <div key={p.userId} className="rounded-xl bg-white/5 border border-white/10 p-2.5 text-xs space-y-1.5">
+                      <div>
+                        <p className="font-semibold text-white truncate">{p.displayName}</p>
+                        <p className="text-[11px] text-violet-300 mt-0.5">
+                          {p.role === 'HOST'
+                            ? 'Trader (Host)'
+                            : p.canVideo
+                              ? 'Live Video'
+                              : p.canSpeak
+                                ? 'Speaking Live'
+                                : p.handRaised
+                                  ? 'Hand Raised'
+                                  : p.marketId || 'Customer'}
+                        </p>
+                      </div>
+                      {isHostTrader && !isTraderRestricted && p.role !== 'HOST' && p.userId !== user?.userId && (
+                        <div className="flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                          <button
+                            onClick={() => void moderateParticipant(p.userId, 'APPROVE_SPEAK')}
+                            title="Allow microphone"
+                            className="inline-flex items-center gap-1 rounded bg-emerald-600/30 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-600/50"
+                          >
+                            <Mic className="h-2.5 w-2.5" />
+                            Mic
+                          </button>
+                          <button
+                            onClick={() => void moderateParticipant(p.userId, 'APPROVE_VIDEO')}
+                            title="Allow camera & mic"
+                            className="inline-flex items-center gap-1 rounded bg-violet-600/30 border border-violet-500/40 px-1.5 py-0.5 text-[10px] text-violet-200 hover:bg-violet-600/50"
+                          >
+                            <Video className="h-2.5 w-2.5" />
+                            Cam
+                          </button>
+                          <button
+                            onClick={() => void moderateParticipant(p.userId, 'MUTE')}
+                            title="Mute participant"
+                            className="inline-flex items-center rounded bg-amber-600/30 border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-600/50"
+                          >
+                            <MicOff className="h-2.5 w-2.5" />
+                          </button>
+                          <button
+                            onClick={() => void moderateParticipant(p.userId, 'REMOVE')}
+                            title="Remove from room"
+                            className="inline-flex items-center rounded bg-rose-600/30 border border-rose-500/40 px-1.5 py-0.5 text-[10px] text-rose-200 hover:bg-rose-600/50"
+                          >
+                            <UserX className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -523,11 +628,28 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
             )}
             {messages.map((m) => (
               <div key={m.id} className={`rounded-xl px-3 py-2 text-xs ${m.isPrivateToHost ? 'bg-amber-950/60 border border-amber-500/30' : 'bg-white/5'}`}>
-                <div className="flex items-center justify-between text-[11px] text-violet-300">
-                  <span className="font-semibold">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-violet-300">
+                  <span className="font-semibold truncate">
                     {m.senderName} {m.senderRole === 'TRADER' ? '(Host)' : ''}
                   </span>
-                  {m.isPrivateToHost && <span className="text-amber-300">Private Bargain</span>}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {m.isPrivateToHost && <span className="text-amber-300">Private Bargain</span>}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openReportModal({
+                          messageId: m.id,
+                          reportedDisplayName: m.senderName,
+                          messageSnippet: m.body.slice(0, 200),
+                        })
+                      }
+                      aria-label={`Report message from ${m.senderName}`}
+                      title="Report message"
+                      className="text-slate-400 hover:text-rose-300 transition-colors"
+                    >
+                      <Flag className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
                 <p className="mt-1 text-slate-100 leading-relaxed">{m.body}</p>
               </div>
@@ -578,6 +700,87 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
         activationFee={activationFee}
         previewButtonLabel="Continue Watching Live Preview"
       />
+
+      {reportTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 pb-safe">
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#15102c] p-6 text-white shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                  <Flag className="h-4 w-4 text-rose-400" />
+                  Report Content
+                </h2>
+                <p className="mt-1 text-xs text-slate-300">
+                  Target: <strong>{reportTarget.reportedDisplayName || 'Live Room'}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportTarget(null)}
+                aria-label="Close report dialog"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {reportTarget.messageSnippet && (
+              <p className="mt-3 rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-slate-300">
+                &ldquo;{reportTarget.messageSnippet}&rdquo;
+              </p>
+            )}
+
+            <form onSubmit={submitReport} className="mt-4 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-violet-200">Reason</label>
+                <select
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value as typeof reportReason)}
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-xs text-white focus:border-violet-400 focus:outline-none min-h-[44px]"
+                >
+                  <option value="INAPPROPRIATE">Inappropriate or abusive behavior</option>
+                  <option value="HARASSMENT">Harassment or threats</option>
+                  <option value="SCAM_FRAUD">Scam, fake payment, or off-platform fraud</option>
+                  <option value="COUNTERFEIT">Counterfeit or misleading product</option>
+                  <option value="SPAM">Spam or unwanted links</option>
+                  <option value="OTHER">Other safety concern</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-violet-200">
+                  Additional Details (optional)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  value={reportDetails}
+                  onChange={(e) => setReportDetails(e.target.value)}
+                  placeholder="Share what happened so the Head Admin team can act quickly..."
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder-slate-400 focus:border-violet-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setReportTarget(null)}
+                  className="rounded-xl border border-white/15 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 min-h-[44px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reportBusy}
+                  className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50 min-h-[44px]"
+                >
+                  {reportBusy ? 'Sending...' : 'Submit Report'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { AccessToken, RoomServiceClient, TrackSource } from 'livekit-server-sdk';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
@@ -287,21 +288,134 @@ export function verifyPaystackWebhookSignature(rawBody: string, signature: strin
 }
 
 // ── Live Video Provider Abstraction ──────────────────────────────────────────
+function getNormalizedLiveKitConfig() {
+  const rawUrl = (process.env['LIVEKIT_URL'] || '').trim();
+  const apiKey = (process.env['LIVEKIT_API_KEY'] || '').trim();
+  const apiSecret = (process.env['LIVEKIT_API_SECRET'] || '').trim();
+  const validUrl = rawUrl.startsWith('wss://') || rawUrl.startsWith('ws://') ? rawUrl : '';
+  const configured = Boolean(validUrl && apiKey && apiSecret);
+  return { configured, url: validUrl, apiKey, apiSecret };
+}
+
 export function getLiveVideoProviderStatus() {
-  const configured = Boolean(
-    process.env['LIVEKIT_URL'] &&
-      process.env['LIVEKIT_API_KEY'] &&
-      process.env['LIVEKIT_API_SECRET'],
-  );
+  const cfg = getNormalizedLiveKitConfig();
   return {
-    provider: configured ? 'LIVEKIT' : 'SIGNALING_ONLY',
-    configured,
-    url: configured ? process.env['LIVEKIT_URL'] : null,
-    missingEnv: configured ? [] : ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'],
-    note: configured
-      ? 'LiveKit SFU configured for broadcast video rooms.'
+    provider: cfg.configured ? 'LIVEKIT' : 'SIGNALING_ONLY',
+    configured: cfg.configured,
+    url: cfg.configured ? cfg.url : null,
+    missingEnv: cfg.configured ? [] : ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'],
+    note: cfg.configured
+      ? 'LiveKit SFU configured for live camera & microphone broadcasts.'
       : 'Real-time WebSocket signaling, chat, moderation, and purchase requests are active. Set LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET for multi-viewer SFU streaming.',
   };
+}
+
+export async function createLiveKitRoomToken(params: {
+  roomName: string;
+  identity: string;
+  displayName: string;
+  role: 'HOST' | 'SPEAKER' | 'VIEWER' | 'OBSERVER';
+  marketId: string | null;
+  canPublishAudio: boolean;
+  canPublishVideo: boolean;
+  isRoomAdmin?: boolean;
+}) {
+  const cfg = getNormalizedLiveKitConfig();
+  if (!cfg.configured) {
+    return null;
+  }
+
+  const sources: TrackSource[] = [];
+  if (params.canPublishAudio) sources.push(TrackSource.MICROPHONE);
+  if (params.canPublishVideo) sources.push(TrackSource.CAMERA);
+  const canPublish = sources.length > 0;
+
+  const at = new AccessToken(cfg.apiKey, cfg.apiSecret, {
+    identity: params.identity,
+    name: params.displayName,
+    ttl: '2h',
+    metadata: JSON.stringify({
+      role: params.role,
+      marketId: params.marketId,
+    }),
+  });
+
+  at.addGrant({
+    roomJoin: true,
+    room: params.roomName,
+    canSubscribe: true,
+    canPublish,
+    canPublishSources: canPublish ? sources : undefined,
+    canPublishData: false,
+    roomAdmin: Boolean(params.isRoomAdmin),
+  });
+
+  const token = await at.toJwt();
+  return {
+    url: cfg.url,
+    roomName: params.roomName,
+    token,
+    identity: params.identity,
+    canPublishAudio: params.canPublishAudio,
+    canPublishVideo: params.canPublishVideo,
+  };
+}
+
+export async function syncLiveKitModeration(params: {
+  roomName: string;
+  targetIdentity: string;
+  action: 'APPROVE_SPEAK' | 'APPROVE_VIDEO' | 'MUTE' | 'REMOVE' | 'BLOCK';
+}): Promise<void> {
+  const cfg = getNormalizedLiveKitConfig();
+  if (!cfg.configured) return;
+
+  try {
+    const httpUrl = cfg.url.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
+    const client = new RoomServiceClient(httpUrl, cfg.apiKey, cfg.apiSecret);
+
+    if (params.action === 'REMOVE' || params.action === 'BLOCK') {
+      await client.removeParticipant(params.roomName, params.targetIdentity);
+      return;
+    }
+
+    if (params.action === 'MUTE') {
+      await client.updateParticipant(params.roomName, params.targetIdentity, {
+        permission: {
+          canSubscribe: true,
+          canPublish: false,
+          canPublishData: false,
+          canPublishSources: [],
+        },
+      });
+      return;
+    }
+
+    if (params.action === 'APPROVE_SPEAK') {
+      await client.updateParticipant(params.roomName, params.targetIdentity, {
+        permission: {
+          canSubscribe: true,
+          canPublish: true,
+          canPublishData: false,
+          canPublishSources: [TrackSource.MICROPHONE],
+        },
+      });
+      return;
+    }
+
+    if (params.action === 'APPROVE_VIDEO') {
+      await client.updateParticipant(params.roomName, params.targetIdentity, {
+        permission: {
+          canSubscribe: true,
+          canPublish: true,
+          canPublishData: false,
+          canPublishSources: [TrackSource.MICROPHONE, TrackSource.CAMERA],
+        },
+      });
+    }
+  } catch (err) {
+    // Best-effort sync (participant may not have connected to LiveKit yet)
+    console.warn('LiveKit moderation sync skipped:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 // ── Automatic Delivery Point & Collection Centre Assignment ──────────────────
@@ -465,3 +579,141 @@ export function calculateProratedSubscription(monthlyPrice: number, startDate: D
     nextBillingDate: nextBillingDate.toISOString(),
   };
 }
+
+// ── Novu WhatsApp OTP Verification Provider ──────────────────────────────────
+export function normalizeWhatsAppNumber(raw: string): string | null {
+  const cleaned = raw.trim().replace(/[\s\-()]/g, '');
+  if (!cleaned) return null;
+
+  // Accept Ghanaian local format: 0XXXXXXXXX -> +233XXXXXXXXX
+  if (/^0\d{9}$/.test(cleaned)) {
+    return `+233${cleaned.slice(1)}`;
+  }
+  // Accept Ghanaian format without plus: 233XXXXXXXXX -> +233XXXXXXXXX
+  if (/^233\d{9}$/.test(cleaned)) {
+    return `+${cleaned}`;
+  }
+  // Accept strict E.164 international format: + followed by 8–15 digits
+  if (/^\+[1-9]\d{7,14}$/.test(cleaned)) {
+    return cleaned;
+  }
+  return null;
+}
+
+function getSafeNovuBaseUrl(): string {
+  const raw = (process.env['NOVU_API_URL'] || 'https://api.novu.co').trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return 'https://api.novu.co';
+    const host = parsed.hostname.toLowerCase();
+    const isPrivateOrLocal =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '169.254.169.254' ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+    if (isPrivateOrLocal) return 'https://api.novu.co';
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return 'https://api.novu.co';
+  }
+}
+
+export function getNovuStatus() {
+  const apiKey = (process.env['NOVU_API_KEY'] || '').trim();
+  const workflowId = (process.env['NOVU_WORKFLOW_ID'] || 'whatsapp-otp').trim() || 'whatsapp-otp';
+  const apiUrl = getSafeNovuBaseUrl();
+  const configured = Boolean(apiKey);
+  return {
+    provider: 'NOVU' as const,
+    configured,
+    workflowId,
+    apiUrl,
+    missingEnv: configured ? [] : ['NOVU_API_KEY'],
+  };
+}
+
+export async function sendWhatsAppOtpViaNovu(params: {
+  subscriberId: string;
+  whatsappNumber: string;
+  email: string;
+  fullName: string;
+  otpCode: string;
+  expiresInMinutes: number;
+}): Promise<{ configured: boolean; sent: boolean; transactionId?: string; message?: string }> {
+  const cfg = getNovuStatus();
+  const apiKey = (process.env['NOVU_API_KEY'] || '').trim();
+  if (!cfg.configured || !apiKey) {
+    return {
+      configured: false,
+      sent: false,
+      message: 'WhatsApp verification delivery via Novu is not configured yet. Add NOVU_API_KEY (and optional NOVU_WORKFLOW_ID) in Settings → Secrets.',
+    };
+  }
+
+  const messageText = `Your Dwadie Ghana verification code is ${params.otpCode}. It expires in ${params.expiresInMinutes} minutes.`;
+  const firstName = params.fullName.trim().split(/\s+/)[0] || params.fullName.trim() || 'Customer';
+
+  try {
+    const response = await fetch(`${cfg.apiUrl}/v1/events/trigger`, {
+      method: 'POST',
+      headers: {
+        Authorization: `ApiKey ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: cfg.workflowId,
+        to: {
+          subscriberId: params.subscriberId,
+          phone: params.whatsappNumber,
+          email: params.email,
+          firstName,
+        },
+        payload: {
+          otpCode: params.otpCode,
+          expiresInMinutes: params.expiresInMinutes,
+          whatsappNumber: params.whatsappNumber,
+          appName: 'Dwadie Ghana',
+          channel: 'whatsapp',
+        },
+        overrides: {
+          whatsapp: {
+            text: messageText,
+          },
+          sms: {
+            body: messageText,
+          },
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      console.error(`Novu trigger failed with HTTP ${response.status}`);
+      return {
+        configured: true,
+        sent: false,
+        message: 'Could not deliver the verification code via Novu right now. Please confirm your NOVU_WORKFLOW_ID and WhatsApp integration are active.',
+      };
+    }
+
+    const body = (await response.json().catch(() => ({}))) as {
+      data?: { transactionId?: string; acknowledged?: boolean };
+    };
+
+    return {
+      configured: true,
+      sent: true,
+      transactionId: body.data?.transactionId,
+    };
+  } catch (err) {
+    console.error('Novu request error:', err instanceof Error ? err.message : String(err));
+    return {
+      configured: true,
+      sent: false,
+      message: 'Unable to reach Novu right now. Please try again shortly.',
+    };
+  }
+}
+

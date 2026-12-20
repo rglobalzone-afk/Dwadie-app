@@ -23,6 +23,8 @@ export const platformSettings = pgTable('platform_settings', {
   traderSubscriptionFee: numeric('trader_subscription_fee', { precision: 10, scale: 2 }).notNull().default('50.00'),
   traderTrialDays: integer('trader_trial_days').notNull().default(7),
   traderOrderFee: numeric('trader_order_fee', { precision: 10, scale: 2 }).notNull().default('3.00'),
+  khayaAssistanceFee: numeric('khaya_assistance_fee', { precision: 10, scale: 2 }).notNull().default('3.00'),
+  productsHandlingFee: numeric('products_handling_fee', { precision: 10, scale: 2 }).notNull().default('2.00'),
   customerReferralReward: numeric('customer_referral_reward', { precision: 10, scale: 2 }).notNull().default('2.00'),
   traderReferralReward: numeric('trader_referral_reward', { precision: 10, scale: 2 }).notNull().default('10.00'),
   billingDayOfMonth: integer('billing_day_of_month').notNull().default(29),
@@ -73,6 +75,8 @@ export const areas = pgTable('areas', {
   cityId: uuid('city_id').notNull().references(() => cities.id),
   code: text('code').notNull(), // e.g., OSU
   name: text('name').notNull(),
+  district: text('district').notNull().default(''),
+  landmark: text('landmark').notNull().default(''),
   serviceZone: text('service_zone').notNull().default('ZONE-A'),
   deliveryPointEnabled: boolean('delivery_point_enabled').notNull().default(true),
   homeDeliveryEnabled: boolean('home_delivery_enabled').notNull().default(true),
@@ -110,6 +114,8 @@ export const deliveryPoints = pgTable('delivery_points', {
   regionId: uuid('region_id').notNull().references(() => regions.id),
   cityId: uuid('city_id').notNull().references(() => cities.id),
   areaId: uuid('area_id').notNull().references(() => areas.id),
+  district: text('district').notNull().default(''),
+  landmark: text('landmark').notNull().default(''),
   streetAddress: text('street_address').notNull(),
   pickupInstructions: text('pickup_instructions').notNull().default('Present your pickup PIN and Market ID to staff.'),
   gpsLat: doublePrecision('gps_lat'),
@@ -147,6 +153,9 @@ export const users = pgTable('users', {
   firebaseUid: text('firebase_uid').unique(),
   email: text('email').notNull().unique(),
   phone: text('phone'),
+  whatsappNumber: text('whatsapp_number'),
+  whatsappVerified: boolean('whatsapp_verified').notNull().default(false),
+  whatsappVerifiedAt: timestamp('whatsapp_verified_at'),
   fullName: text('full_name').notNull(),
   avatarUrl: text('avatar_url'),
   // Roles: CUSTOMER | TRADER | MAIN_HEAD_ADMIN | COLLECTION_POINT_ADMIN | DELIVERY_POINT_ADMIN
@@ -226,6 +235,9 @@ export const traderProfiles = pgTable('trader_profiles', {
   regionId: uuid('region_id').references(() => regions.id),
   cityId: uuid('city_id').references(() => cities.id),
   areaId: uuid('area_id').references(() => areas.id),
+  marketLocation: text('market_location').notNull().default(''), // e.g., Mokola
+  marketCorner: text('market_corner').notNull().default(''), // e.g., Bookshop
+  pickupTag: text('pickup_tag'), // Short per-location identity for Khaya Assistant, e.g., AB0000001
   businessAddress: text('business_address').notNull().default(''),
   operatingHours: text('operating_hours').notNull().default('07:00 - 18:00'),
   idDocumentRef: text('id_document_ref'),
@@ -371,6 +383,9 @@ export const parentOrders = pgTable('parent_orders', {
   pickupPinPreview: text('pickup_pin_preview').notNull(), // Visible only to owning customer
   subtotalAmount: numeric('subtotal_amount', { precision: 10, scale: 2 }).notNull(),
   deliveryFeeAmount: numeric('delivery_fee_amount', { precision: 10, scale: 2 }).notNull(),
+  khayaAssistanceFee: numeric('khaya_assistance_fee', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  productsHandlingFee: numeric('products_handling_fee', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  serviceFeeTotal: numeric('service_fee_total', { precision: 10, scale: 2 }).notNull().default('0.00'),
   activationFeeAmount: numeric('activation_fee_amount', { precision: 10, scale: 2 }).notNull().default('0.00'),
   totalPayableAmount: numeric('total_payable_amount', { precision: 10, scale: 2 }).notNull(),
   pricingRuleSnapshot: jsonb('pricing_rule_snapshot').$type<Record<string, unknown>>(),
@@ -651,3 +666,18 @@ export const auditEvents = pgTable('audit_events', {
   reason: text('reason'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+// ── Verification Codes (WhatsApp number confirmation via Novu) ──
+export const verificationCodes = pgTable('verification_codes', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  channel: text('channel').notNull().default('WHATSAPP_NOVU'),
+  targetPhone: text('target_phone').notNull(),
+  targetEmail: text('target_email').notNull(),
+  codeHash: text('code_hash').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+

@@ -5,7 +5,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
-import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from './src/db/index.ts';
@@ -48,6 +48,7 @@ import {
   disputes,
   notifications,
   auditEvents,
+  verificationCodes,
 } from './src/db/schema.ts';
 import {
   requireAuth,
@@ -62,6 +63,7 @@ import {
   hashPin,
   generateCustomerMarketId,
   generateTraderMarketId,
+  generateTraderPickupTag,
   generateReferralCode,
   generateFacilityCode,
   generateRef,
@@ -74,11 +76,16 @@ import {
   verifyPaystackWebhookSignature,
   getPaystackStatus,
   getLiveVideoProviderStatus,
+  createLiveKitRoomToken,
+  syncLiveKitModeration,
   assignBestDeliveryPoint,
   assignBestCollectionCentre,
   resolveLocationSnapshotNames,
   calculateDeliveryFee,
   calculateProratedSubscription,
+  normalizeWhatsAppNumber,
+  getNovuStatus,
+  sendWhatsAppOtpViaNovu,
   type PaystackChannel,
 } from './src/server/providers.ts';
 import { attachLiveWebSocketServer, broadcastToRoom, sendToUserInRoom } from './src/server/ws.ts';
@@ -128,6 +135,8 @@ async function getSettings() {
       id: 1,
       brandName: 'Dwadie',
       traderOrderFee: '3.00',
+      khayaAssistanceFee: '3.00',
+      productsHandlingFee: '2.00',
       traderSubscriptionFee: '50.00',
       traderTrialDays: 7,
       billingDayOfMonth: 29,
@@ -581,8 +590,8 @@ app.get('/api/payments/config', async (_req, res) => {
 });
 
 app.get('/api/locations/tree', async (_req, res) => {
-  try {
-    const [allCountries, allRegions, allCities, allAreas, allDlv, allCol] = await Promise.all([
+  const queryLocations = () =>
+    Promise.all([
       db.select().from(countries).where(eq(countries.active, true)),
       db.select().from(regions).where(eq(regions.active, true)),
       db.select().from(cities).where(eq(cities.active, true)),
@@ -590,6 +599,16 @@ app.get('/api/locations/tree', async (_req, res) => {
       db.select().from(deliveryPoints).where(eq(deliveryPoints.active, true)),
       db.select().from(collectionCentres).where(eq(collectionCentres.active, true)),
     ]);
+
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    let rows: Awaited<ReturnType<typeof queryLocations>>;
+    try {
+      rows = await queryLocations();
+    } catch {
+      rows = await queryLocations();
+    }
+    const [allCountries, allRegions, allCities, allAreas, allDlv, allCol] = rows;
     res.json({
       countries: allCountries,
       regions: allRegions,
@@ -1182,6 +1201,8 @@ app.post('/api/auth/register/trader', async (req, res) => {
       description: z.string().max(600).optional(),
       categoryId: z.string().uuid().optional(),
       areaId: z.string().uuid(),
+      marketLocation: z.string().min(2).max(80),
+      marketCorner: z.string().min(2).max(120),
       businessAddress: z.string().min(3).max(240),
       idDocumentRef: z.string().max(120).optional(),
       businessRegRef: z.string().max(120).optional(),
@@ -1212,7 +1233,10 @@ app.post('/api/auth/register/trader', async (req, res) => {
       if (found) referrerTrader = found;
     }
 
+    const marketLocation = body.marketLocation.trim();
+    const marketCorner = body.marketCorner.trim();
     const marketId = await generateTraderMarketId(body.businessName);
+    const pickupTag = await generateTraderPickupTag(body.businessName, marketLocation);
     const referralCode = await generateReferralCode('TR');
     const passwordHash = await hashPassword(body.password);
 
@@ -1231,6 +1255,9 @@ app.post('/api/auth/register/trader', async (req, res) => {
     await db.insert(traderProfiles).values({
       userId: createdUser.id,
       marketId,
+      marketLocation,
+      marketCorner,
+      pickupTag,
       businessName: body.businessName.trim(),
       description: body.description?.trim() ?? '',
       categoryId: body.categoryId ?? null,
@@ -1269,6 +1296,392 @@ app.post('/api/auth/register/trader', async (req, res) => {
 app.post('/api/auth/logout', (req, res) => {
   clearSessionCookie(res, req);
   res.json({ ok: true });
+});
+
+app.post('/api/auth/delete-account', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      confirmation: z.literal('DELETE'),
+    });
+    schema.parse(req.body ?? {});
+
+    const actor = req.actor!;
+    if (actor.role === 'MAIN_HEAD_ADMIN') {
+      res.status(403).json({ error: 'Head Admin accounts cannot be self-deleted.' });
+      return;
+    }
+
+    const terminalStatuses = ['DELIVERY_COMPLETED', 'CANCELLED', 'REFUNDED', 'REJECTED', 'EXPIRED'];
+
+    if (actor.customerProfile) {
+      const openCustomerOrders = await db
+        .select({ id: parentOrders.id })
+        .from(parentOrders)
+        .where(
+          and(
+            eq(parentOrders.customerId, actor.customerProfile.id),
+            notInArray(parentOrders.status, terminalStatuses),
+          ),
+        )
+        .limit(1);
+      if (openCustomerOrders.length > 0) {
+        res.status(409).json({
+          error: 'Please wait for your active orders to be completed or resolved before deleting your account.',
+        });
+        return;
+      }
+    }
+
+    if (actor.traderProfile) {
+      const openTraderOrders = await db
+        .select({ id: traderSubOrders.id })
+        .from(traderSubOrders)
+        .where(
+          and(
+            eq(traderSubOrders.traderId, actor.traderProfile.id),
+            notInArray(traderSubOrders.status, terminalStatuses),
+          ),
+        )
+        .limit(1);
+      if (openTraderOrders.length > 0) {
+        res.status(409).json({
+          error: 'Please complete or resolve all active shop orders before deleting your account.',
+        });
+        return;
+      }
+    }
+
+    const anonymizedEmail = `deleted-${actor.userId}@deleted.dwadie.local`;
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({
+          fullName: 'Deleted User',
+          email: anonymizedEmail,
+          phone: null,
+          whatsappNumber: null,
+          whatsappVerified: false,
+          whatsappVerifiedAt: null,
+          avatarUrl: null,
+          firebaseUid: null,
+          passwordHash: null,
+          status: 'DELETED',
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, actor.userId));
+
+      if (actor.traderProfile) {
+        await tx
+          .update(traderProfiles)
+          .set({
+            isOnline: false,
+            isLive: false,
+            verificationStatus: 'SUSPENDED',
+            description: '',
+            businessAddress: '',
+            idDocumentRef: null,
+            businessRegRef: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(traderProfiles.id, actor.traderProfile.id));
+
+        await tx
+          .update(products)
+          .set({ available: false, updatedAt: new Date() })
+          .where(eq(products.traderId, actor.traderProfile.id));
+
+        await tx
+          .update(liveSessions)
+          .set({ status: 'ENDED', endedAt: new Date() })
+          .where(
+            and(
+              eq(liveSessions.traderId, actor.traderProfile.id),
+              eq(liveSessions.status, 'LIVE'),
+            ),
+          );
+      }
+
+      if (actor.customerProfile) {
+        await tx
+          .update(customerProfiles)
+          .set({
+            streetAddress: '',
+            gpsLat: null,
+            gpsLng: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(customerProfiles.id, actor.customerProfile.id));
+      }
+    });
+
+    await logAuditEvent({
+      actorUserId: actor.userId,
+      actorEmail: 'deleted@dwadie.local',
+      actorRole: actor.role,
+      action: 'ACCOUNT_DELETED',
+      entityType: 'USER',
+      entityId: actor.userId,
+      reason: 'User completed in-app account deletion request.',
+    });
+
+    clearSessionCookie(res, req);
+    res.json({ ok: true });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not delete account right now.');
+  }
+});
+
+// ── WhatsApp Number Activation via Novu ──────────────────────────────────────
+app.get('/api/auth/whatsapp/status', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.actor!;
+    const novu = getNovuStatus();
+    const [u] = await db
+      .select({
+        whatsappNumber: users.whatsappNumber,
+        whatsappVerified: users.whatsappVerified,
+        whatsappVerifiedAt: users.whatsappVerifiedAt,
+      })
+      .from(users)
+      .where(eq(users.id, actor.userId))
+      .limit(1);
+
+    res.json({
+      whatsappNumber: u?.whatsappNumber ?? null,
+      whatsappVerified: Boolean(u?.whatsappVerified),
+      whatsappVerifiedAt: u?.whatsappVerifiedAt ?? null,
+      novuConfigured: novu.configured,
+      workflowId: novu.workflowId,
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not load WhatsApp activation status.');
+  }
+});
+
+app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.actor!;
+    const schema = z.object({
+      whatsappNumber: z.string().min(8).max(30),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter a valid WhatsApp phone number (e.g. 0241234567 or +233241234567).' });
+      return;
+    }
+
+    const normalized = normalizeWhatsAppNumber(parsed.data.whatsappNumber);
+    if (!normalized) {
+      res.status(400).json({ error: 'Enter a valid WhatsApp phone number (e.g. 0241234567 or +233241234567).' });
+      return;
+    }
+
+    const novu = getNovuStatus();
+    if (!novu.configured) {
+      res.status(503).json({
+        error: 'Novu is not configured yet. Add NOVU_API_KEY (and optional NOVU_WORKFLOW_ID) in Settings → Secrets to deliver WhatsApp verification codes.',
+        novuConfigured: false,
+      });
+      return;
+    }
+
+    // 60-second cooldown between OTP requests per user
+    const [latest] = await db
+      .select({ createdAt: verificationCodes.createdAt })
+      .from(verificationCodes)
+      .where(
+        and(
+          eq(verificationCodes.userId, actor.userId),
+          eq(verificationCodes.channel, 'WHATSAPP_NOVU'),
+        ),
+      )
+      .orderBy(desc(verificationCodes.createdAt))
+      .limit(1);
+
+    if (latest) {
+      const elapsedMs = Date.now() - new Date(latest.createdAt).getTime();
+      if (elapsedMs < 60_000) {
+        const retryAfterSeconds = Math.ceil((60_000 - elapsedMs) / 1000);
+        res.status(429).json({
+          error: `Please wait ${retryAfterSeconds}s before requesting another code.`,
+          retryAfterSeconds,
+        });
+        return;
+      }
+    }
+
+    const otpCode = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = await hashPassword(otpCode);
+    const expiresInMinutes = 10;
+    const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
+
+    // Invalidate any older unused codes for this user before storing the new one
+    await db
+      .update(verificationCodes)
+      .set({ usedAt: new Date() })
+      .where(
+        and(
+          eq(verificationCodes.userId, actor.userId),
+          eq(verificationCodes.channel, 'WHATSAPP_NOVU'),
+          isNull(verificationCodes.usedAt),
+        ),
+      );
+
+    const [created] = await db
+      .insert(verificationCodes)
+      .values({
+        userId: actor.userId,
+        channel: 'WHATSAPP_NOVU',
+        targetPhone: normalized,
+        targetEmail: actor.email,
+        codeHash,
+        expiresAt,
+      })
+      .returning({ id: verificationCodes.id });
+
+    const delivery = await sendWhatsAppOtpViaNovu({
+      subscriberId: actor.userId,
+      whatsappNumber: normalized,
+      email: actor.email,
+      fullName: actor.fullName,
+      otpCode,
+      expiresInMinutes,
+    });
+
+    if (!delivery.sent) {
+      await db
+        .update(verificationCodes)
+        .set({ usedAt: new Date() })
+        .where(eq(verificationCodes.id, created.id));
+      res.status(delivery.configured ? 502 : 503).json({
+        error: delivery.message || 'Could not send the verification code via Novu.',
+        novuConfigured: delivery.configured,
+      });
+      return;
+    }
+
+    await logAuditEvent({
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'WHATSAPP_OTP_SENT_NOVU',
+      entityType: 'USER',
+      entityId: actor.userId,
+      newValue: { whatsappNumber: normalized, provider: 'NOVU' },
+    });
+
+    res.json({
+      ok: true,
+      whatsappNumber: normalized,
+      expiresInMinutes,
+      retryAfterSeconds: 60,
+      message: `A 6-digit verification code has been sent via Novu to ${normalized}.`,
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not send WhatsApp verification code.');
+  }
+});
+
+app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.actor!;
+    const schema = z.object({
+      code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code sent to your WhatsApp.'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Enter a valid 6-digit code.' });
+      return;
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const [record] = await tx
+        .select()
+        .from(verificationCodes)
+        .where(
+          and(
+            eq(verificationCodes.userId, actor.userId),
+            eq(verificationCodes.channel, 'WHATSAPP_NOVU'),
+            isNull(verificationCodes.usedAt),
+            gt(verificationCodes.expiresAt, new Date()),
+          ),
+        )
+        .orderBy(desc(verificationCodes.createdAt))
+        .limit(1)
+        .for('update');
+
+      if (!record) {
+        return { ok: false as const, status: 400, error: 'No active code found or it has expired. Request a new code.' };
+      }
+
+      if (record.attempts >= 5) {
+        await tx
+          .update(verificationCodes)
+          .set({ usedAt: new Date() })
+          .where(eq(verificationCodes.id, record.id));
+        return { ok: false as const, status: 429, error: 'Too many incorrect attempts. Request a new code.' };
+      }
+
+      const matched = await verifyPassword(parsed.data.code, record.codeHash);
+      if (!matched) {
+        const nextAttempts = record.attempts + 1;
+        await tx
+          .update(verificationCodes)
+          .set({
+            attempts: nextAttempts,
+            ...(nextAttempts >= 5 ? { usedAt: new Date() } : {}),
+          })
+          .where(eq(verificationCodes.id, record.id));
+        const left = Math.max(0, 5 - nextAttempts);
+        return {
+          ok: false as const,
+          status: 400,
+          error: left > 0 ? `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} remaining.` : 'Too many incorrect attempts. Request a new code.',
+        };
+      }
+
+      const now = new Date();
+      await tx
+        .update(verificationCodes)
+        .set({ usedAt: now })
+        .where(eq(verificationCodes.id, record.id));
+
+      await tx
+        .update(users)
+        .set({
+          whatsappNumber: record.targetPhone,
+          whatsappVerified: true,
+          whatsappVerifiedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(users.id, actor.userId));
+
+      return { ok: true as const, whatsappNumber: record.targetPhone, verifiedAt: now.toISOString() };
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    await logAuditEvent({
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'WHATSAPP_VERIFIED',
+      entityType: 'USER',
+      entityId: actor.userId,
+      newValue: { whatsappNumber: result.whatsappNumber, provider: 'NOVU' },
+    });
+
+    res.json({
+      verified: true,
+      whatsappNumber: result.whatsappNumber,
+      whatsappVerifiedAt: result.verifiedAt,
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not verify WhatsApp code.');
+  }
 });
 
 // ── Customer Marketplace & Storefront Endpoints ──────────────────────────────
@@ -2429,6 +2842,118 @@ app.post('/api/live/sessions/:id/join', requireAuth, async (req: AuthRequest, re
   }
 });
 
+// Mint short-lived LiveKit SFU token strictly enforcing role, activation, and subscription state
+app.post('/api/live/sessions/:id/token', async (req, res) => {
+  try {
+    const actor = await resolveActorFromRequest(req);
+    const [session] = await db
+      .select()
+      .from(liveSessions)
+      .where(eq(liveSessions.id, req.params.id))
+      .limit(1);
+    if (!session) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+
+    const videoStatus = getLiveVideoProviderStatus();
+    if (!videoStatus.configured) {
+      res.json({
+        configured: false,
+        provider: 'SIGNALING_ONLY',
+        note: videoStatus.note,
+      });
+      return;
+    }
+
+    const [trader] = await db
+      .select()
+      .from(traderProfiles)
+      .where(eq(traderProfiles.id, session.traderId))
+      .limit(1);
+    const settings = await getSettings();
+    const subState = trader ? computeTraderSubscriptionState(trader, settings) : null;
+
+    let role: 'HOST' | 'SPEAKER' | 'VIEWER' | 'OBSERVER' = 'OBSERVER';
+    let identity = `obs-${crypto.randomBytes(6).toString('hex')}`;
+    let displayName = 'Guest Viewer';
+    let marketId: string | null = null;
+    let canPublishAudio = false;
+    let canPublishVideo = false;
+    let isHost = false;
+    let isRoomAdmin = false;
+
+    if (actor) {
+      identity = actor.userId;
+      displayName = actor.fullName;
+      marketId = actor.customerProfile?.marketId ?? actor.traderProfile?.marketId ?? null;
+
+      if (actor.role === 'TRADER' && actor.traderProfile?.id === session.traderId) {
+        role = 'HOST';
+        isHost = true;
+        // Restricted traders can observe waiting customers, but cannot publish mic/camera until settled
+        if (!subState?.isRestricted && trader?.verificationStatus === 'APPROVED') {
+          canPublishAudio = true;
+          canPublishVideo = true;
+          isRoomAdmin = true;
+        }
+      } else if (actor.role === 'MAIN_HEAD_ADMIN') {
+        role = 'VIEWER';
+        isRoomAdmin = false;
+      } else if (actor.role === 'CUSTOMER' && actor.customerProfile?.isActivated) {
+        role = 'VIEWER';
+        const [part] = await db
+          .select()
+          .from(liveParticipants)
+          .where(and(eq(liveParticipants.sessionId, session.id), eq(liveParticipants.userId, actor.userId)))
+          .limit(1);
+        if (part?.isBlocked) {
+          res.status(403).json({ error: 'You have been removed from this live session by the host.' });
+          return;
+        }
+        if (part && (part.canSpeak || part.canVideo)) {
+          role = 'SPEAKER';
+          canPublishAudio = Boolean(part.canSpeak && !part.isMuted);
+          canPublishVideo = Boolean(part.canVideo);
+        }
+      }
+      // Unactivated customers keep role='OBSERVER' (watch-only preview, no publish!)
+    }
+
+    const tokenPayload = await createLiveKitRoomToken({
+      roomName: session.roomName,
+      identity,
+      displayName,
+      role,
+      marketId,
+      canPublishAudio,
+      canPublishVideo,
+      isRoomAdmin,
+    });
+
+    if (!tokenPayload) {
+      res.json({
+        configured: false,
+        provider: 'SIGNALING_ONLY',
+        note: videoStatus.note,
+      });
+      return;
+    }
+
+    res.json({
+      configured: true,
+      provider: 'LIVEKIT',
+      ...tokenPayload,
+      role,
+      isHost,
+      isObserver: role === 'OBSERVER',
+      traderRestricted: Boolean(subState?.isRestricted),
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to generate live video token.');
+  }
+});
+
 app.post('/api/live/sessions/:id/active-product', requireRoles('TRADER'), async (req: AuthRequest, res) => {
   try {
     const schema = z.object({ productId: z.string().uuid() });
@@ -2491,6 +3016,16 @@ app.post('/api/live/sessions/:id/moderate', requireRoles('TRADER'), async (req: 
       });
       return;
     }
+    const [sessionRow] = await db
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found or not owned by your shop.' });
+      return;
+    }
+
     const schema = z.object({
       targetUserId: z.string().uuid(),
       action: z.enum(['APPROVE_SPEAK', 'APPROVE_VIDEO', 'MUTE', 'REMOVE', 'BLOCK']),
@@ -2528,10 +3063,86 @@ app.post('/api/live/sessions/:id/moderate', requireRoles('TRADER'), async (req: 
       .set(update)
       .where(and(eq(liveParticipants.sessionId, req.params.id), eq(liveParticipants.userId, body.targetUserId)));
 
+    await syncLiveKitModeration({
+      roomName: sessionRow.roomName,
+      targetIdentity: body.targetUserId,
+      action: body.action,
+    });
+
     broadcastToRoom(req.params.id, 'participant:updated', { userId: body.targetUserId, ...update });
     res.json({ ok: true });
   } catch (err) {
     handleRouteError(res, err, 'Moderation action failed.');
+  }
+});
+
+// ── Live Room Safety Reporting (Apple App Store & Google Play UGC requirement) ─
+app.post('/api/live/sessions/:id/report', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      reason: z.enum(['SPAM', 'HARASSMENT', 'SCAM_FRAUD', 'COUNTERFEIT', 'INAPPROPRIATE', 'OTHER']),
+      details: z.string().trim().max(500).optional(),
+      messageId: z.string().uuid().optional(),
+      reportedUserId: z.string().uuid().optional(),
+      reportedDisplayName: z.string().trim().max(120).optional(),
+      messageSnippet: z.string().trim().max(240).optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+
+    const [sessionRow] = await db
+      .select({ id: liveSessions.id, title: liveSessions.title, traderId: liveSessions.traderId })
+      .from(liveSessions)
+      .where(eq(liveSessions.id, req.params.id))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+
+    const reportRef = await generateRef('RPT');
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: req.actor!.role,
+      action: 'LIVE_CONTENT_REPORTED',
+      entityType: 'live_sessions',
+      entityId: sessionRow.id,
+      newValue: {
+        reportRef,
+        sessionTitle: sessionRow.title,
+        reason: body.reason,
+        messageId: body.messageId ?? null,
+        reportedUserId: body.reportedUserId ?? null,
+        reportedDisplayName: body.reportedDisplayName ?? null,
+        messageSnippet: body.messageSnippet ?? null,
+        reporterName: req.actor!.fullName,
+      },
+      reason: body.details?.trim() || body.reason,
+    });
+
+    const headAdmins = await db
+      .select({ userId: adminAccounts.userId })
+      .from(adminAccounts)
+      .where(and(eq(adminAccounts.adminRole, 'MAIN_HEAD_ADMIN'), eq(adminAccounts.active, true)));
+
+    if (headAdmins.length > 0) {
+      await db.insert(notifications).values(
+        headAdmins.map((ha) => ({
+          userId: ha.userId,
+          title: `Live Room Report (${reportRef})`,
+          message: `${req.actor!.fullName} reported ${body.reportedDisplayName || 'content'} in "${sessionRow.title}" for ${body.reason.replace(/_/g, ' ')}.`,
+          linkPath: '/admin',
+        })),
+      );
+    }
+
+    res.status(201).json({
+      ok: true,
+      reportRef,
+      message: 'Report submitted to Dwadie Head Admin for safety review.',
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not submit report.');
   }
 });
 
@@ -2716,8 +3327,11 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
     });
 
     const subtotal = Math.max(0, Number(pr.agreedUnitPrice) * pr.quantity - Number(pr.discountAmount));
+    const khayaAssistanceFee = Number(settings.khayaAssistanceFee ?? 3);
+    const productsHandlingFee = Number(settings.productsHandlingFee ?? 2);
+    const serviceFeeTotal = Number((khayaAssistanceFee + productsHandlingFee).toFixed(2));
     const activationFee = customer.isActivated ? 0 : Number(settings.customerActivationFee);
-    const totalPayable = Number((subtotal + feeCalc.totalFee + activationFee).toFixed(2));
+    const totalPayable = Number((subtotal + feeCalc.totalFee + serviceFeeTotal + activationFee).toFixed(2));
     // Trader encounter fee (set by Head Admin, default GH₵ 2.00) is ONLY charged after successful product payment.
     const quotedEncounterFee = Number(settings.traderOrderFee);
 
@@ -2758,9 +3372,17 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
         pickupPinPreview: pickupPin,
         subtotalAmount: subtotal.toFixed(2),
         deliveryFeeAmount: feeCalc.totalFee.toFixed(2),
+        khayaAssistanceFee: khayaAssistanceFee.toFixed(2),
+        productsHandlingFee: productsHandlingFee.toFixed(2),
+        serviceFeeTotal: serviceFeeTotal.toFixed(2),
         activationFeeAmount: activationFee.toFixed(2),
         totalPayableAmount: totalPayable.toFixed(2),
-        pricingRuleSnapshot: feeCalc,
+        pricingRuleSnapshot: {
+          ...feeCalc,
+          khayaAssistanceFee,
+          productsHandlingFee,
+          serviceFeeTotal,
+        },
         status: 'AWAITING_PAYMENT',
         paymentStatus: 'UNPAID',
       })
@@ -3284,13 +3906,22 @@ app.get(
         const parentIds = [...new Set(incoming.map((s) => s.parentOrderId))];
         const [traderRows, parentRows] = await Promise.all([
           traderIds.length
-            ? db.select({ id: traderProfiles.id, businessName: traderProfiles.businessName }).from(traderProfiles).where(inArray(traderProfiles.id, traderIds))
+            ? db
+                .select({
+                  id: traderProfiles.id,
+                  businessName: traderProfiles.businessName,
+                  pickupTag: traderProfiles.pickupTag,
+                  marketLocation: traderProfiles.marketLocation,
+                  marketCorner: traderProfiles.marketCorner,
+                })
+                .from(traderProfiles)
+                .where(inArray(traderProfiles.id, traderIds))
             : Promise.resolve([]),
           parentIds.length
             ? db.select({ id: parentOrders.id, orderRef: parentOrders.orderRef, paymentStatus: parentOrders.paymentStatus }).from(parentOrders).where(inArray(parentOrders.id, parentIds))
             : Promise.resolve([]),
         ]);
-        const traderMap = new Map(traderRows.map((t) => [t.id, t.businessName]));
+        const traderMap = new Map(traderRows.map((t) => [t.id, t]));
         const parentMap = new Map(parentRows.map((p) => [p.id, p]));
         const itemsBySub = await Promise.all(
           incoming.map(async (s) => {
@@ -3298,9 +3929,13 @@ app.get(
             const hasAcceptedInspection = subInspections.some((i) => i.decision === 'ACCEPTED');
             const latestInspection = subInspections[0] ?? null;
             const parent = parentMap.get(s.parentOrderId);
+            const tr = traderMap.get(s.traderId);
             return {
               ...s,
-              traderBusinessName: traderMap.get(s.traderId) ?? s.traderMarketId,
+              traderBusinessName: tr?.businessName ?? s.traderMarketId,
+              traderPickupTag: tr?.pickupTag ?? null,
+              traderMarketLocation: tr?.marketLocation ?? '',
+              traderMarketCorner: tr?.marketCorner ?? '',
               parentOrderRef: parent?.orderRef ?? '',
               parentPaymentStatus: parent?.paymentStatus ?? 'UNPAID',
               hasAcceptedInspection,
@@ -3312,7 +3947,7 @@ app.get(
         const centreSubRefs = new Set(incoming.map((s) => s.subOrderRef));
         const centreSettlements = settlementRows
           .filter((st) => st.notes && Array.from(centreSubRefs).some((r) => st.notes!.includes(r)))
-          .map((st) => ({ ...st, traderBusinessName: traderMap.get(st.traderId) ?? '' }));
+          .map((st) => ({ ...st, traderBusinessName: traderMap.get(st.traderId)?.businessName ?? '' }));
 
         // Cash trader subscription confirmations logged by this Collection Centre (awaiting Head Admin approval)
         const subPayRows = await db
@@ -3397,7 +4032,10 @@ app.get(
               .from(auditEvents)
               .where(
                 and(
-                  eq(auditEvents.action, 'DELIVERY_POINT_WALLET_CREDIT'),
+                  inArray(auditEvents.action, [
+                    'DELIVERY_POINT_WALLET_DEPOSIT_SUBMITTED',
+                    'DELIVERY_POINT_WALLET_CREDIT',
+                  ]),
                   eq(auditEvents.facilityCode, facility.deliveryCode),
                 ),
               )
@@ -3405,18 +4043,34 @@ app.get(
               .limit(60)
           : Promise.resolve([]),
       ]);
-      const walletCredits = creditAudits.map((a) => ({
-        id: a.id,
-        paymentRef: a.entityId,
-        customerMarketId: String(a.newValue?.customerMarketId ?? ''),
-        creditedAmount: String(a.newValue?.creditedAmount ?? '0.00'),
-        receiptRef: String(a.newValue?.receiptRef ?? ''),
-        balanceAfter: String(a.newValue?.balanceAfter ?? '0.00'),
-        staffEmail: a.actorEmail,
-        notes: a.reason,
-        createdAt: a.createdAt,
-      }));
-      const totalCashCredited = walletCredits.reduce((s, c) => s + Number(c.creditedAmount), 0);
+      const creditRefs = creditAudits.map((a) => a.entityId).filter((id): id is string => Boolean(id));
+      const paymentStatusRows = creditRefs.length
+        ? await db
+            .select({ paymentRef: payments.paymentRef, status: payments.status })
+            .from(payments)
+            .where(inArray(payments.paymentRef, creditRefs))
+        : [];
+      const statusByRef = new Map(paymentStatusRows.map((p) => [p.paymentRef, p.status]));
+
+      const walletCredits = creditAudits.map((a) => {
+        const ref = a.entityId || '';
+        const status = statusByRef.get(ref) || (a.action === 'DELIVERY_POINT_WALLET_CREDIT' ? 'CONFIRMED' : 'PENDING_ADMIN_APPROVAL');
+        return {
+          id: a.id,
+          paymentRef: ref,
+          customerMarketId: String(a.newValue?.customerMarketId ?? ''),
+          creditedAmount: String(a.newValue?.creditedAmount ?? a.newValue?.amount ?? '0.00'),
+          receiptRef: String(a.newValue?.receiptRef ?? ''),
+          balanceAfter: String(a.newValue?.balanceAfter ?? a.newValue?.currentBalance ?? '0.00'),
+          status,
+          staffEmail: a.actorEmail,
+          notes: a.reason,
+          createdAt: a.createdAt,
+        };
+      });
+      const totalCashCredited = walletCredits
+        .filter((c) => c.status === 'CONFIRMED')
+        .reduce((s, c) => s + Number(c.creditedAmount), 0);
       res.json({
         facilityType: 'DELIVERY_POINT',
         facility,
@@ -3977,59 +4631,66 @@ app.post(
             providerTransactionId: body.receiptRef,
             amount: creditAmount.toFixed(2),
             currencyCode: settings.currencyCode,
-            status: 'CONFIRMED',
-            rawStatusNote: `Cash funded at ${facility.name} (${facility.deliveryCode}) by ${admin.staffCode}. Receipt: ${body.receiptRef}.`,
+            status: 'PENDING_ADMIN_APPROVAL',
+            rawStatusNote: `Cash deposit logged at ${facility.name} (${facility.deliveryCode}) by ${admin.staffCode}. Receipt: ${body.receiptRef}.${body.notes?.trim() ? ` Notes: ${body.notes.trim()}` : ''} Awaiting Head Admin confirmation to credit balance.`,
           })
           .returning();
 
-        await tx.insert(ledgerEntries).values({
-          entryRef: await generateRef('LDG'),
-          category: 'CUSTOMER_WALLET_TOPUP',
-          direction: 'CREDIT',
-          amount: creditAmount.toFixed(2),
-          currencyCode: settings.currencyCode,
-          customerId: cp.id,
-          description: `Cash funding credit at ${facility.name} (${facility.deliveryCode}) by ${admin.staffCode} · Receipt: ${body.receiptRef}${body.notes?.trim() ? ` · ${body.notes.trim()}` : ''}`,
-        });
-
-        const balanceAfter = Math.round((previousBalance + creditAmount) * 100) / 100;
-
         await tx.insert(notifications).values({
           userId: cp.userId,
-          title: 'Account Balance Credited',
-          message: `${settings.currencySymbol}${creditAmount.toFixed(2)} was credited to your account at ${facility.name} (${facility.deliveryCode}). Receipt: ${body.receiptRef}. New balance: ${settings.currencySymbol}${balanceAfter.toFixed(2)}.`,
+          title: 'Cash Deposit Received (Pending Approval)',
+          message: `Your cash deposit of ${settings.currencySymbol}${creditAmount.toFixed(2)} at ${facility.name} (${facility.deliveryCode}) was logged (Receipt: ${body.receiptRef}, Ref: ${paymentRef}). It will appear in your balance once confirmed by the Head Admin.`,
           linkPath: '/wallet',
         });
 
-        return { payment, cp, previousBalance, balanceAfter };
+        const headAdmins = await tx
+          .select({ userId: adminAccounts.userId })
+          .from(adminAccounts)
+          .where(and(eq(adminAccounts.adminRole, 'MAIN_HEAD_ADMIN'), eq(adminAccounts.active, true)));
+
+        if (headAdmins.length > 0) {
+          await tx.insert(notifications).values(
+            headAdmins.map((ha) => ({
+              userId: ha.userId,
+              title: `Approve Store Credit Deposit (${paymentRef})`,
+              message: `${facility.name} (${facility.deliveryCode}) logged ${settings.currencySymbol}${creditAmount.toFixed(2)} cash for ${cp.marketId}. Receipt: ${body.receiptRef}.`,
+              linkPath: '/admin',
+            })),
+          );
+        }
+
+        return { payment, cp, previousBalance };
       });
 
       await logAuditEvent({
         actorUserId: req.actor!.userId,
         actorEmail: req.actor!.email,
         actorRole: 'DELIVERY_POINT_ADMIN',
-        action: 'DELIVERY_POINT_WALLET_CREDIT',
+        action: 'DELIVERY_POINT_WALLET_DEPOSIT_SUBMITTED',
         entityType: 'payments',
         entityId: result.payment.paymentRef,
         facilityCode: facility.deliveryCode,
         previousValue: { balance: result.previousBalance.toFixed(2), customerMarketId: result.cp.marketId },
         newValue: {
-          balanceAfter: result.balanceAfter.toFixed(2),
+          currentBalance: result.previousBalance.toFixed(2),
           creditedAmount: creditAmount.toFixed(2),
           customerMarketId: result.cp.marketId,
           receiptRef: body.receiptRef,
           paymentRef: result.payment.paymentRef,
+          status: 'PENDING_ADMIN_APPROVAL',
         },
         reason: body.notes?.trim() ?? null,
       });
 
       res.status(201).json({
         ok: true,
+        status: 'PENDING_ADMIN_APPROVAL',
         payment: result.payment,
         customerMarketId: result.cp.marketId,
         creditedAmount: creditAmount.toFixed(2),
         previousBalance: result.previousBalance.toFixed(2),
-        balanceAfter: result.balanceAfter.toFixed(2),
+        balanceAfter: result.previousBalance.toFixed(2),
+        message: 'Cash deposit logged and sent to the Head Admin for approval and crediting.',
       });
     } catch (err) {
       const status = (err as { statusCode?: number }).statusCode;
@@ -4134,6 +4795,175 @@ app.get('/api/admin/overview', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res
 });
 
 // Master Admin: Complete view of Customer Balances, Delivery Point Credits, Trader Settlements & Ledger
+// ── Head Admin: Pending Delivery Point Cash Deposits & Live Safety Reports ───
+app.get('/api/admin/wallet-deposits', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: payments.id,
+        paymentRef: payments.paymentRef,
+        userId: payments.userId,
+        amount: payments.amount,
+        currencyCode: payments.currencyCode,
+        receiptRef: payments.providerTransactionId,
+        status: payments.status,
+        note: payments.rawStatusNote,
+        createdAt: payments.createdAt,
+        updatedAt: payments.updatedAt,
+        customerMarketId: customerProfiles.marketId,
+        customerId: customerProfiles.id,
+        customerName: users.fullName,
+        customerEmail: users.email,
+      })
+      .from(payments)
+      .leftJoin(users, eq(payments.userId, users.id))
+      .leftJoin(customerProfiles, eq(payments.userId, customerProfiles.userId))
+      .where(and(eq(payments.purpose, 'WALLET_TOPUP'), eq(payments.provider, 'DELIVERY_POINT_CASH')))
+      .orderBy(desc(payments.createdAt))
+      .limit(100);
+
+    const enriched = await Promise.all(
+      rows.map(async (r) => ({
+        ...r,
+        currentBalance: r.customerId ? (await getCustomerWalletBalance(r.customerId)).toFixed(2) : '0.00',
+      })),
+    );
+    enriched.sort((a, b) => {
+      if (a.status === 'PENDING_ADMIN_APPROVAL' && b.status !== 'PENDING_ADMIN_APPROVAL') return -1;
+      if (b.status === 'PENDING_ADMIN_APPROVAL' && a.status !== 'PENDING_ADMIN_APPROVAL') return 1;
+      return 0;
+    });
+    res.json({ deposits: enriched });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load store credit deposit requests.');
+  }
+});
+
+app.post('/api/admin/wallet-deposits/:id/decision', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      decision: z.enum(['APPROVE', 'REJECT']),
+      notes: z.string().trim().max(300).optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+    const settings = await getSettings();
+
+    const result = await db.transaction(async (tx) => {
+      const [pay] = await tx
+        .select()
+        .from(payments)
+        .where(eq(payments.id, req.params.id))
+        .for('update')
+        .limit(1);
+      if (!pay || pay.purpose !== 'WALLET_TOPUP' || pay.provider !== 'DELIVERY_POINT_CASH') {
+        throw Object.assign(new Error('Cash deposit request not found.'), { statusCode: 404 });
+      }
+      if (pay.status !== 'PENDING_ADMIN_APPROVAL') {
+        throw Object.assign(new Error(`Deposit is already ${pay.status}.`), { statusCode: 409 });
+      }
+
+      const [cp] = await tx
+        .select()
+        .from(customerProfiles)
+        .where(eq(customerProfiles.userId, pay.userId))
+        .for('update')
+        .limit(1);
+      if (!cp) {
+        throw Object.assign(new Error('Customer profile not found.'), { statusCode: 404 });
+      }
+
+      const prevBalance = await getCustomerWalletBalance(cp.id, tx);
+      const amountNum = Math.round(Number(pay.amount) * 100) / 100;
+
+      if (body.decision === 'APPROVE') {
+        const [updated] = await tx
+          .update(payments)
+          .set({
+            status: 'CONFIRMED',
+            rawStatusNote: `${pay.rawStatusNote || ''} | Approved by Head Admin (${req.actor!.email})${body.notes ? `: ${body.notes}` : ''}`.trim(),
+            updatedAt: new Date(),
+          })
+          .where(eq(payments.id, pay.id))
+          .returning();
+
+        await tx.insert(ledgerEntries).values({
+          entryRef: await generateRef('LDG'),
+          category: 'CUSTOMER_WALLET_TOPUP',
+          direction: 'CREDIT',
+          amount: amountNum.toFixed(2),
+          currencyCode: pay.currencyCode,
+          customerId: cp.id,
+          description: `Approved Delivery Point cash deposit · Ref: ${pay.paymentRef} · Receipt: ${pay.providerTransactionId || 'N/A'}${body.notes ? ` · ${body.notes}` : ''}`,
+        });
+
+        const balanceAfter = Math.round((prevBalance + amountNum) * 100) / 100;
+        await tx.insert(notifications).values({
+          userId: cp.userId,
+          title: 'Shopping Balance Credited',
+          message: `Your cash deposit of ${settings.currencySymbol}${amountNum.toFixed(2)} (Ref: ${pay.paymentRef}) has been approved by the Head Admin. New balance: ${settings.currencySymbol}${balanceAfter.toFixed(2)}.`,
+          linkPath: '/wallet',
+        });
+
+        return { payment: updated, customerMarketId: cp.marketId, prevBalance, balanceAfter, decision: 'APPROVE' as const };
+      }
+
+      const [rejected] = await tx
+        .update(payments)
+        .set({
+          status: 'FAILED',
+          rawStatusNote: `${pay.rawStatusNote || ''} | Rejected by Head Admin (${req.actor!.email})${body.notes ? `: ${body.notes}` : ''}`.trim(),
+          updatedAt: new Date(),
+        })
+        .where(eq(payments.id, pay.id))
+        .returning();
+
+      await tx.insert(notifications).values({
+        userId: cp.userId,
+        title: 'Cash Deposit Request Rejected',
+        message: `Your cash deposit ${pay.paymentRef} (${settings.currencySymbol}${amountNum.toFixed(2)}) could not be approved.${body.notes ? ` Reason: ${body.notes}` : ' Please contact your Delivery Point.'}`,
+        linkPath: '/wallet',
+      });
+
+      return { payment: rejected, customerMarketId: cp.marketId, prevBalance, balanceAfter: prevBalance, decision: 'REJECT' as const };
+    });
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: result.decision === 'APPROVE' ? 'DELIVERY_POINT_WALLET_CREDIT_APPROVED' : 'DELIVERY_POINT_WALLET_CREDIT_REJECTED',
+      entityType: 'payments',
+      entityId: result.payment.paymentRef,
+      previousValue: { status: 'PENDING_ADMIN_APPROVAL', balance: result.prevBalance.toFixed(2) },
+      newValue: {
+        status: result.payment.status,
+        creditedAmount: result.payment.amount,
+        balanceAfter: result.balanceAfter.toFixed(2),
+        customerMarketId: result.customerMarketId,
+      },
+      reason: body.notes ?? null,
+    });
+
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not process deposit decision.');
+  }
+});
+
+app.get('/api/admin/live-reports', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res) => {
+  try {
+    const reports = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, 'LIVE_CONTENT_REPORTED'))
+      .orderBy(desc(auditEvents.createdAt))
+      .limit(100);
+    res.json({ reports });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load live room reports.');
+  }
+});
+
 app.get('/api/admin/ledger', requireRoles('MAIN_HEAD_ADMIN'), async (req, res) => {
   try {
     const q = String(req.query['q'] ?? '').trim().toLowerCase();
@@ -4769,6 +5599,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       traderSubscriptionFee: z.number().min(0).optional(),
       traderTrialDays: z.number().int().min(0).max(90).optional(),
       traderOrderFee: z.number().min(0).optional(),
+      khayaAssistanceFee: z.number().min(0).max(500).optional(),
+      productsHandlingFee: z.number().min(0).max(500).optional(),
       billingDayOfMonth: z.number().int().min(1).max(31).optional(),
       gracePeriodDays: z.number().int().min(0).max(30).optional(),
       customerReferralReward: z.number().min(0).optional(),
@@ -4791,6 +5623,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         ...(body.traderSubscriptionFee !== undefined ? { traderSubscriptionFee: body.traderSubscriptionFee.toFixed(2) } : {}),
         ...(body.traderTrialDays !== undefined ? { traderTrialDays: body.traderTrialDays } : {}),
         ...(body.traderOrderFee !== undefined ? { traderOrderFee: body.traderOrderFee.toFixed(2) } : {}),
+        ...(body.khayaAssistanceFee !== undefined ? { khayaAssistanceFee: body.khayaAssistanceFee.toFixed(2) } : {}),
+        ...(body.productsHandlingFee !== undefined ? { productsHandlingFee: body.productsHandlingFee.toFixed(2) } : {}),
         ...(body.billingDayOfMonth !== undefined ? { billingDayOfMonth: body.billingDayOfMonth } : {}),
         ...(body.gracePeriodDays !== undefined ? { gracePeriodDays: body.gracePeriodDays } : {}),
         ...(body.customerReferralReward !== undefined ? { customerReferralReward: body.customerReferralReward.toFixed(2) } : {}),
@@ -4812,7 +5646,13 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       action: 'PLATFORM_SETTINGS_UPDATED',
       entityType: 'platform_settings',
       entityId: '1',
-      previousValue: { brandName: current.brandName, traderSubscriptionFee: current.traderSubscriptionFee, traderOrderFee: current.traderOrderFee },
+      previousValue: {
+        brandName: current.brandName,
+        traderSubscriptionFee: current.traderSubscriptionFee,
+        traderOrderFee: current.traderOrderFee,
+        khayaAssistanceFee: current.khayaAssistanceFee,
+        productsHandlingFee: current.productsHandlingFee,
+      },
       newValue: body as Record<string, unknown>,
     });
 

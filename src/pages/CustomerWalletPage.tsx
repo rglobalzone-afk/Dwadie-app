@@ -336,7 +336,7 @@ export function CustomerWalletPage() {
                 </button>
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-violet-200/85">
-                Delivery Point staff can credit cash directly into this account balance and issue a receipt.
+                Delivery Point staff submit your cash deposit with a receipt reference; Head Admin approves and credits your balance.
               </p>
             </div>
           </div>
@@ -392,7 +392,7 @@ export function CustomerWalletPage() {
                 <p className="mt-1 text-xs leading-relaxed text-slate-500">
                   Visit any active Dwadie Delivery Point below with your cash and permanent Market ID{' '}
                   <strong className="font-mono text-slate-800">{wallet?.marketId || user.customerProfile?.marketId}</strong>.
-                  The Delivery Point Admin will credit your balance (credit-only access) and give you a receipt reference.
+                  The Delivery Point Admin will record your cash deposit and give you a receipt reference. Once the Head Admin confirms and approves it, your balance is credited automatically.
                 </p>
               </div>
             </div>
@@ -572,13 +572,16 @@ export function CustomerWalletPage() {
 
           {wallet && wallet.topupAttempts.filter((t) => t.status !== 'CONFIRMED').length > 0 && (
             <div className="mt-6 border-t border-slate-100 pt-5">
-              <h3 className="text-xs font-semibold text-slate-700 mb-2">Pending Online Funding Requests</h3>
+              <h3 className="text-xs font-semibold text-slate-700 mb-2">Pending &amp; Unconfirmed Funding Requests</h3>
               <div className="space-y-2">
                 {wallet.topupAttempts
                   .filter((t) => t.status !== 'CONFIRMED')
                   .map((t) => (
                     <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
-                      <span className="font-mono">{t.paymentRef} · {sym} {Number(t.amount).toFixed(2)} · {t.status}</span>
+                      <span className="font-mono">
+                        {t.paymentRef} · {sym} {Number(t.amount).toFixed(2)} ·{' '}
+                        {t.status === 'PENDING_ADMIN_APPROVAL' ? 'Awaiting Head Admin Approval' : t.status}
+                      </span>
                       <div className="flex items-center gap-2">
                         <span className="text-[11px] text-amber-800 max-w-xs truncate">{t.rawStatusNote}</span>
                         {t.status === 'PENDING' && (

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#07193f"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="#f5c418" stroke-opacity="0.22" stroke-width="6"/>
+  <!-- Shopping bag body -->
+  <path d="M132 186h248l22 224a20 20 0 0 1-20 22H130a20 20 0 0 1-20-22l22-224Z" fill="#f5c418"/>
+  <!-- Bag handle -->
+  <path d="M192 186v-28c0-35.3 28.7-64 64-64s64 28.7 64 64v28" fill="none" stroke="#f5c418" stroke-width="32" stroke-linecap="round"/>
+  <!-- Official Ghana Black Star inside the gold bag -->
+  <polygon points="256,238 273.5,292 330,292 284.3,325.2 301.8,379.2 256,346 210.2,379.2 227.7,325.2 182,292 238.5,292" fill="#07193f"/>
+  <!-- Subtle Ghana flag bar at bottom -->
+  <rect x="148" y="456" width="72" height="12" rx="4" fill="#CE1126"/>
+  <rect x="220" y="456" width="72" height="12" rx="0" fill="#FCD116"/>
+  <rect x="292" y="456" width="72" height="12" rx="4" fill="#006B3F"/>
+</svg>

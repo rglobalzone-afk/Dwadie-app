@@ -1,6 +1,6 @@
 {
   "name": "Dwadie Live Marketplace",
   "description": "Production live-commerce marketplace with verified traders, real-time shopping rooms, company-owned collection and delivery operations, and separated admin login portals.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera", "microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

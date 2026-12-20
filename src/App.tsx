@@ -13,6 +13,8 @@ import { HeadAdminLoginPage } from './pages/HeadAdminLoginPage.tsx';
 import { HeadAdminDashboardPage } from './pages/HeadAdminDashboardPage.tsx';
 import { OpsLoginPage } from './pages/OpsLoginPage.tsx';
 import { OpsDashboardPage } from './pages/OpsDashboardPage.tsx';
+import { LegalAndSupportPage } from './pages/LegalAndSupportPage.tsx';
+import { OfflineIndicator } from './components/PWAControls.tsx';
 
 function AppRoutes() {
   const path = usePathname();
@@ -24,6 +26,11 @@ function AppRoutes() {
   // Shared Unified Login URL for Collection Point Admin & Delivery Point Admin
   if (path === '/ops/login') return <OpsLoginPage />;
   if (path === '/ops' || path.startsWith('/ops/')) return <OpsDashboardPage />;
+
+  // Legal, Privacy & Support Pages (Google Play / App Store required)
+  if (path === '/privacy') return <LegalAndSupportPage view="privacy" />;
+  if (path === '/terms') return <LegalAndSupportPage view="terms" />;
+  if (path === '/support' || path === '/help') return <LegalAndSupportPage view="support" />;
 
   // Customer & Trader Marketplace Routes
   if (path === '/login') return <MarketplaceLoginPage />;
@@ -50,6 +57,7 @@ export default function App() {
   return (
     <AuthProvider>
       <AppRoutes />
+      <OfflineIndicator />
     </AuthProvider>
   );
 }

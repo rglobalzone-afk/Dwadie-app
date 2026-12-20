@@ -8,6 +8,8 @@ export interface PlatformSettings {
   traderSubscriptionFee: string;
   traderTrialDays: number;
   traderOrderFee: string;
+  khayaAssistanceFee?: string;
+  productsHandlingFee?: string;
   customerReferralReward: string;
   traderReferralReward: string;
   billingDayOfMonth: number;
@@ -27,7 +29,7 @@ export interface LocationTree {
   countries: Array<{ id: string; code: string; name: string; currencyCode: string; phonePrefix: string; active: boolean }>;
   regions: Array<{ id: string; countryId: string; code: string; name: string; active: boolean }>;
   cities: Array<{ id: string; regionId: string; code: string; name: string; active: boolean }>;
-  areas: Array<{ id: string; cityId: string; code: string; name: string; serviceZone: string; deliveryPointEnabled: boolean; homeDeliveryEnabled: boolean; premiumDeliveryEnabled: boolean; active: boolean }>;
+  areas: Array<{ id: string; cityId: string; code: string; name: string; district?: string; landmark?: string; serviceZone: string; deliveryPointEnabled: boolean; homeDeliveryEnabled: boolean; premiumDeliveryEnabled: boolean; active: boolean }>;
   deliveryPoints: Array<FacilityRecord>;
   collectionCentres: Array<FacilityRecord>;
 }
@@ -41,6 +43,8 @@ export interface FacilityRecord {
   regionId: string;
   cityId: string;
   areaId: string;
+  district?: string;
+  landmark?: string;
   streetAddress: string;
   operatingHours: string;
   pickupInstructions?: string;
@@ -54,6 +58,8 @@ export interface AuthUser {
   email: string;
   fullName: string;
   phone: string | null;
+  whatsappNumber?: string | null;
+  whatsappVerified?: boolean;
   avatarUrl: string | null;
   role: 'CUSTOMER' | 'TRADER' | 'MAIN_HEAD_ADMIN' | 'COLLECTION_POINT_ADMIN' | 'DELIVERY_POINT_ADMIN';
   status: string;
@@ -85,6 +91,9 @@ export interface AuthUser {
   traderProfile: {
     id: string;
     marketId: string;
+    pickupTag?: string | null;
+    marketLocation?: string;
+    marketCorner?: string;
     businessName: string;
     verificationStatus: string;
     subscriptionStatus: string;
@@ -107,6 +116,9 @@ export interface TraderRecord {
   id: string;
   userId: string;
   marketId: string;
+  pickupTag?: string | null;
+  marketLocation?: string;
+  marketCorner?: string;
   businessName: string;
   description: string | null;
   logoUrl: string | null;

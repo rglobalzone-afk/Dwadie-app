@@ -16,6 +16,12 @@
   --color-ops-navy: #0b1120;
   --color-ops-surface: #111827;
   --color-ops-border: #1e293b;
+  --color-gh-navy: #07193f;
+  --color-gh-navy-mid: #102a63;
+  --color-gh-gold: #f5c418;
+  --color-gh-canvas: #eef3fb;
+  --color-gh-teal: #066e5e;
+  --color-gh-purple: #5b2fc2;
 }
 
 @layer base {
@@ -23,7 +29,7 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    background-color: #f8f7fc;
+    background-color: #eef3fb;
     color: #0f172a;
   }
 
@@ -34,4 +40,54 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Native phone safe-area utilities for iPhone notches, Dynamic Island, and Android gesture bars */
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .pl-safe {
+    padding-left: env(safe-area-inset-left, 0px);
+  }
+  .pr-safe {
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+  .px-safe {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    button, a {
+      -webkit-tap-highlight-color: transparent;
+    }
+  }
 }
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  .printable-sheet,
+  .printable-sheet * {
+    visibility: visible !important;
+  }
+  .printable-sheet {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 24px !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    z-index: 9999 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
+

@@ -4,14 +4,29 @@ import { saveSessionToken, signInWithGoogle } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { DynamicLocationSelect } from '../components/DynamicLocationSelect.tsx';
+import { DwadieGhanaLogo } from '../components/DwadieGhanaBrand.tsx';
 import type { CategoryRecord } from '../types.ts';
 
 type Mode = 'LOGIN' | 'REGISTER_CUSTOMER' | 'REGISTER_TRADER';
 
+function readModeFromQuery(): Mode {
+  if (typeof window === 'undefined') return 'LOGIN';
+  const param = new URLSearchParams(window.location.search).get('mode');
+  if (param === 'register-customer' || param === 'customer') return 'REGISTER_CUSTOMER';
+  if (param === 'register-trader' || param === 'trader') return 'REGISTER_TRADER';
+  return 'LOGIN';
+}
+
 export function MarketplaceLoginPage() {
   const { settings, refreshAuth } = useAuth();
-  const [mode, setMode] = useState<Mode>('LOGIN');
+  const [mode, setMode] = useState<Mode>(() => readModeFromQuery());
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
+
+  useEffect(() => {
+    const sync = () => setMode(readModeFromQuery());
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -26,10 +41,12 @@ export function MarketplaceLoginPage() {
 
   // Trader fields
   const [businessName, setBusinessName] = useState('');
+  const [marketLocation, setMarketLocation] = useState('');
+  const [marketCorner, setMarketCorner] = useState('');
   const [businessAddress, setBusinessAddress] = useState('');
   const [categoryId, setCategoryId] = useState('');
-  const [idDocRef, setIdDocRef] = useState('');
-  const [businessRegRef, setBusinessRegRef] = useState('');
+  const [shopDescription, setShopDescription] = useState('');
+  const [stallLandmark, setStallLandmark] = useState('');
 
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,13 +54,35 @@ export function MarketplaceLoginPage() {
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
-    fetch('/api/categories')
-      .then((r) => r.json())
-      .then((data: { categories: CategoryRecord[] }) => {
-        setCategories(data.categories || []);
-        if (data.categories?.[0]) setCategoryId(data.categories[0].id);
-      })
-      .catch(() => {});
+    let active = true;
+    const loadCategories = async (attempt = 0) => {
+      try {
+        const r = await fetch('/api/categories', {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        const contentType = r.headers.get('content-type') || '';
+        if (!r.ok || !contentType.includes('application/json')) {
+          throw new Error(`HTTP ${r.status}`);
+        }
+        const data = (await r.json()) as { categories?: CategoryRecord[] } | null;
+        if (!active) return;
+        const list = Array.isArray(data?.categories) ? data.categories : [];
+        setCategories(list);
+        if (list[0]) setCategoryId(list[0].id);
+      } catch {
+        if (active && attempt < 1) {
+          window.setTimeout(() => {
+            if (active) void loadCategories(attempt + 1);
+          }, 800);
+        }
+      }
+    };
+    void loadCategories(0);
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -78,6 +117,11 @@ export function MarketplaceLoginPage() {
           setBusy(false);
           return;
         }
+        if (!marketLocation.trim() || !marketCorner.trim()) {
+          setError('Enter both your Market Location (e.g. Mokola) and Known Area / Corner (e.g. Bookshop).');
+          setBusy(false);
+          return;
+        }
         res = await fetch('/api/auth/register/trader', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -88,11 +132,14 @@ export function MarketplaceLoginPage() {
             phone,
             password,
             businessName,
-            businessAddress,
+            marketLocation: marketLocation.trim(),
+            marketCorner: marketCorner.trim(),
+            businessAddress: stallLandmark.trim()
+              ? `${businessAddress.trim()} (Landmark: ${stallLandmark.trim()})`
+              : businessAddress.trim(),
+            description: shopDescription.trim() || undefined,
             categoryId: categoryId || undefined,
             areaId,
-            idDocumentRef: idDocRef,
-            businessRegRef,
             referralCode,
           }),
         });
@@ -159,30 +206,35 @@ export function MarketplaceLoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f2fa] text-slate-900 flex flex-col justify-between px-4 py-8">
+    <div className="min-h-screen bg-[#eef3fb] text-[#07193f] flex flex-col justify-between px-4 py-8">
       <div className="mx-auto w-full max-w-5xl flex items-center justify-between">
         <button
           onClick={() => navigate('/')}
-          className="inline-flex items-center gap-2 text-sm text-slate-600 hover:text-violet-700"
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-[#07193f]"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Marketplace
         </button>
         <div className="flex items-center gap-4 text-xs text-slate-500">
-          <button onClick={() => navigate('/ops/login')} className="hover:text-violet-700">
+          <button onClick={() => navigate('/ops/login')} className="hover:text-[#07193f]">
             Facility Ops Login
           </button>
         </div>
       </div>
 
       <div className="mx-auto w-full max-w-xl my-auto py-8">
-        <div className="rounded-2xl border border-violet-100 bg-white p-8 shadow-sm">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-8 shadow-sm">
           <div className="flex flex-col items-center text-center mb-6">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-700 text-white mb-3">
-              {mode === 'REGISTER_TRADER' ? <Store className="h-7 w-7" /> : <ShoppingBag className="h-7 w-7" />}
+            <DwadieGhanaLogo dark={false} />
+            <div className="mt-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#07193f] text-[#f5c418]">
+              {mode === 'REGISTER_TRADER' ? <Store className="h-6 w-6" /> : <ShoppingBag className="h-6 w-6" />}
             </div>
-            <h1 className="font-display text-2xl font-bold text-slate-900">
-              {settings?.brandName || 'Dwadie'}
+            <h1 className="mt-3 font-display text-2xl font-extrabold text-[#07193f]">
+              {mode === 'LOGIN'
+                ? 'Welcome Back'
+                : mode === 'REGISTER_CUSTOMER'
+                  ? 'Join as a Customer'
+                  : 'Apply as a Trader'}
             </h1>
             <p className="mt-1 text-sm text-slate-500">
               {mode === 'LOGIN'
@@ -193,25 +245,25 @@ export function MarketplaceLoginPage() {
             </p>
           </div>
 
-          <div className="mb-6 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+          <div className="mb-6 grid grid-cols-3 gap-1 rounded-xl bg-[#eef3fb] p-1">
             <button
               type="button"
               onClick={() => { setMode('LOGIN'); setError(''); }}
-              className={`rounded-md py-2 text-xs font-medium transition-colors ${mode === 'LOGIN' ? 'bg-white text-violet-800 shadow-sm' : 'text-slate-600'}`}
+              className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'LOGIN' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
             >
               Sign In
             </button>
             <button
               type="button"
               onClick={() => { setMode('REGISTER_CUSTOMER'); setError(''); }}
-              className={`rounded-md py-2 text-xs font-medium transition-colors ${mode === 'REGISTER_CUSTOMER' ? 'bg-white text-violet-800 shadow-sm' : 'text-slate-600'}`}
+              className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'REGISTER_CUSTOMER' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
             >
               New Customer
             </button>
             <button
               type="button"
               onClick={() => { setMode('REGISTER_TRADER'); setError(''); }}
-              className={`rounded-md py-2 text-xs font-medium transition-colors ${mode === 'REGISTER_TRADER' ? 'bg-white text-violet-800 shadow-sm' : 'text-slate-600'}`}
+              className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'REGISTER_TRADER' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
             >
               Sell as Trader
             </button>
@@ -316,6 +368,35 @@ export function MarketplaceLoginPage() {
                         </select>
                       </div>
                     </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">Market Location</label>
+                        <input
+                          type="text"
+                          required
+                          value={marketLocation}
+                          onChange={(e) => setMarketLocation(e.target.value)}
+                          placeholder="e.g. Mokola, Kejetia, Madina"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">Known Area / Corner</label>
+                        <input
+                          type="text"
+                          required
+                          value={marketCorner}
+                          onChange={(e) => setMarketCorner(e.target.value)}
+                          placeholder="e.g. Bookshop, Lane 3, Rawlings Park"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <p className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] leading-relaxed text-emerald-900">
+                      Each trader receives a unique stall tag counted per market location with the shortened market code (for example,{' '}
+                      <strong className="font-mono">AB-0000001-MK</strong> in Mokola, then{' '}
+                      <strong className="font-mono">GK-0000002-MK</strong>) so the Khaya Assistant can quickly locate your stall for pickups.
+                    </p>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">Shop / Stall Street Address</label>
                       <input
@@ -329,22 +410,22 @@ export function MarketplaceLoginPage() {
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">Ghana Card / ID Reference</label>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">Nearest Landmark (optional)</label>
                         <input
                           type="text"
-                          value={idDocRef}
-                          onChange={(e) => setIdDocRef(e.target.value)}
-                          placeholder="GHA-XXXXXXXXX-X"
+                          value={stallLandmark}
+                          onChange={(e) => setStallLandmark(e.target.value)}
+                          placeholder="e.g. Opposite the blue kiosk"
                           className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">Business Reg. Ref (optional)</label>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">What Do You Sell? (optional)</label>
                         <input
                           type="text"
-                          value={businessRegRef}
-                          onChange={(e) => setBusinessRegRef(e.target.value)}
-                          placeholder="BN-XXXXXXX"
+                          value={shopDescription}
+                          onChange={(e) => setShopDescription(e.target.value)}
+                          placeholder="e.g. Fresh tomatoes, fabrics, shoes"
                           className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
                         />
                       </div>
@@ -354,7 +435,9 @@ export function MarketplaceLoginPage() {
 
                 <div className="border-t border-slate-100 pt-3">
                   <p className="mb-2 text-xs font-semibold text-slate-800">
-                    {mode === 'REGISTER_TRADER' ? 'Operating Location' : 'Registered Location (Dynamic Database)'}
+                    {mode === 'REGISTER_TRADER'
+                      ? 'Business Region, City & Area'
+                      : 'Your Region, City & Area'}
                   </p>
                   <DynamicLocationSelect
                     valueAreaId={areaId}
@@ -368,7 +451,14 @@ export function MarketplaceLoginPage() {
                     <p className={`mt-2 text-xs ${areaCovered ? 'text-emerald-700' : 'text-amber-700'}`}>
                       {areaCovered
                         ? `Auto-assigned default delivery point: ${assignedDpPreview}`
-                        : 'This area is not yet covered by an active delivery point.'}
+                        : 'No active delivery point in this area yet — you can still register and update later.'}
+                    </p>
+                  )}
+                  {areaId && mode === 'REGISTER_TRADER' && (
+                    <p className={`mt-2 text-xs ${areaCovered ? 'text-emerald-700' : 'text-amber-700'}`}>
+                      {areaCovered
+                        ? `Service zone covered (${assignedDpPreview}).`
+                        : 'Region saved — pickup hubs in this area will unlock as Dwadie expands.'}
                     </p>
                   )}
                   {mode === 'REGISTER_CUSTOMER' && (
@@ -424,7 +514,7 @@ export function MarketplaceLoginPage() {
             <button
               type="submit"
               disabled={busy}
-              className="w-full rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-60 transition-colors"
+              className="w-full rounded-xl bg-[#f5c418] px-4 py-3 text-sm font-extrabold text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors"
             >
               {busy
                 ? 'Please wait...'

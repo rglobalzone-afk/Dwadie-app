@@ -115,6 +115,8 @@ export interface AuthenticatedActor {
   email: string;
   fullName: string;
   phone: string | null;
+  whatsappNumber: string | null;
+  whatsappVerified: boolean;
   avatarUrl: string | null;
   role: string;
   status: string;
@@ -142,6 +144,9 @@ export interface AuthenticatedActor {
   traderProfile: {
     id: string;
     marketId: string;
+    pickupTag: string | null;
+    marketLocation: string;
+    marketCorner: string;
     businessName: string;
     verificationStatus: string;
     subscriptionStatus: string;
@@ -168,6 +173,8 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
     email: user.email,
     fullName: user.fullName,
     phone: user.phone,
+    whatsappNumber: user.whatsappNumber ?? null,
+    whatsappVerified: Boolean(user.whatsappVerified),
     avatarUrl: user.avatarUrl,
     role: user.role,
     status: user.status,
@@ -200,6 +207,9 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
       ? {
           id: trader.id,
           marketId: trader.marketId,
+          pickupTag: trader.pickupTag ?? null,
+          marketLocation: trader.marketLocation ?? '',
+          marketCorner: trader.marketCorner ?? '',
           businessName: trader.businessName,
           verificationStatus: trader.verificationStatus,
           subscriptionStatus: trader.subscriptionStatus,
@@ -218,7 +228,7 @@ export async function resolveActorFromRequest(req: Request): Promise<Authenticat
     const payload = verifySessionToken(cookieToken);
     if (payload) {
       const actor = await loadActorByUserId(payload.userId);
-      if (actor && actor.status !== 'SUSPENDED') return actor;
+      if (actor && actor.status === 'ACTIVE') return actor;
     }
   }
 
@@ -231,7 +241,7 @@ export async function resolveActorFromRequest(req: Request): Promise<Authenticat
       const sessionPayload = verifySessionToken(token);
       if (sessionPayload) {
         const actor = await loadActorByUserId(sessionPayload.userId);
-        if (actor && actor.status !== 'SUSPENDED') return actor;
+        if (actor && actor.status === 'ACTIVE') return actor;
       }
 
       // Fall back to Firebase ID token verification for Google sign-in
@@ -244,7 +254,7 @@ export async function resolveActorFromRequest(req: Request): Promise<Authenticat
           .limit(1);
         if (user) {
           const actor = await loadActorByUserId(user.id);
-          if (actor && actor.status !== 'SUSPENDED') return actor;
+          if (actor && actor.status === 'ACTIVE') return actor;
         }
         if (decoded.email) {
           const [byEmail] = await db
@@ -260,7 +270,7 @@ export async function resolveActorFromRequest(req: Request): Promise<Authenticat
                 .where(eq(users.id, byEmail.id));
             }
             const actor = await loadActorByUserId(byEmail.id);
-            if (actor && actor.status !== 'SUSPENDED') return actor;
+            if (actor && actor.status === 'ACTIVE') return actor;
           }
         }
       } catch {
@@ -341,6 +351,68 @@ export async function generateTraderMarketId(businessName: string): Promise<stri
   const blockA = String(Math.floor((seq - 1) / 99) + 1).padStart(3, '0');
   const blockB = String(((seq - 1) % 99) + 1).padStart(2, '0');
   return `TR-${blockA}-${blockB}-${initials}`;
+}
+
+export function computeTraderInitials(name: string): string {
+  const words = (name || '').trim().split(/\s+/).filter((w) => /[a-zA-Z]/.test(w));
+  if (words.length >= 2) {
+    const a = words[0].replace(/[^a-zA-Z]/g, '')[0] || 'T';
+    const b = words[1].replace(/[^a-zA-Z]/g, '')[0] || 'R';
+    return `${a}${b}`.toUpperCase();
+  }
+  const letters = (name || 'TR').replace(/[^a-zA-Z]/g, '').toUpperCase();
+  return (letters.slice(0, 2) || 'TR').padEnd(2, 'X');
+}
+
+export function computeLocationCode(marketLocation: string): string {
+  const cleaned = (marketLocation || '').trim().toLowerCase().replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ');
+  const knownCodes: Record<string, string> = {
+    mokola: 'MK',
+    makola: 'MK',
+    kejetia: 'KJ',
+    madina: 'MD',
+    kaneshie: 'KN',
+    circle: 'CR',
+    agbogbloshie: 'AG',
+    tudu: 'TD',
+    kantamanto: 'KM',
+    kasoa: 'KS',
+    osu: 'OS',
+    tema: 'TM',
+    nima: 'NM',
+    spintex: 'SP',
+    techiman: 'TC',
+    tamale: 'TL',
+    takoradi: 'TK',
+    'cape coast': 'CC',
+    kumasi: 'KS',
+    accra: 'AC',
+    'east legon': 'EL',
+    lapaz: 'LP',
+    adenta: 'AD',
+  };
+  if (knownCodes[cleaned]) return knownCodes[cleaned];
+  const words = cleaned.split(' ').filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  const word = (words[0] || 'MK').toUpperCase();
+  const restConsonant = word.slice(1).replace(/[AEIOU]/g, '')[0];
+  if (restConsonant) return `${word[0]}${restConsonant}`;
+  return word.slice(0, 2).padEnd(2, 'X');
+}
+
+export async function generateTraderPickupTag(businessName: string, marketLocation: string): Promise<string> {
+  const locKey =
+    marketLocation
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'default';
+  const seq = await nextSequence(`trader_loc_${locKey}`);
+  const initials = computeTraderInitials(businessName);
+  const locCode = computeLocationCode(marketLocation);
+  return `${initials}-${String(seq).padStart(7, '0')}-${locCode}`;
 }
 
 export async function generateReferralCode(prefix: 'CR' | 'TR'): Promise<string> {

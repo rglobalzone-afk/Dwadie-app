@@ -143,7 +143,7 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
             .where(eq(users.id, msg.userId))
             .limit(1);
 
-          if (!dbUser || dbUser.status === 'SUSPENDED') {
+          if (!dbUser || dbUser.status !== 'ACTIVE') {
             ws.send(JSON.stringify({ event: 'room:error', payload: { code: 'UNAUTHORIZED', message: 'Valid account required.' } }));
             return;
           }

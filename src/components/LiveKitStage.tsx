@@ -1,0 +1,557 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Room,
+  RoomEvent,
+  Track,
+  type RemoteParticipant,
+  type RemoteTrack,
+  type LocalVideoTrack,
+  type Participant,
+} from 'livekit-client';
+import {
+  Camera,
+  CameraOff,
+  Mic,
+  MicOff,
+  Radio,
+  RefreshCw,
+  Volume2,
+  Eye,
+  AlertCircle,
+} from 'lucide-react';
+import { apiFetch } from '../lib/firebase.ts';
+
+interface TokenResponse {
+  configured: boolean;
+  provider: 'LIVEKIT' | 'SIGNALING_ONLY';
+  url?: string;
+  roomName?: string;
+  token?: string;
+  identity?: string;
+  role?: 'HOST' | 'SPEAKER' | 'VIEWER' | 'OBSERVER';
+  canPublishAudio?: boolean;
+  canPublishVideo?: boolean;
+  isHost?: boolean;
+  isObserver?: boolean;
+  traderRestricted?: boolean;
+  note?: string;
+  error?: string;
+}
+
+interface ParticipantMeta {
+  role?: string;
+  marketId?: string | null;
+}
+
+function parseMeta(raw: string | undefined): ParticipantMeta {
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as ParticipantMeta;
+  } catch {
+    return {};
+  }
+}
+
+function AttachedVideo({
+  track,
+  muted,
+  mirror,
+  className,
+}: {
+  track: RemoteTrack | LocalVideoTrack;
+  muted?: boolean;
+  mirror?: boolean;
+  className?: string;
+}) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    track.attach(el);
+    return () => {
+      track.detach(el);
+    };
+  }, [track]);
+
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted={muted}
+      className={`${className || 'h-full w-full object-cover'} ${mirror ? 'scale-x-[-1]' : ''}`}
+    />
+  );
+}
+
+interface TileItem {
+  identity: string;
+  displayName: string;
+  role: string;
+  isLocal: boolean;
+  videoTrack: RemoteTrack | LocalVideoTrack | null;
+  hasAudio: boolean;
+}
+
+interface LiveKitStageProps {
+  sessionId: string;
+  traderName: string;
+  bannerUrl?: string | null;
+  isHost: boolean;
+  isRestricted: boolean;
+  isObserver: boolean;
+  permissionKey: string;
+  onNotice?: (msg: string) => void;
+}
+
+export function LiveKitStage({
+  sessionId,
+  traderName,
+  bannerUrl,
+  isHost,
+  isRestricted,
+  isObserver,
+  permissionKey,
+  onNotice,
+}: LiveKitStageProps) {
+  const roomRef = useRef<Room | null>(null);
+  const audioContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [status, setStatus] = useState<'IDLE' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING' | 'UNCONFIGURED' | 'ERROR'>('IDLE');
+  const [statusNote, setStatusNote] = useState('');
+  const [audioBlocked, setAudioBlocked] = useState(false);
+
+  const [canPublishAudio, setCanPublishAudio] = useState(false);
+  const [canPublishVideo, setCanPublishVideo] = useState(false);
+  const [micOn, setMicOn] = useState(false);
+  const [camOn, setCamOn] = useState(false);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [mediaBusy, setMediaBusy] = useState(false);
+
+  const [tiles, setTiles] = useState<TileItem[]>([]);
+  const [reconnectTick, setReconnectTick] = useState(0);
+
+  const rebuildTiles = (room: Room) => {
+    const items: TileItem[] = [];
+
+    const addParticipant = (p: Participant, isLocal: boolean) => {
+      const meta = parseMeta(p.metadata);
+      let videoTrack: RemoteTrack | LocalVideoTrack | null = null;
+      let hasAudio = false;
+
+      p.videoTrackPublications.forEach((pub) => {
+        if (pub.track && pub.source === Track.Source.Camera && !pub.isMuted) {
+          videoTrack = pub.track as RemoteTrack | LocalVideoTrack;
+        }
+      });
+      p.audioTrackPublications.forEach((pub) => {
+        if (pub.track && pub.source === Track.Source.Microphone && !pub.isMuted) {
+          hasAudio = true;
+        }
+      });
+
+      const role = meta.role || (isLocal && isHost ? 'HOST' : 'VIEWER');
+      // Only include host or participants actively publishing media
+      if (role === 'HOST' || videoTrack || hasAudio) {
+        items.push({
+          identity: p.identity,
+          displayName: p.name || (role === 'HOST' ? traderName : 'Participant'),
+          role,
+          isLocal,
+          videoTrack,
+          hasAudio,
+        });
+      }
+    };
+
+    addParticipant(room.localParticipant, true);
+    room.remoteParticipants.forEach((rp: RemoteParticipant) => {
+      addParticipant(rp, false);
+    });
+
+    setTiles(items);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    let activeRoom: Room | null = null;
+
+    const connect = async () => {
+      setStatus('CONNECTING');
+      setStatusNote('');
+
+      try {
+        const res = await apiFetch(`/api/live/sessions/${sessionId}/token`, {
+          method: 'POST',
+        });
+        const json = (await res.json()) as TokenResponse;
+        if (cancelled) return;
+
+        if (!res.ok) {
+          setStatus('ERROR');
+          setStatusNote(json.error || 'Could not authorize live video room.');
+          return;
+        }
+
+        if (!json.configured || !json.url || !json.token) {
+          setStatus('UNCONFIGURED');
+          setStatusNote(
+            json.note || 'WebSocket signaling active. Add LiveKit keys in Secrets to enable live video & audio.',
+          );
+          return;
+        }
+
+        setCanPublishAudio(Boolean(json.canPublishAudio));
+        setCanPublishVideo(Boolean(json.canPublishVideo));
+
+        const room = new Room({
+          adaptiveStream: true,
+          dynacast: true,
+        });
+        activeRoom = room;
+        roomRef.current = room;
+
+        const sync = () => {
+          if (!cancelled) rebuildTiles(room);
+        };
+
+        room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+          if (track.kind === Track.Kind.Audio && audioContainerRef.current) {
+            const el = track.attach();
+            el.dataset.lkTrackSid = track.sid || '';
+            audioContainerRef.current.appendChild(el);
+          }
+          sync();
+        });
+
+        room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+          track.detach().forEach((el) => el.remove());
+          sync();
+        });
+
+        room.on(RoomEvent.TrackMuted, sync);
+        room.on(RoomEvent.TrackUnmuted, sync);
+        room.on(RoomEvent.LocalTrackPublished, sync);
+        room.on(RoomEvent.LocalTrackUnpublished, sync);
+        room.on(RoomEvent.ParticipantConnected, sync);
+        room.on(RoomEvent.ParticipantDisconnected, sync);
+        room.on(RoomEvent.ParticipantPermissionsChanged, (prev, p) => {
+          if (p.identity === room.localParticipant.identity) {
+            const sources = p.permissions?.canPublishSources || [];
+            // LiveKit protobuf TrackSource: CAMERA = 1, MICROPHONE = 2
+            const allowVideo = Boolean(p.permissions?.canPublish && (sources.length === 0 || sources.includes(1)));
+            const allowAudio = Boolean(p.permissions?.canPublish && (sources.length === 0 || sources.includes(2)));
+            setCanPublishAudio(allowAudio);
+            setCanPublishVideo(allowVideo);
+            if (!allowAudio && prev?.canPublish) {
+              setMicOn(false);
+              onNotice?.('Your microphone was muted by the host.');
+            }
+            if (!allowVideo && prev?.canPublish) {
+              setCamOn(false);
+            }
+          }
+          sync();
+        });
+
+        room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+          setAudioBlocked(!room.canPlaybackAudio);
+        });
+
+        room.on(RoomEvent.Reconnecting, () => setStatus('RECONNECTING'));
+        room.on(RoomEvent.Reconnected, () => {
+          setStatus('CONNECTED');
+          sync();
+        });
+        room.on(RoomEvent.Disconnected, () => {
+          if (!cancelled) {
+            setMicOn(false);
+            setCamOn(false);
+            setTiles([]);
+          }
+        });
+
+        await room.connect(json.url, json.token);
+        if (cancelled) {
+          await room.disconnect();
+          return;
+        }
+
+        setStatus('CONNECTED');
+        setAudioBlocked(!room.canPlaybackAudio);
+        sync();
+      } catch (err) {
+        if (!cancelled) {
+          setStatus('ERROR');
+          setStatusNote(err instanceof Error ? err.message : 'Unable to connect to LiveKit video server.');
+        }
+      }
+    };
+
+    void connect();
+
+    return () => {
+      cancelled = true;
+      if (activeRoom) {
+        void activeRoom.disconnect();
+      }
+      roomRef.current = null;
+      if (audioContainerRef.current) {
+        audioContainerRef.current.replaceChildren();
+      }
+    };
+  }, [sessionId, permissionKey, reconnectTick]);
+
+  const toggleMic = async () => {
+    const room = roomRef.current;
+    if (!room || !canPublishAudio || isRestricted) return;
+    setMediaBusy(true);
+    try {
+      const next = !micOn;
+      await room.localParticipant.setMicrophoneEnabled(next);
+      setMicOn(next);
+      rebuildTiles(room);
+      if (next) onNotice?.('Your microphone is live.');
+    } catch (err) {
+      onNotice?.(err instanceof Error ? `Microphone error: ${err.message}` : 'Allow microphone access in your browser.');
+    } finally {
+      setMediaBusy(false);
+    }
+  };
+
+  const toggleCamera = async () => {
+    const room = roomRef.current;
+    if (!room || !canPublishVideo || isRestricted) return;
+    setMediaBusy(true);
+    try {
+      const next = !camOn;
+      await room.localParticipant.setCameraEnabled(next, next ? { facingMode } : undefined);
+      setCamOn(next);
+      rebuildTiles(room);
+      if (next) onNotice?.('Your camera is now broadcasting live.');
+    } catch (err) {
+      onNotice?.(err instanceof Error ? `Camera error: ${err.message}` : 'Allow camera access in your browser.');
+    } finally {
+      setMediaBusy(false);
+    }
+  };
+
+  const flipCamera = async () => {
+    const room = roomRef.current;
+    if (!room || !camOn) return;
+    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
+    setMediaBusy(true);
+    try {
+      const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+      const localVideo = camPub?.track as LocalVideoTrack | undefined;
+      if (localVideo && typeof localVideo.restartTrack === 'function') {
+        await localVideo.restartTrack({ facingMode: nextFacing });
+      } else {
+        await room.localParticipant.setCameraEnabled(false);
+        await room.localParticipant.setCameraEnabled(true, { facingMode: nextFacing });
+      }
+      setFacingMode(nextFacing);
+      rebuildTiles(room);
+    } catch (err) {
+      onNotice?.(err instanceof Error ? `Could not switch camera: ${err.message}` : 'Camera switch failed.');
+    } finally {
+      setMediaBusy(false);
+    }
+  };
+
+  const enableAudio = async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    try {
+      await room.startAudio();
+      setAudioBlocked(!room.canPlaybackAudio);
+    } catch {
+      // browser kept autoplay blocked
+    }
+  };
+
+  const hostTile = tiles.find((t) => t.role === 'HOST') || tiles.find((t) => t.videoTrack) || null;
+  const sideTiles = tiles.filter((t) => t !== hostTile && (t.videoTrack || t.hasAudio));
+
+  return (
+    <div className="space-y-3">
+      {/* Hidden container for LiveKit remote audio playback */}
+      <div ref={audioContainerRef} className="hidden" aria-hidden="true" />
+
+      {/* Main Live Broadcast Stage */}
+      <div className="relative overflow-hidden rounded-2xl border border-violet-500/25 bg-[#090616] aspect-[16/10] sm:aspect-[16/9]">
+        {hostTile?.videoTrack ? (
+          <AttachedVideo
+            track={hostTile.videoTrack}
+            muted={hostTile.isLocal}
+            mirror={hostTile.isLocal && facingMode === 'user'}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <img
+            src={bannerUrl || '/images/hero_live_market.jpg'}
+            alt={traderName}
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover opacity-65"
+          />
+        )}
+
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/40" />
+
+        {/* Top Status Badges */}
+        <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm">
+              <Radio
+                className={`h-3.5 w-3.5 ${
+                  status === 'CONNECTED'
+                    ? 'text-emerald-400'
+                    : status === 'CONNECTING' || status === 'RECONNECTING'
+                      ? 'text-amber-400 animate-pulse'
+                      : 'text-slate-400'
+                }`}
+              />
+              {status === 'CONNECTED'
+                ? 'LiveKit Connected'
+                : status === 'CONNECTING'
+                  ? 'Connecting video...'
+                  : status === 'RECONNECTING'
+                    ? 'Reconnecting...'
+                    : status === 'UNCONFIGURED'
+                      ? 'Signaling Only'
+                      : 'Video Offline'}
+            </span>
+            {isObserver && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 backdrop-blur-sm">
+                <Eye className="h-3.5 w-3.5" />
+                Preview Mode
+              </span>
+            )}
+          </div>
+
+          {audioBlocked && status === 'CONNECTED' && (
+            <button
+              onClick={() => void enableAudio()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              <Volume2 className="h-3.5 w-3.5" />
+              Tap to Enable Audio
+            </button>
+          )}
+        </div>
+
+        {/* Center Info When Host Camera Is Off */}
+        {!hostTile?.videoTrack && status === 'CONNECTED' && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+            <p className="rounded-xl bg-black/65 px-4 py-2 text-xs text-violet-100 backdrop-blur-sm">
+              {isHost
+                ? isRestricted
+                  ? 'Publishing paused until your monthly subscription is settled.'
+                  : 'Connected to LiveKit — tap "Turn Camera On" below to start broadcasting.'
+                : `Waiting for ${traderName} to turn on their camera...`}
+            </p>
+          </div>
+        )}
+
+        {/* Error / Unconfigured Notice */}
+        {(status === 'ERROR' || status === 'UNCONFIGURED') && statusNote && (
+          <div className="absolute bottom-16 left-3 right-3 sm:left-auto sm:max-w-sm rounded-lg border border-amber-400/35 bg-black/80 px-3 py-2 text-[11px] text-amber-200 backdrop-blur-sm flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+            <div className="space-y-1">
+              <p>{statusNote}</p>
+              {status === 'ERROR' && (
+                <button
+                  onClick={() => setReconnectTick((n) => n + 1)}
+                  className="inline-flex items-center gap-1 font-semibold text-white underline"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Retry connection
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Host / Approved Speaker Media Controls */}
+        <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-medium text-white drop-shadow">
+            {hostTile ? `${hostTile.displayName} ${hostTile.role === 'HOST' ? '(Host)' : ''}` : traderName}
+          </div>
+
+          {status === 'CONNECTED' && (canPublishVideo || canPublishAudio) && !isRestricted && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canPublishAudio && (
+                <button
+                  disabled={mediaBusy}
+                  onClick={() => void toggleMic()}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                    micOn
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                      : 'bg-black/70 border border-white/25 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+                  {micOn ? 'Mic Live' : 'Unmute Mic'}
+                </button>
+              )}
+
+              {canPublishVideo && (
+                <button
+                  disabled={mediaBusy}
+                  onClick={() => void toggleCamera()}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                    camOn
+                      ? 'bg-rose-600 text-white hover:bg-rose-500'
+                      : 'bg-violet-600 text-white hover:bg-violet-500'
+                  }`}
+                >
+                  {camOn ? <Camera className="h-3.5 w-3.5" /> : <CameraOff className="h-3.5 w-3.5" />}
+                  {camOn ? 'Camera On' : 'Turn Camera On'}
+                </button>
+              )}
+
+              {canPublishVideo && camOn && (
+                <button
+                  disabled={mediaBusy}
+                  onClick={() => void flipCamera()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-black/70 border border-white/25 px-2.5 py-2 text-xs text-white hover:bg-white/20"
+                  title="Switch front/rear camera"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Flip
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Co-Speakers / Approved Customer Video Strip */}
+      {sideTiles.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {sideTiles.map((tile) => (
+            <div key={tile.identity} className="relative overflow-hidden rounded-xl border border-white/15 bg-[#15102c] aspect-video">
+              {tile.videoTrack ? (
+                <AttachedVideo
+                  track={tile.videoTrack}
+                  muted={tile.isLocal}
+                  mirror={tile.isLocal && facingMode === 'user'}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-900/60 to-indigo-900/60">
+                  <Mic className="h-6 w-6 text-emerald-400" />
+                </div>
+              )}
+              <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between rounded-md bg-black/65 px-2 py-0.5 text-[10px] text-white backdrop-blur-sm">
+                <span className="truncate">{tile.displayName}</span>
+                {tile.hasAudio && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0 ml-1" />}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
