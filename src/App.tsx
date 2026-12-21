@@ -17,7 +17,8 @@ import { LegalAndSupportPage } from './pages/LegalAndSupportPage.tsx';
 import { OfflineIndicator } from './components/PWAControls.tsx';
 
 function AppRoutes() {
-  const path = usePathname();
+  const rawPath = usePathname();
+  const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
 
   // Separate Head Admin Login URL
   if (path === '/admin/login') return <HeadAdminLoginPage />;

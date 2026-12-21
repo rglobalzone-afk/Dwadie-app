@@ -7269,6 +7269,74 @@ app.get('/api/admin/pricing-rules', requireRoles('MAIN_HEAD_ADMIN'), async (_req
 const server = http.createServer(app);
 attachLiveWebSocketServer(server);
 
+async function ensureHeadAdminFromEnv(): Promise<void> {
+  const email = (process.env['HEAD_ADMIN_EMAIL'] || '').toLowerCase().trim();
+  const password = process.env['HEAD_ADMIN_PASSWORD'] || '';
+  const fullName = (process.env['HEAD_ADMIN_NAME'] || 'Main Head Admin').trim() || 'Main Head Admin';
+  if (!email || !password) return;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    console.warn('Head Admin env bootstrap skipped: HEAD_ADMIN_EMAIL is not a valid email.');
+    return;
+  }
+  if (password.length < 8) {
+    console.warn('Head Admin env bootstrap skipped: HEAD_ADMIN_PASSWORD must be at least 8 characters.');
+    return;
+  }
+
+  const existingHead = await db
+    .select({ id: adminAccounts.id })
+    .from(adminAccounts)
+    .where(eq(adminAccounts.adminRole, 'MAIN_HEAD_ADMIN'))
+    .limit(1);
+  if (existingHead.length > 0) return;
+
+  const existingUser = await db
+    .select({ id: users.id, role: users.role })
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+  if (existingUser.length > 0) {
+    console.warn('Head Admin env bootstrap skipped: an account with HEAD_ADMIN_EMAIL already exists.');
+    return;
+  }
+
+  await seedStarterMarketplaceData();
+  const passwordHash = await hashPassword(password);
+  const staffCode = await generateRef('STF-HEAD');
+
+  const createdUser = await db.transaction(async (tx) => {
+    const [u] = await tx
+      .insert(users)
+      .values({
+        email,
+        fullName,
+        role: 'MAIN_HEAD_ADMIN',
+        status: 'ACTIVE',
+        passwordHash,
+      })
+      .returning();
+
+    await tx.insert(adminAccounts).values({
+      userId: u.id,
+      staffCode,
+      adminRole: 'MAIN_HEAD_ADMIN',
+      active: true,
+    });
+    return u;
+  });
+
+  await logAuditEvent({
+    actorUserId: createdUser.id,
+    actorEmail: createdUser.email,
+    actorRole: 'MAIN_HEAD_ADMIN',
+    action: 'HEAD_ADMIN_BOOTSTRAPPED_ENV',
+    entityType: 'admin_accounts',
+    entityId: staffCode,
+    reason: 'One-time Main Head Admin bootstrap from environment secrets',
+  });
+  console.log(`Initial Main Head Admin created (${staffCode}).`);
+}
+
 async function startServer() {
   if (process.env['NODE_ENV'] !== 'production') {
     const vite = await createViteServer({
@@ -7302,6 +7370,9 @@ async function startServer() {
       });
     };
     warmLocations(0);
+    ensureHeadAdminFromEnv().catch((err) => {
+      console.warn('Head Admin env bootstrap deferred:', extractSafeDbErrorCode(err));
+    });
   });
 }
 
