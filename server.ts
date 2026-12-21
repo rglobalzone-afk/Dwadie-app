@@ -5,7 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
-import { and, desc, eq, gt, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from './src/db/index.ts';
@@ -49,6 +49,7 @@ import {
   notifications,
   auditEvents,
   verificationCodes,
+  productReports,
 } from './src/db/schema.ts';
 import {
   requireAuth,
@@ -112,15 +113,47 @@ app.use(
   }),
 );
 
-// Helper: safe error responder
+// Helper: safe error responder with Drizzle cause unwrapping
 function handleRouteError(res: express.Response, err: unknown, fallback = 'Request failed.'): void {
-  console.error(fallback, err);
+  const code = extractSafeDbErrorCode(err);
+  console.error(`${fallback} (code=${code})`, err);
   if (err instanceof z.ZodError) {
     res.status(400).json({ error: 'Invalid input data.', details: err.flatten() });
     return;
   }
-  const message = err instanceof Error ? err.message : fallback;
-  res.status(500).json({ error: message.includes('Database') ? message : fallback });
+  if (code === '23505') {
+    res.status(409).json({ error: 'An account or record with those details already exists. Please try again.' });
+    return;
+  }
+  if (code === '23503') {
+    res.status(400).json({ error: 'One of the selected options is invalid. Please refresh and try again.' });
+    return;
+  }
+  if (code === '22P02') {
+    res.status(400).json({ error: 'Invalid input format. Please check your entries and try again.' });
+    return;
+  }
+  res.status(500).json({ error: `${fallback} (${code})` });
+}
+
+// Wake up the Cloud SQL proxy cleanly after idle periods before running mutations
+async function ensureDbReady(): Promise<void> {
+  const retryDelaysMs = [500, 1000, 2000, 3000, 3500];
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    try {
+      await db.execute(sql`SELECT 1`);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const code = extractSafeDbErrorCode(err);
+      if (attempt < retryDelaysMs.length) {
+        console.warn(`DB wake-up retry ${attempt + 1} (code=${code}) in ${retryDelaysMs[attempt]}ms`);
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+      }
+    }
+  }
+  throw lastErr;
 }
 
 // Helper: load settings
@@ -597,11 +630,90 @@ interface LocationsTreePayload {
 }
 
 const LOCATIONS_CACHE_TTL_MS = 10 * 60_000;
-let cachedLocationsTree: { data: LocationsTreePayload; fetchedAt: number } | null = null;
+const LOCATIONS_SNAPSHOT_FILE = '/tmp/dwadie-locations-cache.json';
+
+function readLocationsSnapshotFile(): { data: LocationsTreePayload; fetchedAt: number } | null {
+  try {
+    if (!fs.existsSync(LOCATIONS_SNAPSHOT_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(LOCATIONS_SNAPSHOT_FILE, 'utf8')) as {
+      data?: Partial<LocationsTreePayload>;
+      fetchedAt?: number;
+    };
+    const d = raw?.data;
+    if (
+      d &&
+      Array.isArray(d.countries) &&
+      d.countries.length > 0 &&
+      Array.isArray(d.regions) &&
+      Array.isArray(d.cities) &&
+      Array.isArray(d.areas) &&
+      Array.isArray(d.deliveryPoints) &&
+      Array.isArray(d.collectionCentres)
+    ) {
+      return {
+        data: d as LocationsTreePayload,
+        fetchedAt: typeof raw.fetchedAt === 'number' ? raw.fetchedAt : 0,
+      };
+    }
+  } catch {
+    // ignore corrupt snapshot file and fetch fresh from Cloud SQL
+  }
+  return null;
+}
+
+function writeLocationsSnapshotFile(data: LocationsTreePayload, fetchedAt: number): void {
+  try {
+    fs.writeFileSync(LOCATIONS_SNAPSHOT_FILE, JSON.stringify({ data, fetchedAt }), 'utf8');
+  } catch {
+    // ignore filesystem errors in read-only runtimes
+  }
+}
+
+function removeLocationsSnapshotFile(): void {
+  try {
+    if (fs.existsSync(LOCATIONS_SNAPSHOT_FILE)) fs.unlinkSync(LOCATIONS_SNAPSHOT_FILE);
+  } catch {
+    // ignore
+  }
+}
+
+const BUNDLED_LOCATIONS_FILE = path.resolve(process.cwd(), 'src/data/ghanaLocations.json');
+
+function readBundledLocationsFallback(): LocationsTreePayload | null {
+  try {
+    if (!fs.existsSync(BUNDLED_LOCATIONS_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(BUNDLED_LOCATIONS_FILE, 'utf8')) as Partial<LocationsTreePayload>;
+    if (
+      Array.isArray(raw.countries) &&
+      raw.countries.length > 0 &&
+      Array.isArray(raw.regions) &&
+      Array.isArray(raw.cities) &&
+      Array.isArray(raw.areas)
+    ) {
+      return {
+        countries: raw.countries,
+        regions: raw.regions,
+        cities: raw.cities,
+        areas: raw.areas,
+        deliveryPoints: Array.isArray(raw.deliveryPoints) ? raw.deliveryPoints : [],
+        collectionCentres: Array.isArray(raw.collectionCentres) ? raw.collectionCentres : [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+const BUNDLED_LOCATIONS_FALLBACK = readBundledLocationsFallback();
+let cachedLocationsTree: { data: LocationsTreePayload; fetchedAt: number } | null =
+  readLocationsSnapshotFile() ||
+  (BUNDLED_LOCATIONS_FALLBACK ? { data: BUNDLED_LOCATIONS_FALLBACK, fetchedAt: 0 } : null);
 let locationsFetchInFlight: Promise<LocationsTreePayload> | null = null;
 
 function invalidateLocationsCache() {
   cachedLocationsTree = null;
+  removeLocationsSnapshotFile();
 }
 
 function extractSafeDbErrorCode(err: unknown): string {
@@ -666,13 +778,15 @@ async function fetchLocationsTreeFromDb(): Promise<LocationsTreePayload> {
 
 async function loadLocationsTreeWithRetry(): Promise<LocationsTreePayload> {
   if (locationsFetchInFlight) return locationsFetchInFlight;
-  const retryDelaysMs = [400, 1000, 2000, 3000];
+  const retryDelaysMs = [500, 1000, 2000, 3000, 3500];
   const task = (async () => {
     let lastErr: unknown;
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
       try {
         const data = await fetchLocationsTreeFromDb();
-        cachedLocationsTree = { data, fetchedAt: Date.now() };
+        const fetchedAt = Date.now();
+        cachedLocationsTree = { data, fetchedAt };
+        writeLocationsSnapshotFile(data, fetchedAt);
         return data;
       } catch (err) {
         lastErr = err;
@@ -733,14 +847,63 @@ app.get('/api/locations/tree', async (_req, res) => {
   }
 });
 
-app.get('/api/categories', async (_req, res) => {
+app.get('/api/categories', async (req, res) => {
   try {
-    const rows = await db
-      .select()
-      .from(categories)
-      .where(eq(categories.active, true))
-      .orderBy(categories.sortOrder);
-    res.json({ categories: rows });
+    const regionId = typeof req.query.regionId === 'string' && req.query.regionId ? req.query.regionId : null;
+    const cityId = typeof req.query.cityId === 'string' && req.query.cityId ? req.query.cityId : null;
+    const areaId = typeof req.query.areaId === 'string' && req.query.areaId ? req.query.areaId : null;
+    const scope = req.query.scope === 'all' ? 'all' : 'location';
+
+    const [catRows, traderRows, productRows] = await Promise.all([
+      db.select().from(categories).where(eq(categories.active, true)).orderBy(asc(categories.sortOrder), asc(categories.name)),
+      db.select({
+        id: traderProfiles.id,
+        categoryId: traderProfiles.categoryId,
+        regionId: traderProfiles.regionId,
+        cityId: traderProfiles.cityId,
+        areaId: traderProfiles.areaId,
+      }).from(traderProfiles).where(eq(traderProfiles.verificationStatus, 'APPROVED')),
+      db.select({
+        id: products.id,
+        traderId: products.traderId,
+        categoryId: products.categoryId,
+        available: products.available,
+        moderationStatus: products.moderationStatus,
+      }).from(products).where(and(eq(products.available, true), eq(products.moderationStatus, 'APPROVED'))),
+    ]);
+
+    const matchesLoc = (t: { regionId: string | null; cityId: string | null; areaId: string | null }) => {
+      if (scope === 'all') return true;
+      if (areaId) return t.areaId === areaId;
+      if (cityId) return t.cityId === cityId;
+      if (regionId) return t.regionId === regionId;
+      return true;
+    };
+
+    const scopedTraders = traderRows.filter(matchesLoc);
+    const scopedTraderIds = new Set(scopedTraders.map((t) => t.id));
+    const traderCountByCat = new Map<string, Set<string>>();
+    const productCountByCat = new Map<string, number>();
+
+    for (const t of scopedTraders) {
+      if (!t.categoryId) continue;
+      if (!traderCountByCat.has(t.categoryId)) traderCountByCat.set(t.categoryId, new Set());
+      traderCountByCat.get(t.categoryId)!.add(t.id);
+    }
+    for (const p of productRows) {
+      if (!p.categoryId || !scopedTraderIds.has(p.traderId)) continue;
+      productCountByCat.set(p.categoryId, (productCountByCat.get(p.categoryId) ?? 0) + 1);
+      if (!traderCountByCat.has(p.categoryId)) traderCountByCat.set(p.categoryId, new Set());
+      traderCountByCat.get(p.categoryId)!.add(p.traderId);
+    }
+
+    res.json({
+      categories: catRows.map((c) => ({
+        ...c,
+        productCount: productCountByCat.get(c.id) ?? 0,
+        traderCount: traderCountByCat.get(c.id)?.size ?? 0,
+      })),
+    });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load categories.');
   }
@@ -1200,6 +1363,20 @@ app.post('/api/auth/google-sync', async (req, res) => {
   }
 });
 
+// Strict allowlist for uploaded profile pictures (JPG/PNG/WebP base64 data URLs only, max ~500 KB)
+const SAFE_AVATAR_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
+function validateSafeAvatarDataUrl(input: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (input === undefined || input === null || input === '') return { ok: true, value: null };
+  if (typeof input !== 'string') return { ok: false, error: 'Invalid profile picture format.' };
+  const match = SAFE_AVATAR_DATA_URL_RE.exec(input.trim());
+  if (!match) return { ok: false, error: 'Profile picture must be a JPG, PNG, or WebP image.' };
+  const approxBytes = Math.floor((match[2].length * 3) / 4);
+  if (approxBytes > 500 * 1024) {
+    return { ok: false, error: 'Profile picture is too large (max 500 KB after resizing).' };
+  }
+  return { ok: true, value: input.trim() };
+}
+
 // Customer Registration with dynamic location + permanent Market ID
 app.post('/api/auth/register/customer', async (req, res) => {
   try {
@@ -1211,9 +1388,16 @@ app.post('/api/auth/register/customer', async (req, res) => {
       areaId: z.string().uuid(),
       streetAddress: z.string().max(240).optional(),
       referralCode: z.string().max(40).optional(),
+      avatarUrl: z.string().max(750_000).nullable().optional(),
     });
     const body = schema.parse(req.body);
+    const avatarCheck = validateSafeAvatarDataUrl(body.avatarUrl);
+    if (!avatarCheck.ok) {
+      res.status(400).json({ error: avatarCheck.error });
+      return;
+    }
     const email = body.email.toLowerCase().trim();
+    await ensureDbReady();
 
     const exists = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
     if (exists.length > 0) {
@@ -1241,51 +1425,56 @@ app.post('/api/auth/register/customer', async (req, res) => {
     const marketId = await generateCustomerMarketId(body.fullName);
     const referralCode = await generateReferralCode('CR');
     const passwordHash = await hashPassword(body.password);
+    const settings = referrerCustomer ? await getSettings() : null;
 
-    const [createdUser] = await db
-      .insert(users)
-      .values({
-        email,
-        phone: body.phone.trim(),
-        fullName: body.fullName.trim(),
-        role: 'CUSTOMER',
-        status: 'ACTIVE',
-        passwordHash,
-      })
-      .returning();
+    const createdUser = await db.transaction(async (tx) => {
+      const [u] = await tx
+        .insert(users)
+        .values({
+          email,
+          phone: body.phone.trim(),
+          fullName: body.fullName.trim(),
+          avatarUrl: avatarCheck.value,
+          role: 'CUSTOMER',
+          status: 'ACTIVE',
+          passwordHash,
+        })
+        .returning();
 
-    await db.insert(customerProfiles).values({
-      userId: createdUser.id,
-      marketId,
-      countryId: loc.country.id,
-      regionId: loc.region.id,
-      cityId: loc.city.id,
-      areaId: loc.area.id,
-      streetAddress: body.streetAddress?.trim() ?? '',
-      defaultDeliveryPointId: assignedDp?.id ?? null,
-      locationCovered: Boolean(assignedDp),
-      referralCode,
-      referredByCustomerId: referrerCustomer?.id ?? null,
-    });
-
-    if (referrerCustomer) {
-      const settings = await getSettings();
-      await db.insert(referralRewards).values({
-        programType: 'CUSTOMER',
-        referrerUserId: referrerCustomer.userId,
-        referredUserId: createdUser.id,
-        rewardAmount: settings.customerReferralReward,
-        status: 'PENDING',
+      await tx.insert(customerProfiles).values({
+        userId: u.id,
+        marketId,
+        countryId: loc.country.id,
+        regionId: loc.region.id,
+        cityId: loc.city.id,
+        areaId: loc.area.id,
+        streetAddress: body.streetAddress?.trim() ?? '',
+        defaultDeliveryPointId: assignedDp?.id ?? null,
+        locationCovered: Boolean(assignedDp),
+        referralCode,
+        referredByCustomerId: referrerCustomer?.id ?? null,
       });
-    }
 
-    await db.insert(notifications).values({
-      userId: createdUser.id,
-      title: 'Welcome to the marketplace',
-      message: assignedDp
-        ? `Your permanent Market ID is ${marketId}. Default delivery point assigned: ${assignedDp.name} (${assignedDp.deliveryCode}).`
-        : `Your permanent Market ID is ${marketId}. Your selected area does not yet have an active delivery point.`,
-      linkPath: '/account',
+      if (referrerCustomer && settings) {
+        await tx.insert(referralRewards).values({
+          programType: 'CUSTOMER',
+          referrerUserId: referrerCustomer.userId,
+          referredUserId: u.id,
+          rewardAmount: settings.customerReferralReward,
+          status: 'PENDING',
+        });
+      }
+
+      await tx.insert(notifications).values({
+        userId: u.id,
+        title: 'Welcome to the marketplace',
+        message: assignedDp
+          ? `Your permanent Market ID is ${marketId}. Default delivery point assigned: ${assignedDp.name} (${assignedDp.deliveryCode}).`
+          : `Your permanent Market ID is ${marketId}. Your selected area does not yet have an active delivery point.`,
+        linkPath: '/account',
+      });
+
+      return u;
     });
 
     const token = signSessionToken({ userId: createdUser.id, role: 'CUSTOMER' });
@@ -1318,9 +1507,16 @@ app.post('/api/auth/register/trader', async (req, res) => {
       idDocumentRef: z.string().max(120).optional(),
       businessRegRef: z.string().max(120).optional(),
       referralCode: z.string().max(40).optional(),
+      avatarUrl: z.string().max(750_000).nullable().optional(),
     });
     const body = schema.parse(req.body);
+    const avatarCheck = validateSafeAvatarDataUrl(body.avatarUrl);
+    if (!avatarCheck.ok) {
+      res.status(400).json({ error: avatarCheck.error });
+      return;
+    }
     const email = body.email.toLowerCase().trim();
+    await ensureDbReady();
 
     const exists = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
     if (exists.length > 0) {
@@ -1350,57 +1546,95 @@ app.post('/api/auth/register/trader', async (req, res) => {
     const pickupTag = await generateTraderPickupTag(body.businessName, marketLocation);
     const referralCode = await generateReferralCode('TR');
     const passwordHash = await hashPassword(body.password);
+    const settings = referrerTrader ? await getSettings() : null;
 
-    const [createdUser] = await db
-      .insert(users)
-      .values({
-        email,
-        phone: body.phone.trim(),
-        fullName: body.fullName.trim(),
-        role: 'TRADER',
-        status: 'ACTIVE',
-        passwordHash,
-      })
-      .returning();
+    const createdUser = await db.transaction(async (tx) => {
+      const [u] = await tx
+        .insert(users)
+        .values({
+          email,
+          phone: body.phone.trim(),
+          fullName: body.fullName.trim(),
+          avatarUrl: avatarCheck.value,
+          role: 'TRADER',
+          status: 'ACTIVE',
+          passwordHash,
+        })
+        .returning();
 
-    await db.insert(traderProfiles).values({
-      userId: createdUser.id,
-      marketId,
-      marketLocation,
-      marketCorner,
-      pickupTag,
-      businessName: body.businessName.trim(),
-      description: body.description?.trim() ?? '',
-      categoryId: body.categoryId ?? null,
-      countryId: loc.country.id,
-      regionId: loc.region.id,
-      cityId: loc.city.id,
-      areaId: loc.area.id,
-      businessAddress: body.businessAddress.trim(),
-      idDocumentRef: body.idDocumentRef?.trim() ?? null,
-      businessRegRef: body.businessRegRef?.trim() ?? null,
-      verificationStatus: 'PENDING_VERIFICATION',
-      subscriptionStatus: 'PENDING',
-      referralCode,
-      referredByTraderId: referrerTrader?.id ?? null,
-    });
-
-    if (referrerTrader) {
-      const settings = await getSettings();
-      await db.insert(referralRewards).values({
-        programType: 'TRADER',
-        referrerUserId: referrerTrader.userId,
-        referredUserId: createdUser.id,
-        rewardAmount: settings.traderReferralReward,
-        status: 'PENDING',
+      await tx.insert(traderProfiles).values({
+        userId: u.id,
+        marketId,
+        marketLocation,
+        marketCorner,
+        pickupTag,
+        businessName: body.businessName.trim(),
+        description: body.description?.trim() ?? '',
+        logoUrl: avatarCheck.value,
+        categoryId: body.categoryId ?? null,
+        countryId: loc.country.id,
+        regionId: loc.region.id,
+        cityId: loc.city.id,
+        areaId: loc.area.id,
+        businessAddress: body.businessAddress.trim(),
+        idDocumentRef: body.idDocumentRef?.trim() ?? null,
+        businessRegRef: body.businessRegRef?.trim() ?? null,
+        verificationStatus: 'PENDING_VERIFICATION',
+        subscriptionStatus: 'PENDING',
+        referralCode,
+        referredByTraderId: referrerTrader?.id ?? null,
       });
-    }
+
+      if (referrerTrader && settings) {
+        await tx.insert(referralRewards).values({
+          programType: 'TRADER',
+          referrerUserId: referrerTrader.userId,
+          referredUserId: u.id,
+          rewardAmount: settings.traderReferralReward,
+          status: 'PENDING',
+        });
+      }
+
+      return u;
+    });
 
     const token = signSessionToken({ userId: createdUser.id, role: 'TRADER' });
     setSessionCookie(res, token, req);
     res.status(201).json({ user: await loadActorByUserId(createdUser.id), sessionToken: token });
   } catch (err) {
     handleRouteError(res, err, 'Trader registration failed.');
+  }
+});
+
+app.post('/api/account/avatar', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      avatarUrl: z.string().max(750_000).nullable(),
+    });
+    const body = schema.parse(req.body ?? {});
+    const check = validateSafeAvatarDataUrl(body.avatarUrl);
+    if (!check.ok) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    const userId = req.actor!.userId;
+    await db
+      .update(users)
+      .set({ avatarUrl: check.value, updatedAt: new Date() })
+      .where(eq(users.id, userId));
+
+    if (req.actor!.role === 'TRADER') {
+      await db
+        .update(traderProfiles)
+        .set({ logoUrl: check.value, updatedAt: new Date() })
+        .where(eq(traderProfiles.userId, userId));
+    }
+
+    const updated = await loadActorByUserId(userId);
+    res.json({ user: updated });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to update profile picture.');
   }
 });
 
@@ -1796,33 +2030,217 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
 });
 
 // ── Customer Marketplace & Storefront Endpoints ──────────────────────────────
-app.get('/api/marketplace/home', async (_req, res) => {
+app.get('/api/marketplace/home', async (req, res) => {
   try {
     await seedStarterMarketplaceData();
-    const [settings, allCategories, approvedTraders, allProducts, activeLives, allAreas, recentSubs, livePartRows, activeSponsorAds] =
-      await Promise.all([
-        getSettings(),
-        db.select().from(categories).where(eq(categories.active, true)).orderBy(categories.sortOrder),
-        db
-          .select()
-          .from(traderProfiles)
-          .where(eq(traderProfiles.verificationStatus, 'APPROVED'))
-          .orderBy(desc(traderProfiles.isLive), desc(traderProfiles.completedSalesCount)),
-        db.select().from(products).where(eq(products.available, true)).orderBy(desc(products.isPopular)),
-        db.select().from(liveSessions).where(eq(liveSessions.status, 'LIVE')).orderBy(desc(liveSessions.viewerCount)),
-        db.select().from(areas),
-        db.select().from(traderSubOrders).orderBy(desc(traderSubOrders.createdAt)).limit(10),
-        db.select({ userId: liveParticipants.userId, sessionId: liveParticipants.sessionId }).from(liveParticipants),
-        loadSponsorAds(true),
-      ]);
 
+    const regionId = typeof req.query.regionId === 'string' && req.query.regionId ? req.query.regionId : null;
+    const cityId = typeof req.query.cityId === 'string' && req.query.cityId ? req.query.cityId : null;
+    const areaId = typeof req.query.areaId === 'string' && req.query.areaId ? req.query.areaId : null;
+    const scope = req.query.scope === 'all' ? 'all' : 'location';
+    const categoryId = typeof req.query.categoryId === 'string' && req.query.categoryId ? req.query.categoryId : null;
+    const subcategory = typeof req.query.subcategory === 'string' && req.query.subcategory ? req.query.subcategory : null;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const listingType = typeof req.query.listingType === 'string' ? req.query.listingType.toUpperCase() : 'ALL';
+    const sort = typeof req.query.sort === 'string' ? req.query.sort : 'newest';
+    const availableOnly = req.query.availableOnly === 'true' || req.query.availableOnly === '1';
+    const liveOnly = req.query.liveOnly === 'true' || req.query.liveOnly === '1';
+
+    const [
+      settings,
+      allCategories,
+      approvedTraders,
+      allProducts,
+      activeLives,
+      allRegions,
+      allCities,
+      allAreas,
+      recentSubs,
+      livePartRows,
+      activeSponsorAds,
+    ] = await Promise.all([
+      getSettings(),
+      db.select().from(categories).where(eq(categories.active, true)).orderBy(asc(categories.sortOrder), asc(categories.name)),
+      db
+        .select()
+        .from(traderProfiles)
+        .where(eq(traderProfiles.verificationStatus, 'APPROVED'))
+        .orderBy(desc(traderProfiles.completedSalesCount), desc(traderProfiles.createdAt)),
+      db
+        .select()
+        .from(products)
+        .where(eq(products.moderationStatus, 'APPROVED'))
+        .orderBy(desc(products.isFeatured), desc(products.createdAt)),
+      db.select().from(liveSessions).where(eq(liveSessions.status, 'LIVE')).orderBy(desc(liveSessions.viewerCount)),
+      db.select().from(regions),
+      db.select().from(cities),
+      db.select().from(areas),
+      db.select().from(traderSubOrders).orderBy(desc(traderSubOrders.createdAt)).limit(10),
+      db.select({ userId: liveParticipants.userId, sessionId: liveParticipants.sessionId }).from(liveParticipants),
+      loadSponsorAds(true),
+    ]);
+
+    const regionMap = new Map(allRegions.map((r) => [r.id, r]));
+    const cityMap = new Map(allCities.map((c) => [c.id, c]));
     const areaMap = new Map(allAreas.map((a) => [a.id, a]));
-    const tradersWithState = approvedTraders.map((t) => ({
-      ...t,
-      areaName: t.areaId ? areaMap.get(t.areaId)?.name ?? '' : '',
-      subscriptionState: computeTraderSubscriptionState(t, settings),
-    }));
+    const categoryMap = new Map(allCategories.map((c) => [c.id, c]));
+
+    // Strictly derive LIVE status from active live_sessions (status === 'LIVE')
+    const liveSessionByTraderId = new Map<string, (typeof activeLives)[number]>();
+    for (const s of activeLives) {
+      if (!liveSessionByTraderId.has(s.traderId)) {
+        liveSessionByTraderId.set(s.traderId, s);
+      }
+    }
+
+    const tradersWithState = approvedTraders.map((t) => {
+      const liveSession = liveSessionByTraderId.get(t.id) ?? null;
+      return {
+        ...t,
+        isLive: Boolean(liveSession),
+        liveSessionId: liveSession?.id ?? null,
+        categoryName: t.categoryId ? categoryMap.get(t.categoryId)?.name ?? '' : '',
+        regionName: t.regionId ? regionMap.get(t.regionId)?.name ?? '' : '',
+        cityName: t.cityId ? cityMap.get(t.cityId)?.name ?? '' : '',
+        areaName: t.areaId ? areaMap.get(t.areaId)?.name ?? '' : '',
+        subscriptionState: computeTraderSubscriptionState(t, settings),
+      };
+    });
+
     const traderMap = new Map(tradersWithState.map((t) => [t.id, t]));
+
+    const matchesLocation = (t: (typeof tradersWithState)[number] | undefined) => {
+      if (!t) return false;
+      if (scope === 'all') return true;
+      if (areaId) return t.areaId === areaId;
+      if (cityId) return t.cityId === cityId;
+      if (regionId) return t.regionId === regionId;
+      return true;
+    };
+
+    const locationTraders = tradersWithState.filter(matchesLocation);
+    const locationTraderIds = new Set(locationTraders.map((t) => t.id));
+
+    // Compute location-scoped real product & trader counts for every category
+    const productCountByCat = new Map<string, number>();
+    const traderSetByCat = new Map<string, Set<string>>();
+    for (const t of locationTraders) {
+      if (t.categoryId) {
+        if (!traderSetByCat.has(t.categoryId)) traderSetByCat.set(t.categoryId, new Set());
+        traderSetByCat.get(t.categoryId)!.add(t.id);
+      }
+    }
+    for (const p of allProducts) {
+      if (!p.available || !p.categoryId || !locationTraderIds.has(p.traderId)) continue;
+      productCountByCat.set(p.categoryId, (productCountByCat.get(p.categoryId) ?? 0) + 1);
+      if (!traderSetByCat.has(p.categoryId)) traderSetByCat.set(p.categoryId, new Set());
+      traderSetByCat.get(p.categoryId)!.add(p.traderId);
+    }
+
+    const categoriesWithCounts = allCategories.map((c) => ({
+      ...c,
+      productCount: productCountByCat.get(c.id) ?? 0,
+      traderCount: traderSetByCat.get(c.id)?.size ?? 0,
+    }));
+
+    // Product counts per trader (for trader cards)
+    const productCountByTrader = new Map<string, number>();
+    for (const p of allProducts) {
+      if (!p.available) continue;
+      productCountByTrader.set(p.traderId, (productCountByTrader.get(p.traderId) ?? 0) + 1);
+    }
+
+    // Filter products
+    let filteredProducts = allProducts
+      .map((p) => {
+        const trader = traderMap.get(p.traderId);
+        return {
+          ...p,
+          categoryName: p.categoryId ? categoryMap.get(p.categoryId)?.name ?? '' : '',
+          traderName: trader?.businessName ?? '',
+          traderMarketId: trader?.marketId ?? '',
+          traderLogoUrl: trader?.logoUrl ?? null,
+          traderLive: trader?.isLive ?? false,
+          traderIsLive: trader?.isLive ?? false,
+          traderOnline: trader?.isOnline ?? false,
+          traderRestricted: trader?.subscriptionState?.isRestricted ?? false,
+          traderOperatingHours: trader?.operatingHours ?? null,
+          traderMarketLocation: trader?.marketLocation ?? null,
+          traderRatingAvg: trader?.ratingAvg ?? '0.00',
+          liveSessionId: trader?.liveSessionId ?? null,
+          regionId: trader?.regionId ?? null,
+          regionName: trader?.regionName ?? '',
+          cityId: trader?.cityId ?? null,
+          cityName: trader?.cityName ?? '',
+          areaId: trader?.areaId ?? null,
+          areaName: trader?.areaName ?? '',
+        };
+      })
+      .filter((p) => {
+        const trader = traderMap.get(p.traderId);
+        if (!matchesLocation(trader)) return false;
+        if (availableOnly && (!p.available || p.stockQty <= 0)) return false;
+        if (!availableOnly && !p.available) return false;
+        if (liveOnly && !p.traderIsLive) return false;
+        if (categoryId && p.categoryId !== categoryId) return false;
+        if (subcategory && (p.subcategory ?? '').toLowerCase() !== subcategory.toLowerCase()) return false;
+        if (listingType === 'WHOLESALE' && p.listingType !== 'WHOLESALE' && p.listingType !== 'BOTH') return false;
+        if (listingType === 'RETAIL' && p.listingType !== 'RETAIL' && p.listingType !== 'BOTH') return false;
+        if (q) {
+          const hay = [
+            p.name,
+            p.description,
+            p.brand,
+            p.categoryName,
+            p.subcategory,
+            p.traderName,
+            p.regionName,
+            p.cityName,
+            p.areaName,
+          ].filter(Boolean).join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+    // Sort products
+    if (sort === 'price_asc') {
+      filteredProducts.sort((a, b) => Number(a.price) - Number(b.price));
+    } else if (sort === 'price_desc') {
+      filteredProducts.sort((a, b) => Number(b.price) - Number(a.price));
+    } else if (sort === 'live') {
+      filteredProducts.sort((a, b) => Number(b.traderIsLive) - Number(a.traderIsLive) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    } else if (sort === 'featured') {
+      filteredProducts.sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured) || Number(b.traderIsLive) - Number(a.traderIsLive) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    } else {
+      filteredProducts.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+
+    // Filter traders by location + category + search + liveOnly
+    const filteredTraders = locationTraders
+      .map((t) => ({ ...t, productCount: productCountByTrader.get(t.id) ?? 0 }))
+      .filter((t) => {
+        if (liveOnly && !t.isLive) return false;
+        if (categoryId) {
+          const hasCatProduct = allProducts.some((p) => p.traderId === t.id && p.available && p.categoryId === categoryId);
+          if (t.categoryId !== categoryId && !hasCatProduct) return false;
+        }
+        if (q) {
+          const hay = [t.businessName, t.description, t.categoryName, t.regionName, t.cityName, t.areaName, t.marketLocation].filter(Boolean).join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => Number(b.isLive) - Number(a.isLive) || (b.completedSalesCount ?? 0) - (a.completedSalesCount ?? 0));
+
+    // Strictly active LIVE sessions (filtered to selected location unless scope=all)
+    const scopedLiveSessions = activeLives
+      .map((s) => ({
+        ...s,
+        trader: traderMap.get(s.traderId) ?? null,
+      }))
+      .filter((s) => s.trader && matchesLocation(s.trader));
+
     const activeSessionIds = new Set(activeLives.map((s) => s.id));
     const onlineCustomersCount = new Set(
       livePartRows.filter((p) => activeSessionIds.has(p.sessionId)).map((p) => p.userId),
@@ -1850,25 +2268,109 @@ app.get('/api/marketplace/home', async (_req, res) => {
 
     res.json({
       settings,
-      categories: allCategories,
-      traders: tradersWithState,
-      products: allProducts.map((p) => ({
-        ...p,
-        traderName: traderMap.get(p.traderId)?.businessName ?? '',
-        traderMarketId: traderMap.get(p.traderId)?.marketId ?? '',
-        traderLive: traderMap.get(p.traderId)?.isLive ?? false,
-        traderRestricted: traderMap.get(p.traderId)?.subscriptionState?.isRestricted ?? false,
-      })),
-      liveSessions: activeLives.map((s) => ({
-        ...s,
-        trader: traderMap.get(s.traderId) ?? null,
-      })),
+      categories: categoriesWithCounts,
+      traders: filteredTraders,
+      products: filteredProducts,
+      liveSessions: scopedLiveSessions,
+      allLiveSessionsCount: activeLives.length,
       sponsorAds: activeSponsorAds,
       onlineCustomersCount,
       recentActivity,
+      appliedFilter: { regionId, cityId, areaId, scope, categoryId, subcategory, q, listingType, sort, availableOnly, liveOnly },
     });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load marketplace home.');
+  }
+});
+
+// Single Product Detail Endpoint (Full PDP + gallery + trader + live status)
+app.get('/api/products/:id', async (req, res) => {
+  try {
+    const [product] = await db.select().from(products).where(eq(products.id, req.params.id)).limit(1);
+    if (!product) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    const [traderRows, catRows, liveRows, relatedRows] = await Promise.all([
+      db.select().from(traderProfiles).where(eq(traderProfiles.id, product.traderId)).limit(1),
+      product.categoryId ? db.select().from(categories).where(eq(categories.id, product.categoryId)).limit(1) : Promise.resolve([]),
+      db.select().from(liveSessions).where(and(eq(liveSessions.traderId, product.traderId), eq(liveSessions.status, 'LIVE'))).limit(1),
+      db.select().from(products).where(and(eq(products.traderId, product.traderId), eq(products.available, true), eq(products.moderationStatus, 'APPROVED'))).limit(8),
+    ]);
+    const trader = traderRows[0] ?? null;
+    const [regionRows, cityRows, areaRows] = trader
+      ? await Promise.all([
+          trader.regionId ? db.select().from(regions).where(eq(regions.id, trader.regionId)).limit(1) : Promise.resolve([]),
+          trader.cityId ? db.select().from(cities).where(eq(cities.id, trader.cityId)).limit(1) : Promise.resolve([]),
+          trader.areaId ? db.select().from(areas).where(eq(areas.id, trader.areaId)).limit(1) : Promise.resolve([]),
+        ])
+      : [[], [], []];
+
+    const liveSession = liveRows[0] ?? null;
+    res.json({
+      product: {
+        ...product,
+        categoryName: catRows[0]?.name ?? '',
+        traderName: trader?.businessName ?? '',
+        traderMarketId: trader?.marketId ?? '',
+        traderLogoUrl: trader?.logoUrl ?? null,
+        traderLive: Boolean(liveSession),
+        traderIsLive: Boolean(liveSession),
+        traderOnline: trader?.isOnline ?? false,
+        traderOperatingHours: trader?.operatingHours ?? null,
+        traderMarketLocation: trader?.marketLocation ?? null,
+        traderRatingAvg: trader?.ratingAvg ?? '0.00',
+        liveSessionId: liveSession?.id ?? null,
+        regionId: trader?.regionId ?? null,
+        regionName: regionRows[0]?.name ?? '',
+        cityId: trader?.cityId ?? null,
+        cityName: cityRows[0]?.name ?? '',
+        areaId: trader?.areaId ?? null,
+        areaName: areaRows[0]?.name ?? '',
+      },
+      trader: trader
+        ? {
+            ...trader,
+            isLive: Boolean(liveSession),
+            regionName: regionRows[0]?.name ?? '',
+            cityName: cityRows[0]?.name ?? '',
+            areaName: areaRows[0]?.name ?? '',
+          }
+        : null,
+      liveSession,
+      relatedProducts: relatedRows.filter((p) => p.id !== product.id).slice(0, 4),
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load product details.');
+  }
+});
+
+// Customer Product Report Endpoint
+app.post('/api/products/:id/report', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      reason: z.enum(['FAKE_PRODUCT', 'WRONG_PRICE', 'PROHIBITED', 'MISLEADING', 'SPAM', 'OTHER']),
+      details: z.string().max(600).optional(),
+    });
+    const body = schema.parse(req.body);
+    const [product] = await db.select({ id: products.id, name: products.name }).from(products).where(eq(products.id, req.params.id)).limit(1);
+    if (!product) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    const [report] = await db
+      .insert(productReports)
+      .values({
+        productId: product.id,
+        reporterUserId: req.actor!.userId,
+        reason: body.reason,
+        details: body.details?.trim() ?? '',
+        status: 'OPEN',
+      })
+      .returning();
+    res.status(201).json({ report });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to submit product report.');
   }
 });
 
@@ -3826,6 +4328,8 @@ app.post('/api/products', requireRoles('TRADER'), async (req: AuthRequest, res) 
       categoryId: z.string().uuid().optional(),
       subcategory: z.string().max(80).optional(),
       description: z.string().max(1000).optional(),
+      brand: z.string().max(80).optional(),
+      listingType: z.enum(['RETAIL', 'WHOLESALE', 'BOTH']).default('RETAIL'),
       price: z.number().positive().optional(),
       basePrice: z.number().positive().optional(),
       passEncounterFee: z.boolean().default(true),
@@ -3844,6 +4348,16 @@ app.post('/api/products', requireRoles('TRADER'), async (req: AuthRequest, res) 
       res.status(400).json({ error: 'Provide a valid product price.' });
       return;
     }
+    const sanitizedImages = (body.images ?? [])
+      .map((img) => {
+        if (img.startsWith('data:image/')) {
+          const check = validateSafeAvatarDataUrl(img);
+          return check.ok ? check.value : null;
+        }
+        return isSafeHttpOrRelativeUrl(img);
+      })
+      .filter((x): x is string => Boolean(x));
+
     // If trader chooses to add the platform encounter fee (e.g., GH₵ 2.00) to customer price,
     // customer pays (basePrice + encounterFee) so the trader keeps 100% of their product price.
     const customerPrice = body.passEncounterFee
@@ -3855,19 +4369,20 @@ app.post('/api/products', requireRoles('TRADER'), async (req: AuthRequest, res) 
       .values({
         traderId: trader.id,
         categoryId: body.categoryId ?? null,
-        subcategory: body.subcategory ?? null,
+        subcategory: body.subcategory?.trim() || null,
         name: body.name.trim(),
         description: body.description?.trim() ?? '',
+        brand: body.brand?.trim() ?? '',
+        listingType: body.listingType,
         price: customerPrice.toFixed(2),
         unit: body.unit.trim(),
         weightKg: body.weightKg.toFixed(2),
         packageSize: body.packageSize ?? 'Standard',
-        condition: body.condition ?? 'Fresh',
+        condition: body.condition ?? 'New',
         stockQty: body.stockQty,
-        images: body.images?.length
-          ? body.images
-          : ['/images/product_tomatoes.jpg', '/images/product_greens.jpg', '/images/product_yam.jpg', '/images/hero_live_market.jpg'],
+        images: sanitizedImages.length ? sanitizedImages : ['/images/product_tomatoes.jpg'],
         available: true,
+        moderationStatus: 'APPROVED',
       })
       .returning();
     res.status(201).json({
@@ -3890,18 +4405,40 @@ app.patch('/api/products/:id', requireRoles('TRADER'), async (req: AuthRequest, 
     const trader = req.actor!.traderProfile!;
     const schema = z.object({
       name: z.string().min(2).max(120).optional(),
+      description: z.string().max(1000).optional(),
+      brand: z.string().max(80).optional(),
+      listingType: z.enum(['RETAIL', 'WHOLESALE', 'BOTH']).optional(),
+      categoryId: z.string().uuid().optional(),
+      subcategory: z.string().max(80).optional(),
       basePrice: z.number().positive().optional(),
       passEncounterFee: z.boolean().optional(),
       stockQty: z.number().int().min(0).optional(),
       available: z.boolean().optional(),
+      images: z.array(z.string().min(1)).max(8).optional(),
     });
     const body = schema.parse(req.body);
     const settings = await getSettings();
     const encounterFee = Number(settings.traderOrderFee);
     const updateData: Partial<typeof products.$inferInsert> = { updatedAt: new Date() };
     if (body.name !== undefined) updateData.name = body.name.trim();
+    if (body.description !== undefined) updateData.description = body.description.trim();
+    if (body.brand !== undefined) updateData.brand = body.brand.trim();
+    if (body.listingType !== undefined) updateData.listingType = body.listingType;
+    if (body.categoryId !== undefined) updateData.categoryId = body.categoryId;
+    if (body.subcategory !== undefined) updateData.subcategory = body.subcategory.trim() || null;
     if (body.stockQty !== undefined) updateData.stockQty = body.stockQty;
     if (body.available !== undefined) updateData.available = body.available;
+    if (body.images !== undefined) {
+      updateData.images = body.images
+        .map((img) => {
+          if (img.startsWith('data:image/')) {
+            const check = validateSafeAvatarDataUrl(img);
+            return check.ok ? check.value : null;
+          }
+          return isSafeHttpOrRelativeUrl(img);
+        })
+        .filter((x): x is string => Boolean(x));
+    }
     if (body.basePrice !== undefined) {
       const finalPrice = body.passEncounterFee
         ? Number((body.basePrice + encounterFee).toFixed(2))
@@ -5240,10 +5777,40 @@ app.get('/api/admin/transactions', requireRoles('MAIN_HEAD_ADMIN'), async (req, 
   }
 });
 
-app.get('/api/admin/traders', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res) => {
+app.get('/api/admin/traders', requireRoles('MAIN_HEAD_ADMIN'), async (req, res) => {
   try {
-    const rows = await db.select().from(traderProfiles).orderBy(desc(traderProfiles.createdAt));
-    res.json({ traders: rows });
+    const regionId = typeof req.query.regionId === 'string' && req.query.regionId ? req.query.regionId : null;
+    const cityId = typeof req.query.cityId === 'string' && req.query.cityId ? req.query.cityId : null;
+    const status = typeof req.query.status === 'string' && req.query.status ? req.query.status : null;
+    const [rows, allRegions, allCities, allAreas, allCats, allProducts, activeLives] = await Promise.all([
+      db.select().from(traderProfiles).orderBy(desc(traderProfiles.createdAt)),
+      db.select().from(regions),
+      db.select().from(cities),
+      db.select().from(areas),
+      db.select().from(categories),
+      db.select({ traderId: products.traderId }).from(products),
+      db.select({ traderId: liveSessions.traderId }).from(liveSessions).where(eq(liveSessions.status, 'LIVE')),
+    ]);
+    const regionMap = new Map(allRegions.map((r) => [r.id, r.name]));
+    const cityMap = new Map(allCities.map((c) => [c.id, c.name]));
+    const areaMap = new Map(allAreas.map((a) => [a.id, a.name]));
+    const catMap = new Map(allCats.map((c) => [c.id, c.name]));
+    const pCount = new Map<string, number>();
+    for (const p of allProducts) pCount.set(p.traderId, (pCount.get(p.traderId) ?? 0) + 1);
+    const liveSet = new Set(activeLives.map((s) => s.traderId));
+
+    const enriched = rows
+      .filter((t) => (!regionId || t.regionId === regionId) && (!cityId || t.cityId === cityId) && (!status || t.verificationStatus === status))
+      .map((t) => ({
+        ...t,
+        isLive: liveSet.has(t.id),
+        regionName: t.regionId ? regionMap.get(t.regionId) ?? '' : '',
+        cityName: t.cityId ? cityMap.get(t.cityId) ?? '' : '',
+        areaName: t.areaId ? areaMap.get(t.areaId) ?? '' : '',
+        categoryName: t.categoryId ? catMap.get(t.categoryId) ?? '' : '',
+        productCount: pCount.get(t.id) ?? 0,
+      }));
+    res.json({ traders: enriched });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load traders.');
   }
@@ -5380,6 +5947,361 @@ app.post('/api/admin/locations/area', requireRoles('MAIN_HEAD_ADMIN'), async (re
     res.status(201).json({ area: created });
   } catch (err) {
     handleRouteError(res, err, 'Failed to create area.');
+  }
+});
+
+// Edit Locations (region | city | area)
+app.patch('/api/admin/locations/:kind/:id', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const kind = req.params.kind;
+    if (kind !== 'region' && kind !== 'city' && kind !== 'area') {
+      res.status(400).json({ error: 'Location kind must be region, city, or area.' });
+      return;
+    }
+    const schema = z.object({
+      name: z.string().min(2).max(80).optional(),
+      code: z.string().min(2).max(12).optional(),
+      active: z.boolean().optional(),
+      serviceZone: z.string().min(2).max(40).optional(),
+      district: z.string().max(80).optional(),
+    });
+    const body = schema.parse(req.body);
+    let updated: Record<string, unknown> | undefined;
+
+    if (kind === 'region') {
+      const patch: Partial<typeof regions.$inferInsert> = {};
+      if (body.name !== undefined) patch.name = body.name.trim();
+      if (body.code !== undefined) patch.code = body.code.toUpperCase();
+      if (body.active !== undefined) patch.active = body.active;
+      [updated] = await db.update(regions).set(patch).where(eq(regions.id, req.params.id)).returning();
+    } else if (kind === 'city') {
+      const patch: Partial<typeof cities.$inferInsert> = {};
+      if (body.name !== undefined) patch.name = body.name.trim();
+      if (body.code !== undefined) patch.code = body.code.toUpperCase();
+      if (body.active !== undefined) patch.active = body.active;
+      [updated] = await db.update(cities).set(patch).where(eq(cities.id, req.params.id)).returning();
+    } else {
+      const patch: Partial<typeof areas.$inferInsert> = {};
+      if (body.name !== undefined) patch.name = body.name.trim();
+      if (body.code !== undefined) patch.code = body.code.toUpperCase();
+      if (body.active !== undefined) patch.active = body.active;
+      if (body.serviceZone !== undefined) patch.serviceZone = body.serviceZone.trim();
+      if (body.district !== undefined) patch.district = body.district.trim();
+      [updated] = await db.update(areas).set(patch).where(eq(areas.id, req.params.id)).returning();
+    }
+
+    if (!updated) {
+      res.status(404).json({ error: 'Location not found.' });
+      return;
+    }
+    invalidateLocationsCache();
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: `LOCATION_${kind.toUpperCase()}_UPDATED`,
+      entityType: `${kind}s`,
+      entityId: req.params.id,
+      newValue: body as Record<string, unknown>,
+    });
+    res.json({ [kind]: updated });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to update location.');
+  }
+});
+
+// Head Admin Categories CRUD
+app.get('/api/admin/categories', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res) => {
+  try {
+    const [catRows, pRows, tRows] = await Promise.all([
+      db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.name)),
+      db.select({ categoryId: products.categoryId }).from(products),
+      db.select({ categoryId: traderProfiles.categoryId }).from(traderProfiles),
+    ]);
+    const pCount = new Map<string, number>();
+    const tCount = new Map<string, number>();
+    for (const p of pRows) if (p.categoryId) pCount.set(p.categoryId, (pCount.get(p.categoryId) ?? 0) + 1);
+    for (const t of tRows) if (t.categoryId) tCount.set(t.categoryId, (tCount.get(t.categoryId) ?? 0) + 1);
+    res.json({
+      categories: catRows.map((c) => ({
+        ...c,
+        productCount: pCount.get(c.id) ?? 0,
+        traderCount: tCount.get(c.id) ?? 0,
+      })),
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load categories.');
+  }
+});
+
+app.post('/api/admin/categories', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      name: z.string().min(2).max(100),
+      slug: z.string().min(2).max(80).regex(/^[a-z0-9-]+$/).optional(),
+      description: z.string().max(300).optional(),
+      iconKey: z.string().max(40).default('package'),
+      imageUrl: z.string().max(500).nullable().optional(),
+      subcategories: z.array(z.string().min(1).max(80)).default([]),
+      sortOrder: z.number().int().min(0).max(999).default(100),
+      active: z.boolean().default(true),
+    });
+    const body = schema.parse(req.body);
+    const computedSlug =
+      body.slug ||
+      body.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 60);
+    const safeImg = body.imageUrl ? isSafeHttpOrRelativeUrl(body.imageUrl) : null;
+    const [created] = await db
+      .insert(categories)
+      .values({
+        name: body.name.trim(),
+        slug: computedSlug,
+        description: body.description?.trim() ?? '',
+        iconKey: body.iconKey,
+        imageUrl: safeImg,
+        subcategories: body.subcategories.map((s) => s.trim()).filter(Boolean),
+        sortOrder: body.sortOrder,
+        active: body.active,
+      })
+      .returning();
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'CATEGORY_CREATED',
+      entityType: 'categories',
+      entityId: created.id,
+      newValue: { name: created.name, slug: created.slug },
+    });
+    res.status(201).json({ category: created });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to create category.');
+  }
+});
+
+app.patch('/api/admin/categories/:id', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      name: z.string().min(2).max(100).optional(),
+      description: z.string().max(300).optional(),
+      iconKey: z.string().max(40).optional(),
+      imageUrl: z.string().max(500).nullable().optional(),
+      subcategories: z.array(z.string().min(1).max(80)).optional(),
+      sortOrder: z.number().int().min(0).max(999).optional(),
+      active: z.boolean().optional(),
+    });
+    const body = schema.parse(req.body);
+    const patch: Partial<typeof categories.$inferInsert> = {};
+    if (body.name !== undefined) patch.name = body.name.trim();
+    if (body.description !== undefined) patch.description = body.description.trim();
+    if (body.iconKey !== undefined) patch.iconKey = body.iconKey;
+    if (body.imageUrl !== undefined) patch.imageUrl = body.imageUrl ? isSafeHttpOrRelativeUrl(body.imageUrl) : null;
+    if (body.subcategories !== undefined) patch.subcategories = body.subcategories.map((s) => s.trim()).filter(Boolean);
+    if (body.sortOrder !== undefined) patch.sortOrder = body.sortOrder;
+    if (body.active !== undefined) patch.active = body.active;
+
+    const [updated] = await db.update(categories).set(patch).where(eq(categories.id, req.params.id)).returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Category not found.' });
+      return;
+    }
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'CATEGORY_UPDATED',
+      entityType: 'categories',
+      entityId: updated.id,
+      newValue: { name: updated.name, active: updated.active, sortOrder: updated.sortOrder },
+    });
+    res.json({ category: updated });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to update category.');
+  }
+});
+
+app.delete('/api/admin/categories/:id', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const [pRefs, tRefs] = await Promise.all([
+      db.select({ id: products.id }).from(products).where(eq(products.categoryId, req.params.id)).limit(1),
+      db.select({ id: traderProfiles.id }).from(traderProfiles).where(eq(traderProfiles.categoryId, req.params.id)).limit(1),
+    ]);
+    if (pRefs.length > 0 || tRefs.length > 0) {
+      res.status(409).json({ error: 'Cannot delete a category with linked products or traders. Deactivate it instead.' });
+      return;
+    }
+    const [deleted] = await db.delete(categories).where(eq(categories.id, req.params.id)).returning();
+    if (!deleted) {
+      res.status(404).json({ error: 'Category not found.' });
+      return;
+    }
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'CATEGORY_DELETED',
+      entityType: 'categories',
+      entityId: deleted.id,
+      previousValue: { name: deleted.name, slug: deleted.slug },
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to delete category.');
+  }
+});
+
+// Head Admin Products Moderation & Reports Queue
+app.get('/api/admin/products', requireRoles('MAIN_HEAD_ADMIN'), async (req, res) => {
+  try {
+    const categoryId = typeof req.query.categoryId === 'string' && req.query.categoryId ? req.query.categoryId : null;
+    const regionId = typeof req.query.regionId === 'string' && req.query.regionId ? req.query.regionId : null;
+    const status = typeof req.query.status === 'string' && req.query.status ? req.query.status : null;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+
+    const [pRows, tRows, cRows, rRows, cityRows] = await Promise.all([
+      db.select().from(products).orderBy(desc(products.createdAt)),
+      db.select().from(traderProfiles),
+      db.select().from(categories),
+      db.select().from(regions),
+      db.select().from(cities),
+    ]);
+    const tMap = new Map(tRows.map((t) => [t.id, t]));
+    const cMap = new Map(cRows.map((c) => [c.id, c.name]));
+    const rMap = new Map(rRows.map((r) => [r.id, r.name]));
+    const cityMap = new Map(cityRows.map((c) => [c.id, c.name]));
+
+    const filtered = pRows
+      .map((p) => {
+        const trader = tMap.get(p.traderId);
+        return {
+          ...p,
+          categoryName: p.categoryId ? cMap.get(p.categoryId) ?? '' : '',
+          traderName: trader?.businessName ?? '',
+          traderMarketId: trader?.marketId ?? '',
+          regionId: trader?.regionId ?? null,
+          regionName: trader?.regionId ? rMap.get(trader.regionId) ?? '' : '',
+          cityId: trader?.cityId ?? null,
+          cityName: trader?.cityId ? cityMap.get(trader.cityId) ?? '' : '',
+        };
+      })
+      .filter((p) => {
+        if (categoryId && p.categoryId !== categoryId) return false;
+        if (regionId && p.regionId !== regionId) return false;
+        if (status && p.moderationStatus !== status) return false;
+        if (q) {
+          const hay = [p.name, p.brand, p.traderName, p.categoryName, p.regionName, p.cityName].filter(Boolean).join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    res.json({ products: filtered });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load products.');
+  }
+});
+
+app.patch('/api/admin/products/:id', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      moderationStatus: z.enum(['APPROVED', 'PENDING', 'REJECTED', 'REMOVED']).optional(),
+      isFeatured: z.boolean().optional(),
+      available: z.boolean().optional(),
+      categoryId: z.string().uuid().optional(),
+      subcategory: z.string().max(80).nullable().optional(),
+    });
+    const body = schema.parse(req.body);
+    const patch: Partial<typeof products.$inferInsert> = { updatedAt: new Date() };
+    if (body.moderationStatus !== undefined) patch.moderationStatus = body.moderationStatus;
+    if (body.isFeatured !== undefined) patch.isFeatured = body.isFeatured;
+    if (body.available !== undefined) patch.available = body.available;
+    if (body.categoryId !== undefined) patch.categoryId = body.categoryId;
+    if (body.subcategory !== undefined) patch.subcategory = body.subcategory;
+
+    const [updated] = await db.update(products).set(patch).where(eq(products.id, req.params.id)).returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'PRODUCT_MODERATED',
+      entityType: 'products',
+      entityId: updated.id,
+      newValue: body as Record<string, unknown>,
+    });
+    res.json({ product: updated });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to moderate product.');
+  }
+});
+
+app.get('/api/admin/product-reports', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res) => {
+  try {
+    const [reportRows, pRows, tRows, uRows] = await Promise.all([
+      db.select().from(productReports).orderBy(desc(productReports.createdAt)),
+      db.select().from(products),
+      db.select().from(traderProfiles),
+      db.select({ id: users.id, email: users.email }).from(users),
+    ]);
+    const pMap = new Map(pRows.map((p) => [p.id, p]));
+    const tMap = new Map(tRows.map((t) => [t.id, t.businessName]));
+    const uMap = new Map(uRows.map((u) => [u.id, u.email]));
+
+    res.json({
+      reports: reportRows.map((r) => {
+        const prod = pMap.get(r.productId);
+        return {
+          ...r,
+          productName: prod?.name ?? 'Unknown Product',
+          traderName: prod ? tMap.get(prod.traderId) ?? '' : '',
+          reporterEmail: r.reporterUserId ? uMap.get(r.reporterUserId) ?? '' : '',
+        };
+      }),
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load product reports.');
+  }
+});
+
+app.patch('/api/admin/product-reports/:id', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      status: z.enum(['OPEN', 'UNDER_REVIEW', 'RESOLVED', 'DISMISSED']),
+      resolutionNotes: z.string().max(600).optional(),
+    });
+    const body = schema.parse(req.body);
+    const [updated] = await db
+      .update(productReports)
+      .set({
+        status: body.status,
+        resolutionNotes: body.resolutionNotes?.trim() ?? null,
+        resolvedByUserId: req.actor!.userId,
+        updatedAt: new Date(),
+      })
+      .where(eq(productReports.id, req.params.id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Report not found.' });
+      return;
+    }
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'PRODUCT_REPORT_UPDATED',
+      entityType: 'product_reports',
+      entityId: updated.id,
+      newValue: { status: body.status },
+    });
+    res.json({ report: updated });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to update product report.');
   }
 });
 
@@ -6252,17 +7174,17 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Dwadie Live Marketplace server listening on http://0.0.0.0:${PORT}`);
-    // Pre-warm locations cache with retries so Cloud SQL proxy wake-up never causes a blank dropdown
-    const warmLocations = (remaining = 3) => {
+    // Pre-warm locations cache persistently so Cloud SQL proxy wake-ups never leave the cache empty
+    const warmDelays = [5000, 15000, 30000, 60000];
+    const warmLocations = (attempt = 0) => {
       loadLocationsTreeWithRetry().catch((err) => {
         const code = extractSafeDbErrorCode(err);
-        console.warn(`Locations cache warm-up deferred (code=${code})`);
-        if (remaining > 0) {
-          setTimeout(() => warmLocations(remaining - 1), 5000);
-        }
+        console.warn(`Locations cache warm-up deferred (attempt=${attempt + 1}, code=${code})`);
+        const delay = warmDelays[Math.min(attempt, warmDelays.length - 1)];
+        setTimeout(() => warmLocations(attempt + 1), delay);
       });
     };
-    warmLocations();
+    warmLocations(0);
   });
 }
 

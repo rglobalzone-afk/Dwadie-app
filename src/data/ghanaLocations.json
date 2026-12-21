@@ -1,0 +1,2170 @@
+{
+  "countries": [
+    {
+      "id": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "GH",
+      "name": "Ghana",
+      "currencyCode": "GHS",
+      "phonePrefix": "+233",
+      "active": true
+    }
+  ],
+  "regions": [
+    {
+      "id": "147f58c2-9fe7-43c3-9cd4-703cfe5f6288",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "AF",
+      "name": "Ahafo Region",
+      "active": true
+    },
+    {
+      "id": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "AH",
+      "name": "Ashanti Region",
+      "active": true
+    },
+    {
+      "id": "8c4d52dc-48dc-4b6e-b3f2-295d1bbca8b4",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "BE",
+      "name": "Bono East Region",
+      "active": true
+    },
+    {
+      "id": "929bf014-645e-4bdb-a508-9fc8aa14e87f",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "BO",
+      "name": "Bono Region",
+      "active": true
+    },
+    {
+      "id": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "CR",
+      "name": "Central Region",
+      "active": true
+    },
+    {
+      "id": "555d3b3e-c771-4105-b45a-10739683d019",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "ER",
+      "name": "Eastern Region",
+      "active": true
+    },
+    {
+      "id": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "GA",
+      "name": "Greater Accra Region",
+      "active": true
+    },
+    {
+      "id": "8931df53-88f9-448f-b6ad-a4648c57869e",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "NE",
+      "name": "North East Region",
+      "active": true
+    },
+    {
+      "id": "b5bc5551-88fb-4e8c-8c2c-cfe1d01cd0fe",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "NR",
+      "name": "Northern Region",
+      "active": true
+    },
+    {
+      "id": "6200d3ca-76f4-4f9a-abd3-5cb934fede2d",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "OT",
+      "name": "Oti Region",
+      "active": true
+    },
+    {
+      "id": "316d8044-7baa-4d67-a8ff-c2bdea4c60d0",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "SV",
+      "name": "Savannah Region",
+      "active": true
+    },
+    {
+      "id": "707a4f12-fe44-426f-8511-f5eae09fe804",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "UE",
+      "name": "Upper East Region",
+      "active": true
+    },
+    {
+      "id": "4247b987-4678-431d-8f9a-a417cdedba43",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "UW",
+      "name": "Upper West Region",
+      "active": true
+    },
+    {
+      "id": "c950c22c-dc31-4581-b6ca-c3461bd11b18",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "VR",
+      "name": "Volta Region",
+      "active": true
+    },
+    {
+      "id": "d09a6f4f-bcda-4da2-afc2-254f85d237a9",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "WN",
+      "name": "Western North Region",
+      "active": true
+    },
+    {
+      "id": "ec3855c2-e5ce-41a1-a305-a32b18b7425b",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "code": "WR",
+      "name": "Western Region",
+      "active": true
+    }
+  ],
+  "cities": [
+    {
+      "id": "e226f7ef-8782-499e-b84e-763acd78449b",
+      "regionId": "555d3b3e-c771-4105-b45a-10739683d019",
+      "code": "ABR",
+      "name": "Aburi",
+      "active": true
+    },
+    {
+      "id": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "ACC",
+      "name": "Accra",
+      "active": true
+    },
+    {
+      "id": "6c208b85-170e-40d7-a91a-6a970d5e6db7",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "ACH",
+      "name": "Achimota",
+      "active": true
+    },
+    {
+      "id": "e2225e5b-d472-442b-94fc-305f3a3c41d6",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "ADE",
+      "name": "Adenta",
+      "active": true
+    },
+    {
+      "id": "fee18923-64dd-47d8-bd8f-aaa2863ad858",
+      "regionId": "c950c22c-dc31-4581-b6ca-c3461bd11b18",
+      "code": "AFL",
+      "name": "Aflao",
+      "active": true
+    },
+    {
+      "id": "b4edfc88-691b-4a4a-8a19-abefbd1651f1",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "AGO",
+      "name": "Agogo",
+      "active": true
+    },
+    {
+      "id": "b7e9d1bf-30aa-443d-8e03-16ecd0ad365c",
+      "regionId": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "code": "ANY",
+      "name": "Agona Nyakrom",
+      "active": true
+    },
+    {
+      "id": "444c2a32-d1e2-464f-877d-363bd5e0ac20",
+      "regionId": "555d3b3e-c771-4105-b45a-10739683d019",
+      "code": "AKS",
+      "name": "Akosombo",
+      "active": true
+    },
+    {
+      "id": "488d6fea-04f5-4479-93ea-e79175d60fb5",
+      "regionId": "555d3b3e-c771-4105-b45a-10739683d019",
+      "code": "AKW",
+      "name": "Akwatia",
+      "active": true
+    },
+    {
+      "id": "03450ea2-11a0-4006-9444-55faaa9193e1",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "AMA",
+      "name": "Amasaman",
+      "active": true
+    },
+    {
+      "id": "16a477fa-b2b9-4fe0-a655-9cbe167a044f",
+      "regionId": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "code": "ASF",
+      "name": "Assin Fosu",
+      "active": true
+    },
+    {
+      "id": "29055492-e4ec-4495-a55c-d97978184061",
+      "regionId": "8c4d52dc-48dc-4b6e-b3f2-295d1bbca8b4",
+      "code": "ATB",
+      "name": "Atebubu",
+      "active": true
+    },
+    {
+      "id": "ea21fc23-21e3-41c9-a07b-7ae8036c3a45",
+      "regionId": "ec3855c2-e5ce-41a1-a305-a32b18b7425b",
+      "code": "AXM",
+      "name": "Axim",
+      "active": true
+    },
+    {
+      "id": "3262cd90-fff1-439f-80da-b81ca0a33344",
+      "regionId": "707a4f12-fe44-426f-8511-f5eae09fe804",
+      "code": "BWK",
+      "name": "Bawku",
+      "active": true
+    },
+    {
+      "id": "be6b4119-0dbb-4d90-b77a-2c3abed163ef",
+      "regionId": "147f58c2-9fe7-43c3-9cd4-703cfe5f6288",
+      "code": "BCM",
+      "name": "Bechem",
+      "active": true
+    },
+    {
+      "id": "200f4fcd-ab8c-4674-9b34-a651b744291b",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "BEK",
+      "name": "Bekwai",
+      "active": true
+    },
+    {
+      "id": "fa19b149-15b2-4a91-8c63-46ee4188848d",
+      "regionId": "929bf014-645e-4bdb-a508-9fc8aa14e87f",
+      "code": "BRK",
+      "name": "Berekum",
+      "active": true
+    },
+    {
+      "id": "54a7c95f-90a2-4655-a3b7-38f593422025",
+      "regionId": "d09a6f4f-bcda-4da2-afc2-254f85d237a9",
+      "code": "BIB",
+      "name": "Bibiani",
+      "active": true
+    },
+    {
+      "id": "caff3462-f93d-46a5-be84-dfdde7289e19",
+      "regionId": "b5bc5551-88fb-4e8c-8c2c-cfe1d01cd0fe",
+      "code": "BMB",
+      "name": "Bimbilla",
+      "active": true
+    },
+    {
+      "id": "14db096f-c9b4-45a5-80ef-086fc36d8d70",
+      "regionId": "ec3855c2-e5ce-41a1-a305-a32b18b7425b",
+      "code": "BGS",
+      "name": "Bogoso",
+      "active": true
+    },
+    {
+      "id": "fcf41986-560b-4605-a23e-a5173193d4af",
+      "regionId": "316d8044-7baa-4d67-a8ff-c2bdea4c60d0",
+      "code": "BLE",
+      "name": "Bole",
+      "active": true
+    },
+    {
+      "id": "4baf5845-7a6f-4eb9-8f6d-f310c783fd65",
+      "regionId": "707a4f12-fe44-426f-8511-f5eae09fe804",
+      "code": "BOL",
+      "name": "Bolgatanga",
+      "active": true
+    },
+    {
+      "id": "54490dbb-b44f-4d56-99fd-f6d77b644fc7",
+      "regionId": "316d8044-7baa-4d67-a8ff-c2bdea4c60d0",
+      "code": "BUP",
+      "name": "Buipe",
+      "active": true
+    },
+    {
+      "id": "cc57503b-ab61-46f1-99bd-0bb624fc31e1",
+      "regionId": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "code": "CPC",
+      "name": "Cape Coast",
+      "active": true
+    },
+    {
+      "id": "eb4bb37b-fb89-4987-8b71-24994691c9be",
+      "regionId": "8931df53-88f9-448f-b6ad-a4648c57869e",
+      "code": "CHR",
+      "name": "Chereponi",
+      "active": true
+    },
+    {
+      "id": "0f27e750-4ba6-4b09-bb9d-b1365d4dd8a9",
+      "regionId": "6200d3ca-76f4-4f9a-abd3-5cb934fede2d",
+      "code": "DMB",
+      "name": "Dambai",
+      "active": true
+    },
+    {
+      "id": "c408a2db-4ca8-4373-85cb-d6ebda20fcbd",
+      "regionId": "316d8044-7baa-4d67-a8ff-c2bdea4c60d0",
+      "code": "DMG",
+      "name": "Damongo",
+      "active": true
+    },
+    {
+      "id": "239b1228-a1e6-4957-868e-e6c21ee02022",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "DAN",
+      "name": "Dansoman",
+      "active": true
+    },
+    {
+      "id": "74ca1244-bdfd-42ef-827f-1ad16522a4e4",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "DOD",
+      "name": "Dodowa",
+      "active": true
+    },
+    {
+      "id": "723fbfdd-b3b0-4207-970a-c9717143ccf5",
+      "regionId": "929bf014-645e-4bdb-a508-9fc8aa14e87f",
+      "code": "DRM",
+      "name": "Dormaa Ahenkro",
+      "active": true
+    },
+    {
+      "id": "4c4dc3c8-b71f-47b0-bc55-2e60b8a7b6d5",
+      "regionId": "147f58c2-9fe7-43c3-9cd4-703cfe5f6288",
+      "code": "DYN",
+      "name": "Duayaw Nkwanta",
+      "active": true
+    },
+    {
+      "id": "2e2d9521-0ed7-4576-b2b7-de40a96d3809",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "EJS",
+      "name": "Ejisu",
+      "active": true
+    },
+    {
+      "id": "e2a000f5-1507-4d52-a28b-aeb7b58ca7aa",
+      "regionId": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "code": "ELM",
+      "name": "Elmina",
+      "active": true
+    },
+    {
+      "id": "0bbb4f54-835c-4e93-b8f2-f456cfb487c8",
+      "regionId": "d09a6f4f-bcda-4da2-afc2-254f85d237a9",
+      "code": "ENC",
+      "name": "Enchi",
+      "active": true
+    },
+    {
+      "id": "0b362dd0-5630-4578-a28c-5e44636d4b29",
+      "regionId": "8931df53-88f9-448f-b6ad-a4648c57869e",
+      "code": "GMB",
+      "name": "Gambaga",
+      "active": true
+    },
+    {
+      "id": "3bc310d1-b09e-4796-9c7b-69c6c01de55d",
+      "regionId": "147f58c2-9fe7-43c3-9cd4-703cfe5f6288",
+      "code": "GOA",
+      "name": "Goaso",
+      "active": true
+    },
+    {
+      "id": "44f19895-f1c6-4707-a73b-08091e22ee96",
+      "regionId": "c950c22c-dc31-4581-b6ca-c3461bd11b18",
+      "code": "HO",
+      "name": "Ho",
+      "active": true
+    },
+    {
+      "id": "31daed7e-4afd-4bcc-af16-cd41b0a29d8f",
+      "regionId": "c950c22c-dc31-4581-b6ca-c3461bd11b18",
+      "code": "HOH",
+      "name": "Hohoe",
+      "active": true
+    },
+    {
+      "id": "40d0e1b3-cd9e-44a6-aeaf-a4f7e1d74437",
+      "regionId": "6200d3ca-76f4-4f9a-abd3-5cb934fede2d",
+      "code": "JSK",
+      "name": "Jasikan",
+      "active": true
+    },
+    {
+      "id": "4ea7028a-4242-44c3-8cd4-5afbefae94d1",
+      "regionId": "4247b987-4678-431d-8f9a-a417cdedba43",
+      "code": "JRP",
+      "name": "Jirapa",
+      "active": true
+    },
+    {
+      "id": "f32b1a59-8908-4085-8c21-784f6c6401c7",
+      "regionId": "d09a6f4f-bcda-4da2-afc2-254f85d237a9",
+      "code": "JUB",
+      "name": "Juaboso",
+      "active": true
+    },
+    {
+      "id": "74761cb6-4ff4-4d76-8328-ea06bf4c6d5a",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "KAS",
+      "name": "Kasoa / Weija",
+      "active": true
+    },
+    {
+      "id": "86a5d7f2-d089-4bad-bdbb-389bb35ac358",
+      "regionId": "147f58c2-9fe7-43c3-9cd4-703cfe5f6288",
+      "code": "KNY",
+      "name": "Kenyasi",
+      "active": true
+    },
+    {
+      "id": "2c5a1543-f9a5-4ce1-a728-d6d8860c4bfe",
+      "regionId": "c950c22c-dc31-4581-b6ca-c3461bd11b18",
+      "code": "KTA",
+      "name": "Keta",
+      "active": true
+    },
+    {
+      "id": "178cb592-d108-4d5c-baec-af594d762da1",
+      "regionId": "6200d3ca-76f4-4f9a-abd3-5cb934fede2d",
+      "code": "KKR",
+      "name": "Kete Krachi",
+      "active": true
+    },
+    {
+      "id": "ad7e24f4-aa39-4960-8812-b6376f1d97ec",
+      "regionId": "8c4d52dc-48dc-4b6e-b3f2-295d1bbca8b4",
+      "code": "KNT",
+      "name": "Kintampo",
+      "active": true
+    },
+    {
+      "id": "d0a12347-e8a3-41d9-935d-5dbb377bda60",
+      "regionId": "555d3b3e-c771-4105-b45a-10739683d019",
+      "code": "KOF",
+      "name": "Koforidua",
+      "active": true
+    },
+    {
+      "id": "c262e9f5-9c93-4dbc-9cdc-b6794f977653",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "KON",
+      "name": "Konongo",
+      "active": true
+    },
+    {
+      "id": "2aef6908-7316-4d50-a3f7-b5cf4157e1cf",
+      "regionId": "c950c22c-dc31-4581-b6ca-c3461bd11b18",
+      "code": "KPD",
+      "name": "Kpando",
+      "active": true
+    },
+    {
+      "id": "674839d9-29a3-48c9-bbab-5367e6d25841",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "KUM",
+      "name": "Kumasi",
+      "active": true
+    },
+    {
+      "id": "084a0721-ce71-4735-83ac-80c8b8f7606e",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "LPZ",
+      "name": "Lapaz",
+      "active": true
+    },
+    {
+      "id": "348e4744-7d0b-4324-8d8d-e68c398f4899",
+      "regionId": "4247b987-4678-431d-8f9a-a417cdedba43",
+      "code": "LWR",
+      "name": "Lawra",
+      "active": true
+    },
+    {
+      "id": "39ef56d0-f622-4cb7-809c-f747e8c9e807",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "MAD",
+      "name": "Madina",
+      "active": true
+    },
+    {
+      "id": "d66aa006-217d-4f1d-93ab-1c49e804aaca",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "MAM",
+      "name": "Mampong",
+      "active": true
+    },
+    {
+      "id": "fb0fd7e3-f800-4617-b604-d56755e5d9c6",
+      "regionId": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "code": "MNK",
+      "name": "Mankessim",
+      "active": true
+    },
+    {
+      "id": "e82bd06e-f2e4-42c7-8709-259d6355c91f",
+      "regionId": "8931df53-88f9-448f-b6ad-a4648c57869e",
+      "code": "NLR",
+      "name": "Nalerigu",
+      "active": true
+    },
+    {
+      "id": "2658e580-73af-4e9c-8620-6bbd95c29e13",
+      "regionId": "707a4f12-fe44-426f-8511-f5eae09fe804",
+      "code": "NVR",
+      "name": "Navrongo",
+      "active": true
+    },
+    {
+      "id": "b4cec6d8-afe7-4f6f-a5f1-f2941b863f82",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "NKW",
+      "name": "Nkawie",
+      "active": true
+    },
+    {
+      "id": "e57b7451-3784-41b1-9f7f-c824df3c6012",
+      "regionId": "555d3b3e-c771-4105-b45a-10739683d019",
+      "code": "NKK",
+      "name": "Nkawkaw",
+      "active": true
+    },
+    {
+      "id": "47725f30-fde1-421b-9f1b-dda15a477f37",
+      "regionId": "8c4d52dc-48dc-4b6e-b3f2-295d1bbca8b4",
+      "code": "NKR",
+      "name": "Nkoranza",
+      "active": true
+    },
+    {
+      "id": "90e2fa0f-678a-4fbb-8d13-b25a37372e9d",
+      "regionId": "6200d3ca-76f4-4f9a-abd3-5cb934fede2d",
+      "code": "NWT",
+      "name": "Nkwanta",
+      "active": true
+    },
+    {
+      "id": "e31949f6-8c9e-4015-aa2a-fecc29673bc3",
+      "regionId": "555d3b3e-c771-4105-b45a-10739683d019",
+      "code": "NSW",
+      "name": "Nsawam",
+      "active": true
+    },
+    {
+      "id": "15f2944e-1b7c-46b7-94cd-06da1c6c97e2",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "NUN",
+      "name": "Nungua",
+      "active": true
+    },
+    {
+      "id": "ff4d9259-0555-4000-8c2f-bad1c41021cd",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "OBU",
+      "name": "Obuasi",
+      "active": true
+    },
+    {
+      "id": "58653fb7-ead3-430e-891a-3237834183e1",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "code": "OFF",
+      "name": "Offinso",
+      "active": true
+    },
+    {
+      "id": "590680f3-6430-4ada-8de6-a8778fedf042",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "PRM",
+      "name": "Prampram",
+      "active": true
+    },
+    {
+      "id": "37241ec1-19b9-4603-9821-0b0c8cc9dbad",
+      "regionId": "ec3855c2-e5ce-41a1-a305-a32b18b7425b",
+      "code": "PRS",
+      "name": "Prestea",
+      "active": true
+    },
+    {
+      "id": "7b07ffaf-d10a-446c-8cbb-20b6e3a068eb",
+      "regionId": "316d8044-7baa-4d67-a8ff-c2bdea4c60d0",
+      "code": "SLG",
+      "name": "Salaga",
+      "active": true
+    },
+    {
+      "id": "a0d3c5c2-4ce4-408d-ba97-b101ade41f3a",
+      "regionId": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "code": "SLT",
+      "name": "Saltpond",
+      "active": true
+    },
+    {
+      "id": "f3a3a03a-448c-47c7-8be3-977fe8d015d5",
+      "regionId": "b5bc5551-88fb-4e8c-8c2c-cfe1d01cd0fe",
+      "code": "SVL",
+      "name": "Savelugu",
+      "active": true
+    },
+    {
+      "id": "8c36d344-0d54-4be1-962d-89888f0ca1a7",
+      "regionId": "d09a6f4f-bcda-4da2-afc2-254f85d237a9",
+      "code": "SFW",
+      "name": "Sefwi Wiawso",
+      "active": true
+    },
+    {
+      "id": "5c95b818-670f-4599-bc77-5218e3779b34",
+      "regionId": "ec3855c2-e5ce-41a1-a305-a32b18b7425b",
+      "code": "TKD",
+      "name": "Sekondi-Takoradi",
+      "active": true
+    },
+    {
+      "id": "88614ff0-b162-44ed-9ab7-af2a1ccdd2b2",
+      "regionId": "ec3855c2-e5ce-41a1-a305-a32b18b7425b",
+      "code": "SHM",
+      "name": "Shama",
+      "active": true
+    },
+    {
+      "id": "834db445-4c16-4636-b54a-a895943718f1",
+      "regionId": "c950c22c-dc31-4581-b6ca-c3461bd11b18",
+      "code": "SGK",
+      "name": "Sogakope",
+      "active": true
+    },
+    {
+      "id": "87c9f64b-b37b-4c1b-b4d2-a76ea3fa8c14",
+      "regionId": "555d3b3e-c771-4105-b45a-10739683d019",
+      "code": "SMY",
+      "name": "Somanya",
+      "active": true
+    },
+    {
+      "id": "b0ebd4aa-4acc-45bc-aed6-782e78997501",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "SPX",
+      "name": "Spintex",
+      "active": true
+    },
+    {
+      "id": "c21bf39e-5f2b-439f-acdf-b0800bb4637a",
+      "regionId": "555d3b3e-c771-4105-b45a-10739683d019",
+      "code": "SUH",
+      "name": "Suhum",
+      "active": true
+    },
+    {
+      "id": "eadd13d2-b0e8-4655-8c00-b064e88ce033",
+      "regionId": "929bf014-645e-4bdb-a508-9fc8aa14e87f",
+      "code": "SYI",
+      "name": "Sunyani",
+      "active": true
+    },
+    {
+      "id": "b8429a67-07f7-4708-8ad8-99cbc22a313c",
+      "regionId": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "code": "SWD",
+      "name": "Swedru",
+      "active": true
+    },
+    {
+      "id": "4c4e64ab-98da-471b-83bb-6c42a96875fd",
+      "regionId": "b5bc5551-88fb-4e8c-8c2c-cfe1d01cd0fe",
+      "code": "TML",
+      "name": "Tamale",
+      "active": true
+    },
+    {
+      "id": "789129ff-8009-4cb6-a1b1-626b0dad9674",
+      "regionId": "ec3855c2-e5ce-41a1-a305-a32b18b7425b",
+      "code": "TRK",
+      "name": "Tarkwa",
+      "active": true
+    },
+    {
+      "id": "d959a8ce-8350-4ff8-ab6f-cc068fef6634",
+      "regionId": "8c4d52dc-48dc-4b6e-b3f2-295d1bbca8b4",
+      "code": "TCH",
+      "name": "Techiman",
+      "active": true
+    },
+    {
+      "id": "0d50f5aa-cddd-4d48-84bc-1d109f4eb258",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "TEM",
+      "name": "Tema",
+      "active": true
+    },
+    {
+      "id": "ee2dfa65-f024-48c6-926f-78472f79cbe6",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "code": "TSH",
+      "name": "Teshie",
+      "active": true
+    },
+    {
+      "id": "03e9cc6e-0ee8-4555-9896-709e83499575",
+      "regionId": "b5bc5551-88fb-4e8c-8c2c-cfe1d01cd0fe",
+      "code": "TLN",
+      "name": "Tolon",
+      "active": true
+    },
+    {
+      "id": "ff815bbc-c99a-40eb-92b1-6c7ebcbdbc8d",
+      "regionId": "4247b987-4678-431d-8f9a-a417cdedba43",
+      "code": "TMU",
+      "name": "Tumu",
+      "active": true
+    },
+    {
+      "id": "77c3656d-e2d4-4c15-802b-61fa09658b05",
+      "regionId": "4247b987-4678-431d-8f9a-a417cdedba43",
+      "code": "WA",
+      "name": "Wa",
+      "active": true
+    },
+    {
+      "id": "c0d955d4-79c3-42da-ae06-1a99ef4fa5f7",
+      "regionId": "8931df53-88f9-448f-b6ad-a4648c57869e",
+      "code": "WLW",
+      "name": "Walewale",
+      "active": true
+    },
+    {
+      "id": "bf555826-f271-4654-9c27-3af1f9034aa9",
+      "regionId": "929bf014-645e-4bdb-a508-9fc8aa14e87f",
+      "code": "WNC",
+      "name": "Wenchi",
+      "active": true
+    },
+    {
+      "id": "e1211c8e-dcb5-48e7-abc6-47eedd3a4eec",
+      "regionId": "034678a1-30d3-4a84-ae97-8a1cd32aaad1",
+      "code": "WIN",
+      "name": "Winneba",
+      "active": true
+    },
+    {
+      "id": "6e3031bc-48ce-42db-af03-f849c685475d",
+      "regionId": "b5bc5551-88fb-4e8c-8c2c-cfe1d01cd0fe",
+      "code": "YND",
+      "name": "Yendi",
+      "active": true
+    },
+    {
+      "id": "0f4ff914-5120-4655-a17a-e5dc021b079c",
+      "regionId": "707a4f12-fe44-426f-8511-f5eae09fe804",
+      "code": "ZBL",
+      "name": "Zebilla",
+      "active": true
+    }
+  ],
+  "areas": [
+    {
+      "id": "6e29fbd2-23a4-460a-91fb-6394de0a38f2",
+      "cityId": "e226f7ef-8782-499e-b84e-763acd78449b",
+      "code": "ABR-CTR",
+      "name": "Aburi Central",
+      "district": "Aburi",
+      "landmark": "",
+      "serviceZone": "ZONE-ER",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "10613cb7-1d2c-4ff6-b1b1-6a5e4b64a28e",
+      "cityId": "6c208b85-170e-40d7-a91a-6a970d5e6db7",
+      "code": "ACH-CTR",
+      "name": "Achimota Central",
+      "district": "Achimota",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "142c5820-1cb6-47f8-89f3-1c043b5e9b2c",
+      "cityId": "e2225e5b-d472-442b-94fc-305f3a3c41d6",
+      "code": "ADE-CTR",
+      "name": "Adenta Central",
+      "district": "Adenta",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "a4ec2b97-dfff-4249-9b5b-e02c49ffbe32",
+      "cityId": "674839d9-29a3-48c9-bbab-5367e6d25841",
+      "code": "ADM",
+      "name": "Adum / Kejetia",
+      "district": "",
+      "landmark": "",
+      "serviceZone": "KUM-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "e5b91906-4047-4c60-a5e2-926a0e36bc33",
+      "cityId": "fee18923-64dd-47d8-bd8f-aaa2863ad858",
+      "code": "AFL-CTR",
+      "name": "Aflao Central",
+      "district": "Aflao",
+      "landmark": "",
+      "serviceZone": "ZONE-VR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "f39f0977-0447-4207-8695-9a8dca4e903d",
+      "cityId": "b4edfc88-691b-4a4a-8a19-abefbd1651f1",
+      "code": "AGO-CTR",
+      "name": "Agogo Central",
+      "district": "Agogo",
+      "landmark": "",
+      "serviceZone": "ZONE-AH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b8383eda-f7c6-4fd2-b019-d44f8f7f6455",
+      "cityId": "b7e9d1bf-30aa-443d-8e03-16ecd0ad365c",
+      "code": "ANY-CTR",
+      "name": "Agona Nyakrom Central",
+      "district": "Agona Nyakrom",
+      "landmark": "",
+      "serviceZone": "ZONE-CR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "f498d213-4a2e-41a0-bbd4-06c7c4aacc04",
+      "cityId": "444c2a32-d1e2-464f-877d-363bd5e0ac20",
+      "code": "AKS-CTR",
+      "name": "Akosombo Central",
+      "district": "Akosombo",
+      "landmark": "",
+      "serviceZone": "ZONE-ER",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "15e62876-80a1-4051-a210-8b5bdc862976",
+      "cityId": "488d6fea-04f5-4479-93ea-e79175d60fb5",
+      "code": "AKW-CTR",
+      "name": "Akwatia Central",
+      "district": "Akwatia",
+      "landmark": "",
+      "serviceZone": "ZONE-ER",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "6d283239-36a1-4c6c-8e95-3de044a3ed2c",
+      "cityId": "03450ea2-11a0-4006-9444-55faaa9193e1",
+      "code": "AMA-CTR",
+      "name": "Amasaman Central",
+      "district": "Amasaman",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "da95e0be-4bbb-4c8c-88c2-8c5202e5eb64",
+      "cityId": "674839d9-29a3-48c9-bbab-5367e6d25841",
+      "code": "ASA",
+      "name": "Asafo Market",
+      "district": "Kumasi Metro",
+      "landmark": "Asafo Interchange",
+      "serviceZone": "KUM-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "aadcf54a-e14f-4aea-bd8c-c5b70eaa8233",
+      "cityId": "16a477fa-b2b9-4fe0-a655-9cbe167a044f",
+      "code": "ASF-CTR",
+      "name": "Assin Fosu Central",
+      "district": "Assin Fosu",
+      "landmark": "",
+      "serviceZone": "ZONE-CR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "221063c0-7693-4dff-bce7-d9f2489a0b7f",
+      "cityId": "29055492-e4ec-4495-a55c-d97978184061",
+      "code": "ATB-CTR",
+      "name": "Atebubu Central",
+      "district": "Atebubu",
+      "landmark": "",
+      "serviceZone": "ZONE-BE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "0e864eb9-079c-4c19-afad-36a03d9cea24",
+      "cityId": "ea21fc23-21e3-41c9-a07b-7ae8036c3a45",
+      "code": "AXM-CTR",
+      "name": "Axim Central",
+      "district": "Axim",
+      "landmark": "",
+      "serviceZone": "ZONE-WR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "039e0aff-645c-4683-8804-024797b1c182",
+      "cityId": "674839d9-29a3-48c9-bbab-5367e6d25841",
+      "code": "BMT",
+      "name": "Bantama",
+      "district": "Kumasi Metro",
+      "landmark": "Bantama High Street",
+      "serviceZone": "KUM-NORTH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "d9a6e698-37a3-432c-bad4-e94db8a100c5",
+      "cityId": "3262cd90-fff1-439f-80da-b81ca0a33344",
+      "code": "BWK-CTR",
+      "name": "Bawku Central",
+      "district": "Bawku",
+      "landmark": "",
+      "serviceZone": "ZONE-UE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "70e5e738-144a-4a5d-93bc-d77c4216e525",
+      "cityId": "be6b4119-0dbb-4d90-b77a-2c3abed163ef",
+      "code": "BCM-CTR",
+      "name": "Bechem Central",
+      "district": "Bechem",
+      "landmark": "",
+      "serviceZone": "ZONE-AF",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b50e724c-6d38-4ab7-82fb-18fcf35361f3",
+      "cityId": "200f4fcd-ab8c-4674-9b34-a651b744291b",
+      "code": "BEK-CTR",
+      "name": "Bekwai Central",
+      "district": "Bekwai",
+      "landmark": "",
+      "serviceZone": "ZONE-AH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "128cf90f-89ca-4cf5-9772-10dbb440f97e",
+      "cityId": "fa19b149-15b2-4a91-8c63-46ee4188848d",
+      "code": "BRK-CTR",
+      "name": "Berekum Central",
+      "district": "Berekum",
+      "landmark": "",
+      "serviceZone": "ZONE-BO",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "345b7c6b-26c3-4540-8eac-7eaf7eb0772f",
+      "cityId": "54a7c95f-90a2-4655-a3b7-38f593422025",
+      "code": "BIB-CTR",
+      "name": "Bibiani Central",
+      "district": "Bibiani",
+      "landmark": "",
+      "serviceZone": "ZONE-WN",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "0e7b37bb-fcb6-41b5-a250-4909459f955e",
+      "cityId": "caff3462-f93d-46a5-be84-dfdde7289e19",
+      "code": "BMB-CTR",
+      "name": "Bimbilla Central",
+      "district": "Bimbilla",
+      "landmark": "",
+      "serviceZone": "ZONE-NR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "0aa68427-a452-49d8-b3ec-88fa56be9f4d",
+      "cityId": "14db096f-c9b4-45a5-80ef-086fc36d8d70",
+      "code": "BGS-CTR",
+      "name": "Bogoso Central",
+      "district": "Bogoso",
+      "landmark": "",
+      "serviceZone": "ZONE-WR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "cc71da5a-ea9c-4b45-98de-51371bcf653b",
+      "cityId": "fcf41986-560b-4605-a23e-a5173193d4af",
+      "code": "BLE-CTR",
+      "name": "Bole Central",
+      "district": "Bole",
+      "landmark": "",
+      "serviceZone": "ZONE-SV",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "7e6ba5c9-d2b3-4c82-8b71-0e2e763aa6ad",
+      "cityId": "4baf5845-7a6f-4eb9-8f6d-f310c783fd65",
+      "code": "BCM",
+      "name": "Bolgatanga Central Market",
+      "district": "Bolgatanga Municipal",
+      "landmark": "Central Market",
+      "serviceZone": "BOL-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "89a761b8-260c-4906-bed6-632b46f1dc5e",
+      "cityId": "54490dbb-b44f-4d56-99fd-f6d77b644fc7",
+      "code": "BUP-CTR",
+      "name": "Buipe Central",
+      "district": "Buipe",
+      "landmark": "",
+      "serviceZone": "ZONE-SV",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "4d25634f-cd24-4745-b515-31ebc908d5e5",
+      "cityId": "eb4bb37b-fb89-4987-8b71-24994691c9be",
+      "code": "CHR-CTR",
+      "name": "Chereponi Central",
+      "district": "Chereponi",
+      "landmark": "",
+      "serviceZone": "ZONE-NE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "15d0c750-47da-4b4b-a889-817c341ef641",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "code": "CIR",
+      "name": "Circle / Kwame Nkrumah",
+      "district": "Accra Metro",
+      "landmark": "Odawna Market",
+      "serviceZone": "ACC-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "3ce123ee-cb68-46d2-af6a-f8c9dc345f19",
+      "cityId": "0f27e750-4ba6-4b09-bb9d-b1365d4dd8a9",
+      "code": "DBM",
+      "name": "Dambai Central",
+      "district": "Krachi East",
+      "landmark": "Main Market",
+      "serviceZone": "DMB-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "78c21c04-ea43-455d-b7a3-7472885d35de",
+      "cityId": "c408a2db-4ca8-4373-85cb-d6ebda20fcbd",
+      "code": "DMM",
+      "name": "Damongo Central",
+      "district": "West Gonja",
+      "landmark": "Central Market",
+      "serviceZone": "DMG-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "284ad7b0-03be-4fae-80cf-5dd4af0fd078",
+      "cityId": "239b1228-a1e6-4957-868e-e6c21ee02022",
+      "code": "DAN-CTR",
+      "name": "Dansoman Central",
+      "district": "Dansoman",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "44ed755c-22a3-4559-bbd4-5a4f2cf976c9",
+      "cityId": "74ca1244-bdfd-42ef-827f-1ad16522a4e4",
+      "code": "DOD-CTR",
+      "name": "Dodowa Central",
+      "district": "Dodowa",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "f63267c9-c438-45fc-84ff-58577da218e0",
+      "cityId": "723fbfdd-b3b0-4207-970a-c9717143ccf5",
+      "code": "DRM-CTR",
+      "name": "Dormaa Ahenkro Central",
+      "district": "Dormaa Ahenkro",
+      "landmark": "",
+      "serviceZone": "ZONE-BO",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "1eacd7c1-7d3f-4f5e-b770-79f4842a363a",
+      "cityId": "4c4dc3c8-b71f-47b0-bc55-2e60b8a7b6d5",
+      "code": "DYN-CTR",
+      "name": "Duayaw Nkwanta Central",
+      "district": "Duayaw Nkwanta",
+      "landmark": "",
+      "serviceZone": "ZONE-AF",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "e911be7a-2c85-41aa-82fb-7db2ccfeb121",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "code": "ELG",
+      "name": "East Legon",
+      "district": "",
+      "landmark": "",
+      "serviceZone": "ACC-NORTH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "e7ed4599-fe41-4f76-89e5-59aab0b328e4",
+      "cityId": "2e2d9521-0ed7-4576-b2b7-de40a96d3809",
+      "code": "EJS-CTR",
+      "name": "Ejisu Central",
+      "district": "Ejisu",
+      "landmark": "",
+      "serviceZone": "ZONE-AH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "9c54a677-3571-41c8-bbec-97f127740638",
+      "cityId": "e2a000f5-1507-4d52-a28b-aeb7b58ca7aa",
+      "code": "ELM-CTR",
+      "name": "Elmina Central",
+      "district": "Elmina",
+      "landmark": "",
+      "serviceZone": "ZONE-CR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "310936d4-2c8c-4a69-8a02-bc767ac2b7a7",
+      "cityId": "0bbb4f54-835c-4e93-b8f2-f456cfb487c8",
+      "code": "ENC-CTR",
+      "name": "Enchi Central",
+      "district": "Enchi",
+      "landmark": "",
+      "serviceZone": "ZONE-WN",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b6d21919-b6ee-463c-8cad-f4afe5617e28",
+      "cityId": "0b362dd0-5630-4578-a28c-5e44636d4b29",
+      "code": "GMB-CTR",
+      "name": "Gambaga Central",
+      "district": "Gambaga",
+      "landmark": "",
+      "serviceZone": "ZONE-NE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "df559b2f-3de8-4a5a-9947-5ad5fa28199e",
+      "cityId": "3bc310d1-b09e-4796-9c7b-69c6c01de55d",
+      "code": "GOM",
+      "name": "Goaso Central",
+      "district": "Asunafo North",
+      "landmark": "Main Market",
+      "serviceZone": "GOA-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "0c8ffc11-77b0-4ab6-8a7e-df6fbddbc563",
+      "cityId": "44f19895-f1c6-4707-a73b-08091e22ee96",
+      "code": "HCM",
+      "name": "Ho Central Market",
+      "district": "Ho Municipal",
+      "landmark": "Central Market",
+      "serviceZone": "HO-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "a37d6181-1ba3-41aa-bddf-868c2fcaf087",
+      "cityId": "31daed7e-4afd-4bcc-af16-cd41b0a29d8f",
+      "code": "HOH-CTR",
+      "name": "Hohoe Central",
+      "district": "Hohoe",
+      "landmark": "",
+      "serviceZone": "ZONE-VR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "ae6813a7-fc00-461a-af37-6190d7f50d7f",
+      "cityId": "40d0e1b3-cd9e-44a6-aeaf-a4f7e1d74437",
+      "code": "JSK-CTR",
+      "name": "Jasikan Central",
+      "district": "Jasikan",
+      "landmark": "",
+      "serviceZone": "ZONE-OT",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "c096f0e5-8eda-43e1-be8e-7af518664799",
+      "cityId": "4ea7028a-4242-44c3-8cd4-5afbefae94d1",
+      "code": "JRP-CTR",
+      "name": "Jirapa Central",
+      "district": "Jirapa",
+      "landmark": "",
+      "serviceZone": "ZONE-UW",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "251b858e-f5c5-4701-ad9f-16230d6a3a45",
+      "cityId": "f32b1a59-8908-4085-8c21-784f6c6401c7",
+      "code": "JUB-CTR",
+      "name": "Juaboso Central",
+      "district": "Juaboso",
+      "landmark": "",
+      "serviceZone": "ZONE-WN",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "7c22998d-2b67-46eb-8a0e-d417c28720d9",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "code": "KAN",
+      "name": "Kaneshie Market",
+      "district": "Accra Metro",
+      "landmark": "Kaneshie Footbridge",
+      "serviceZone": "ACC-WEST",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "4baa672e-5067-448e-a584-02f4128392c5",
+      "cityId": "74761cb6-4ff4-4d76-8328-ea06bf4c6d5a",
+      "code": "KSM",
+      "name": "Kasoa New Market",
+      "district": "Awutu Senya East",
+      "landmark": "Kasoa Interchange",
+      "serviceZone": "KAS-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "338b0607-585c-435a-a531-55789f2eaef1",
+      "cityId": "86a5d7f2-d089-4bad-bdbb-389bb35ac358",
+      "code": "KNY-CTR",
+      "name": "Kenyasi Central",
+      "district": "Kenyasi",
+      "landmark": "",
+      "serviceZone": "ZONE-AF",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "7a9d05a5-1def-40e7-8a16-97aaaa20ad24",
+      "cityId": "2c5a1543-f9a5-4ce1-a728-d6d8860c4bfe",
+      "code": "KTA-CTR",
+      "name": "Keta Central",
+      "district": "Keta",
+      "landmark": "",
+      "serviceZone": "ZONE-VR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "7623a8f2-caf4-44a5-a8e8-294380dae50b",
+      "cityId": "178cb592-d108-4d5c-baec-af594d762da1",
+      "code": "KKR-CTR",
+      "name": "Kete Krachi Central",
+      "district": "Kete Krachi",
+      "landmark": "",
+      "serviceZone": "ZONE-OT",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "e2e1b773-d74b-4d64-9475-44353543fcce",
+      "cityId": "ad7e24f4-aa39-4960-8812-b6376f1d97ec",
+      "code": "KNT-CTR",
+      "name": "Kintampo Central",
+      "district": "Kintampo",
+      "landmark": "",
+      "serviceZone": "ZONE-BE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "1c5832f7-ba90-4d16-bda4-4c12617df9dd",
+      "cityId": "d0a12347-e8a3-41d9-935d-5dbb377bda60",
+      "code": "KCM",
+      "name": "Koforidua Central Market",
+      "district": "New Juaben South",
+      "landmark": "Central Market",
+      "serviceZone": "KOF-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "0d125318-32ff-48d9-9f12-98c18a77f257",
+      "cityId": "c262e9f5-9c93-4dbc-9cdc-b6794f977653",
+      "code": "KON-CTR",
+      "name": "Konongo Central",
+      "district": "Konongo",
+      "landmark": "",
+      "serviceZone": "ZONE-AH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "7e7eb743-0a55-4b0c-bf73-e0189825b1e7",
+      "cityId": "cc57503b-ab61-46f1-99bd-0bb624fc31e1",
+      "code": "KOT",
+      "name": "Kotokuraba Market",
+      "district": "Cape Coast Metro",
+      "landmark": "Kotokuraba",
+      "serviceZone": "CPC-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "f1042b81-97b5-4e88-83f5-9b84bb97692b",
+      "cityId": "2aef6908-7316-4d50-a3f7-b5cf4157e1cf",
+      "code": "KPD-CTR",
+      "name": "Kpando Central",
+      "district": "Kpando",
+      "landmark": "",
+      "serviceZone": "ZONE-VR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "4fc7b7e3-7f0a-4bc1-a795-e86251eef03c",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "code": "LAP",
+      "name": "Lapaz / Abeka",
+      "district": "Okaikwei North",
+      "landmark": "Lapaz Traffic Light",
+      "serviceZone": "ACC-WEST",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "575b3f55-74c5-494a-bea4-df3cefb889d0",
+      "cityId": "084a0721-ce71-4735-83ac-80c8b8f7606e",
+      "code": "LPZ-CTR",
+      "name": "Lapaz Central",
+      "district": "Lapaz",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "2828e9e1-e2a0-4a46-94ac-1303182daad5",
+      "cityId": "348e4744-7d0b-4324-8d8d-e68c398f4899",
+      "code": "LWR-CTR",
+      "name": "Lawra Central",
+      "district": "Lawra",
+      "landmark": "",
+      "serviceZone": "ZONE-UW",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "ac0b9767-7f25-4240-8f78-aaac59f6cb6f",
+      "cityId": "39ef56d0-f622-4cb7-809c-f747e8c9e807",
+      "code": "MAD-CTR",
+      "name": "Madina Central",
+      "district": "Madina",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "d29316df-9f24-4e73-a005-b5721be5f649",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "code": "MAD",
+      "name": "Madina Market",
+      "district": "",
+      "landmark": "",
+      "serviceZone": "ACC-NORTH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "bc75fb08-bec7-4952-977e-d53ead100f9d",
+      "cityId": "d66aa006-217d-4f1d-93ab-1c49e804aaca",
+      "code": "MAM-CTR",
+      "name": "Mampong Central",
+      "district": "Mampong",
+      "landmark": "",
+      "serviceZone": "ZONE-AH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b9c6774f-3587-4cb0-86d4-ec105145a3b7",
+      "cityId": "fb0fd7e3-f800-4617-b604-d56755e5d9c6",
+      "code": "MNK-CTR",
+      "name": "Mankessim Central",
+      "district": "Mankessim",
+      "landmark": "",
+      "serviceZone": "ZONE-CR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "6818a31c-ebaa-4b1e-be1d-223af3c2d7e8",
+      "cityId": "e82bd06e-f2e4-42c7-8709-259d6355c91f",
+      "code": "NLM",
+      "name": "Nalerigu Central",
+      "district": "East Mamprusi",
+      "landmark": "Central Market",
+      "serviceZone": "NLR-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "815b334c-3e71-4a44-b39d-321545be763a",
+      "cityId": "2658e580-73af-4e9c-8620-6bbd95c29e13",
+      "code": "NVR-CTR",
+      "name": "Navrongo Central",
+      "district": "Navrongo",
+      "landmark": "",
+      "serviceZone": "ZONE-UE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "ae8a3e94-8986-4e9f-8b81-a084db322e63",
+      "cityId": "b4cec6d8-afe7-4f6f-a5f1-f2941b863f82",
+      "code": "NKW-CTR",
+      "name": "Nkawie Central",
+      "district": "Nkawie",
+      "landmark": "",
+      "serviceZone": "ZONE-AH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "495e7c19-354e-4606-be6c-c492fe5951ec",
+      "cityId": "e57b7451-3784-41b1-9f7f-c824df3c6012",
+      "code": "NKK-CTR",
+      "name": "Nkawkaw Central",
+      "district": "Nkawkaw",
+      "landmark": "",
+      "serviceZone": "ZONE-ER",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "34f109d6-aee1-4164-9700-fdd1c871b6b2",
+      "cityId": "47725f30-fde1-421b-9f1b-dda15a477f37",
+      "code": "NKR-CTR",
+      "name": "Nkoranza Central",
+      "district": "Nkoranza",
+      "landmark": "",
+      "serviceZone": "ZONE-BE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "4583a5f6-5214-49f4-b736-ad33cba23965",
+      "cityId": "90e2fa0f-678a-4fbb-8d13-b25a37372e9d",
+      "code": "NWT-CTR",
+      "name": "Nkwanta Central",
+      "district": "Nkwanta",
+      "landmark": "",
+      "serviceZone": "ZONE-OT",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "df38b7be-1e84-4611-906d-48787fabd819",
+      "cityId": "e31949f6-8c9e-4015-aa2a-fecc29673bc3",
+      "code": "NSW-CTR",
+      "name": "Nsawam Central",
+      "district": "Nsawam",
+      "landmark": "",
+      "serviceZone": "ZONE-ER",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b006a0f2-94e9-403e-be39-1ccbc06fac01",
+      "cityId": "15f2944e-1b7c-46b7-94cd-06da1c6c97e2",
+      "code": "NUN-CTR",
+      "name": "Nungua Central",
+      "district": "Nungua",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "77fd76ab-f1aa-432d-9a30-9553af13b314",
+      "cityId": "ff4d9259-0555-4000-8c2f-bad1c41021cd",
+      "code": "OBM",
+      "name": "Obuasi Central Market",
+      "district": "Obuasi Municipal",
+      "landmark": "Central Market",
+      "serviceZone": "OBU-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "87169ecf-4d39-48a9-a53a-e46897cb299e",
+      "cityId": "58653fb7-ead3-430e-891a-3237834183e1",
+      "code": "OFF-CTR",
+      "name": "Offinso Central",
+      "district": "Offinso",
+      "landmark": "",
+      "serviceZone": "ZONE-AH",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "95c47f2c-927a-471a-97c7-84312dd1ad82",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "code": "OSU",
+      "name": "Osu / Mante",
+      "district": "",
+      "landmark": "",
+      "serviceZone": "ACC-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "c016dfec-c3a9-4ad3-a137-aa676aff6ba3",
+      "cityId": "590680f3-6430-4ada-8de6-a8778fedf042",
+      "code": "PRM-CTR",
+      "name": "Prampram Central",
+      "district": "Prampram",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b23b007c-f134-4901-9bb8-51d088001364",
+      "cityId": "37241ec1-19b9-4603-9821-0b0c8cc9dbad",
+      "code": "PRS-CTR",
+      "name": "Prestea Central",
+      "district": "Prestea",
+      "landmark": "",
+      "serviceZone": "ZONE-WR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "4930633a-a2a2-43ed-a967-1a419813c280",
+      "cityId": "7b07ffaf-d10a-446c-8cbb-20b6e3a068eb",
+      "code": "SLG-CTR",
+      "name": "Salaga Central",
+      "district": "Salaga",
+      "landmark": "",
+      "serviceZone": "ZONE-SV",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "e8bfa265-0455-4f18-8b85-ac619c18daa4",
+      "cityId": "a0d3c5c2-4ce4-408d-ba97-b101ade41f3a",
+      "code": "SLT-CTR",
+      "name": "Saltpond Central",
+      "district": "Saltpond",
+      "landmark": "",
+      "serviceZone": "ZONE-CR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "e3c88449-a812-4617-ab37-e4bc351cece0",
+      "cityId": "f3a3a03a-448c-47c7-8be3-977fe8d015d5",
+      "code": "SVL-CTR",
+      "name": "Savelugu Central",
+      "district": "Savelugu",
+      "landmark": "",
+      "serviceZone": "ZONE-NR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b02b59c9-5541-456b-8329-99d95fd4d9c1",
+      "cityId": "8c36d344-0d54-4be1-962d-89888f0ca1a7",
+      "code": "SFM",
+      "name": "Sefwi Wiawso Central",
+      "district": "Sefwi Wiawso",
+      "landmark": "Central Market",
+      "serviceZone": "SFW-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "9fd3138f-4e44-444e-a0d1-454e81481a3c",
+      "cityId": "88614ff0-b162-44ed-9ab7-af2a1ccdd2b2",
+      "code": "SHM-CTR",
+      "name": "Shama Central",
+      "district": "Shama",
+      "landmark": "",
+      "serviceZone": "ZONE-WR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b4a0a08a-c431-4fe0-a253-7831af161e3f",
+      "cityId": "834db445-4c16-4636-b54a-a895943718f1",
+      "code": "SGK-CTR",
+      "name": "Sogakope Central",
+      "district": "Sogakope",
+      "landmark": "",
+      "serviceZone": "ZONE-VR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "e49eee55-b779-44be-8ac1-5b4504fe6e3d",
+      "cityId": "87c9f64b-b37b-4c1b-b4d2-a76ea3fa8c14",
+      "code": "SMY-CTR",
+      "name": "Somanya Central",
+      "district": "Somanya",
+      "landmark": "",
+      "serviceZone": "ZONE-ER",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "0a45af7a-f842-4199-97a6-fd6022911d9d",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "code": "SPT",
+      "name": "Spintex",
+      "district": "Ledzokuku",
+      "landmark": "Spintex Road",
+      "serviceZone": "ACC-EAST",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "2d898661-1998-4356-8726-30baaf3e769d",
+      "cityId": "b0ebd4aa-4acc-45bc-aed6-782e78997501",
+      "code": "SPX-CTR",
+      "name": "Spintex Central",
+      "district": "Spintex",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "c38c2711-e4ef-4c9c-82dd-be481f43bba5",
+      "cityId": "c21bf39e-5f2b-439f-acdf-b0800bb4637a",
+      "code": "SUH-CTR",
+      "name": "Suhum Central",
+      "district": "Suhum",
+      "landmark": "",
+      "serviceZone": "ZONE-ER",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "b636df9d-b0b2-4b7b-9311-7e1912d16cf4",
+      "cityId": "eadd13d2-b0e8-4655-8c00-b064e88ce033",
+      "code": "SCM",
+      "name": "Sunyani Central Market",
+      "district": "Sunyani Municipal",
+      "landmark": "Central Market",
+      "serviceZone": "SYI-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "fb7158c3-50d7-4f5d-ac1f-2663a9951ca9",
+      "cityId": "b8429a67-07f7-4708-8ad8-99cbc22a313c",
+      "code": "SWD-CTR",
+      "name": "Swedru Central",
+      "district": "Swedru",
+      "landmark": "",
+      "serviceZone": "ZONE-CR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "8c48b624-9e25-4ef6-afcc-e13b1dd5b2b4",
+      "cityId": "5c95b818-670f-4599-bc77-5218e3779b34",
+      "code": "TMC",
+      "name": "Takoradi Market Circle",
+      "district": "Sekondi-Takoradi",
+      "landmark": "Market Circle",
+      "serviceZone": "TKD-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "5cd2e7eb-56df-4f98-965b-42017858e7ca",
+      "cityId": "4c4e64ab-98da-471b-83bb-6c42a96875fd",
+      "code": "TCM",
+      "name": "Tamale Central Market",
+      "district": "Tamale Metro",
+      "landmark": "Aboabo Market",
+      "serviceZone": "TML-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "72514fc8-60ae-455b-a001-ec2974d3e7fa",
+      "cityId": "789129ff-8009-4cb6-a1b1-626b0dad9674",
+      "code": "TRK-CTR",
+      "name": "Tarkwa Central",
+      "district": "Tarkwa",
+      "landmark": "",
+      "serviceZone": "ZONE-WR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "4079fbad-4d01-4f0e-901f-431e6711d726",
+      "cityId": "d959a8ce-8350-4ff8-ab6f-cc068fef6634",
+      "code": "THM",
+      "name": "Techiman Market",
+      "district": "Techiman Municipal",
+      "landmark": "Main Market",
+      "serviceZone": "TCH-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "38c581bf-35c6-47b0-b0ba-7031c1850a15",
+      "cityId": "0d50f5aa-cddd-4d48-84bc-1d109f4eb258",
+      "code": "TC1",
+      "name": "Tema Community 1 Market",
+      "district": "Tema Metro",
+      "landmark": "Community 1 Central",
+      "serviceZone": "TEM-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "567854e1-f722-4cc3-aa31-f09038ae2205",
+      "cityId": "ee2dfa65-f024-48c6-926f-78472f79cbe6",
+      "code": "TSH-CTR",
+      "name": "Teshie Central",
+      "district": "Teshie",
+      "landmark": "",
+      "serviceZone": "ZONE-GA",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "d3079323-fe53-4cdb-85e2-279231498eee",
+      "cityId": "03e9cc6e-0ee8-4555-9896-709e83499575",
+      "code": "TLN-CTR",
+      "name": "Tolon Central",
+      "district": "Tolon",
+      "landmark": "",
+      "serviceZone": "ZONE-NR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "9773be5e-8130-4380-a4e3-a7d761ae6254",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "code": "TUDU",
+      "name": "Tudu / Makola",
+      "district": "",
+      "landmark": "",
+      "serviceZone": "ACC-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "443bdd40-2598-4342-9f47-ae5703ee4bd6",
+      "cityId": "ff815bbc-c99a-40eb-92b1-6c7ebcbdbc8d",
+      "code": "TMU-CTR",
+      "name": "Tumu Central",
+      "district": "Tumu",
+      "landmark": "",
+      "serviceZone": "ZONE-UW",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "3d4e2f81-1d2f-4fd0-9d6c-c768347cdd15",
+      "cityId": "77c3656d-e2d4-4c15-802b-61fa09658b05",
+      "code": "WCM",
+      "name": "Wa Central Market",
+      "district": "Wa Municipal",
+      "landmark": "Central Market",
+      "serviceZone": "WA-CENTRAL",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "66d1041c-575c-4fe5-a173-b3d39bde10c9",
+      "cityId": "c0d955d4-79c3-42da-ae06-1a99ef4fa5f7",
+      "code": "WLW-CTR",
+      "name": "Walewale Central",
+      "district": "Walewale",
+      "landmark": "",
+      "serviceZone": "ZONE-NE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "cd089b1a-1de5-4e04-a674-45f581954b5a",
+      "cityId": "bf555826-f271-4654-9c27-3af1f9034aa9",
+      "code": "WNC-CTR",
+      "name": "Wenchi Central",
+      "district": "Wenchi",
+      "landmark": "",
+      "serviceZone": "ZONE-BO",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "a058f29c-d07e-455a-9655-2678a22cf7f9",
+      "cityId": "e1211c8e-dcb5-48e7-abc6-47eedd3a4eec",
+      "code": "WIN-CTR",
+      "name": "Winneba Central",
+      "district": "Winneba",
+      "landmark": "",
+      "serviceZone": "ZONE-CR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "6dc70958-fca7-4d12-9047-2aa8acdeb8f2",
+      "cityId": "6e3031bc-48ce-42db-af03-f849c685475d",
+      "code": "YND-CTR",
+      "name": "Yendi Central",
+      "district": "Yendi",
+      "landmark": "",
+      "serviceZone": "ZONE-NR",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    },
+    {
+      "id": "d1f4a1cf-4eb7-4a0f-9156-ff2495b97f61",
+      "cityId": "0f4ff914-5120-4655-a17a-e5dc021b079c",
+      "code": "ZBL-CTR",
+      "name": "Zebilla Central",
+      "district": "Zebilla",
+      "landmark": "",
+      "serviceZone": "ZONE-UE",
+      "deliveryPointEnabled": true,
+      "homeDeliveryEnabled": true,
+      "premiumDeliveryEnabled": true,
+      "active": true
+    }
+  ],
+  "deliveryPoints": [
+    {
+      "id": "f67e25cf-717b-4647-8602-f8c91ab97b44",
+      "deliveryCode": "DLV-GH-KUM-ADM-001",
+      "name": "Adum Delivery Point",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "cityId": "674839d9-29a3-48c9-bbab-5367e6d25841",
+      "areaId": "a4ec2b97-dfff-4249-9b5b-e02c49ffbe32",
+      "district": "",
+      "landmark": "",
+      "streetAddress": "Prempeh II Street, Adum, Kumasi",
+      "pickupInstructions": "Present your 4-digit Pickup PIN to the desk officer.",
+      "operatingHours": "08:00 - 19:00",
+      "capacityUnits": 300,
+      "currentLoadUnits": 0,
+      "active": true
+    },
+    {
+      "id": "ff9aa306-6074-49fd-994e-1d4b667559da",
+      "deliveryCode": "DLV-GH-ACC-ELG-001",
+      "name": "East Legon Pickup Hub",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "areaId": "e911be7a-2c85-41aa-82fb-7db2ccfeb121",
+      "district": "",
+      "landmark": "",
+      "streetAddress": "Lagos Avenue Plaza, East Legon, Accra",
+      "pickupInstructions": "Present your 4-digit Pickup PIN at Counter 2.",
+      "operatingHours": "08:00 - 20:00",
+      "capacityUnits": 350,
+      "currentLoadUnits": 0,
+      "active": true
+    },
+    {
+      "id": "52061aef-7c74-4584-ad2b-5ee86f00aefc",
+      "deliveryCode": "DLV-GH-ACC-OSU-001",
+      "name": "Osu Mante Delivery Point",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "areaId": "95c47f2c-927a-471a-97c7-84312dd1ad82",
+      "district": "",
+      "landmark": "",
+      "streetAddress": "Oxford Street Annex, Osu, Accra",
+      "pickupInstructions": "Bring your 4-digit Pickup PIN and permanent Customer Market ID.",
+      "operatingHours": "08:00 - 20:00",
+      "capacityUnits": 400,
+      "currentLoadUnits": 0,
+      "active": true
+    }
+  ],
+  "collectionCentres": [
+    {
+      "id": "48bb3e0d-a746-4fb8-906d-f934b2864585",
+      "collectionCode": "COL-GH-KUM-ADM-001",
+      "name": "Kejetia Trade Collection Centre",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "regionId": "cbf9cb44-050a-4594-8ec3-b8d677967c1d",
+      "cityId": "674839d9-29a3-48c9-bbab-5367e6d25841",
+      "areaId": "a4ec2b97-dfff-4249-9b5b-e02c49ffbe32",
+      "streetAddress": "Gate B, Kejetia Market Road, Kumasi",
+      "operatingHours": "07:00 - 18:30",
+      "capacityUnits": 450,
+      "currentLoadUnits": 0,
+      "active": true
+    },
+    {
+      "id": "9d17cffa-295d-440f-bdfd-782dc448ad73",
+      "collectionCode": "COL-GH-ACC-TUDU-001",
+      "name": "Tudu Central Collection Centre",
+      "countryId": "9d37c9bb-42df-42b4-82f4-14ec556804a1",
+      "regionId": "fa24cdc0-9bd1-45d9-9da1-f75185e6a7d5",
+      "cityId": "c8dc6350-6c4e-43a1-bb49-59ddaa1fda14",
+      "areaId": "9773be5e-8130-4380-a4e3-a7d761ae6254",
+      "streetAddress": "Plot 14 Kinbu Road, Tudu, Accra",
+      "operatingHours": "06:30 - 19:00",
+      "capacityUnits": 600,
+      "currentLoadUnits": 0,
+      "active": true
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { DynamicLocationSelect } from '../components/DynamicLocationSelect.tsx';
 import { DwadieGhanaLogo } from '../components/DwadieGhanaBrand.tsx';
+import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import type { CategoryRecord } from '../types.ts';
 
 type Mode = 'LOGIN' | 'REGISTER_CUSTOMER' | 'REGISTER_TRADER';
@@ -47,6 +48,7 @@ export function MarketplaceLoginPage() {
   const [categoryId, setCategoryId] = useState('');
   const [shopDescription, setShopDescription] = useState('');
   const [stallLandmark, setStallLandmark] = useState('');
+  const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null);
 
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -109,7 +111,16 @@ export function MarketplaceLoginPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ fullName, email, phone, password, areaId, streetAddress, referralCode }),
+          body: JSON.stringify({
+            fullName,
+            email,
+            phone,
+            password,
+            areaId,
+            streetAddress,
+            referralCode,
+            avatarUrl: avatarDataUrl || undefined,
+          }),
         });
       } else {
         if (!areaId) {
@@ -141,6 +152,7 @@ export function MarketplaceLoginPage() {
             categoryId: categoryId || undefined,
             areaId,
             referralCode,
+            avatarUrl: avatarDataUrl || undefined,
           }),
         });
       }
@@ -293,6 +305,25 @@ export function MarketplaceLoginPage() {
               </div>
             ) : (
               <>
+                <AvatarUploadField
+                  variant="form"
+                  value={avatarDataUrl}
+                  initials={(mode === 'REGISTER_TRADER' ? businessName || fullName : fullName)
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .map((w) => w[0])
+                    .join('')
+                    .slice(0, 2)
+                    .toUpperCase()}
+                  label={mode === 'REGISTER_TRADER' ? 'Profile / Shop Photo (optional)' : 'Profile Picture (optional)'}
+                  helperText={
+                    mode === 'REGISTER_TRADER'
+                      ? 'Shown on your storefront and live room · JPG, PNG, or WebP'
+                      : 'Shown on your customer profile · JPG, PNG, or WebP'
+                  }
+                  busy={busy}
+                  onChange={(next) => setAvatarDataUrl(next)}
+                />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">Full Name</label>

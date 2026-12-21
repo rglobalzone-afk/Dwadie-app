@@ -32,6 +32,7 @@ import {
 import { DynamicLocationSelect } from '../components/DynamicLocationSelect.tsx';
 import { DeleteAccountSection } from '../components/DeleteAccountSection.tsx';
 import { WhatsAppVerificationCard } from '../components/WhatsAppVerificationCard.tsx';
+import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -77,10 +78,32 @@ export function CustomerAccountPage() {
   const [covered, setCovered] = useState(true);
   const [previewDp, setPreviewDp] = useState('');
   const [busy, setBusy] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const [actBusy, setActBusy] = useState(false);
   const [activateOpen, setActivateOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  const handleAvatarChange = async (dataUrl: string | null) => {
+    setAvatarBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await apiFetch('/api/account/avatar', {
+        method: 'POST',
+        body: JSON.stringify({ avatarUrl: dataUrl }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setError(json.error || 'Could not update profile picture.');
+        return;
+      }
+      await refreshAuth();
+      setMessage(dataUrl ? 'Profile picture updated.' : 'Profile picture removed.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!user || user.role !== 'CUSTOMER') return;
@@ -407,13 +430,14 @@ export function CustomerAccountPage() {
                 {/* Profile Card + Wallet Balance Card */}
                 <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                   <div className="lg:col-span-7 flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-                    <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#07193f] to-[#1d4ed8] font-display text-2xl font-extrabold text-white overflow-hidden border-4 border-[#eef3fb] shadow-sm">
-                      {user.avatarUrl ? (
-                        <img src={user.avatarUrl} alt={user.fullName} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
-                      ) : (
-                        initials
-                      )}
-                    </div>
+                    <AvatarUploadField
+                      variant="avatar"
+                      value={user.avatarUrl}
+                      initials={initials}
+                      label={user.fullName}
+                      busy={avatarBusy}
+                      onChange={handleAvatarChange}
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <h1 className="font-display text-xl sm:text-2xl font-extrabold text-[#07193f] truncate">
@@ -712,6 +736,15 @@ export function CustomerAccountPage() {
             {/* Location & Profile Settings View */}
             {nav === 'SETTINGS' && (
               <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-5">
+                <AvatarUploadField
+                  variant="form"
+                  value={user.avatarUrl}
+                  initials={initials}
+                  label="Profile Picture"
+                  helperText="Visible on your customer account · JPG, PNG, or WebP"
+                  busy={avatarBusy}
+                  onChange={handleAvatarChange}
+                />
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
                   <div>
                     <h2 className="font-display text-lg font-bold text-[#07193f] flex items-center gap-2">

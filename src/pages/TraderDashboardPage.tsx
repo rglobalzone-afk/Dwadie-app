@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { DwadieGhanaHeroBanner, DwadieGhanaLogo, DwadieTrustFooter, GhanaFlagWave } from '../components/DwadieGhanaBrand.tsx';
 import { WhatsAppVerificationCard } from '../components/WhatsAppVerificationCard.tsx';
+import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -46,7 +47,7 @@ import {
   type PaystackChannel,
   type PaystackInitInfo,
 } from '../lib/paystack.ts';
-import type { LiveSessionRecord, PlatformSettings, ProductRecord, TraderRecord, TraderSubscriptionState } from '../types.ts';
+import type { CategoryRecord, LiveSessionRecord, PlatformSettings, ProductRecord, TraderRecord, TraderSubscriptionState } from '../types.ts';
 
 interface TraderDashboardData {
   profile: TraderRecord;
@@ -116,13 +117,14 @@ function statusPillClasses(status: string): string {
 }
 
 export function TraderDashboardPage() {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshAuth } = useAuth();
   const [data, setData] = useState<TraderDashboardData | null>(null);
   const [tab, setTab] = useState<TraderTab>('DASHBOARD');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
 
   // Subscription Paystack checkout state (kept intact while Paystack is on hold)
   const [payChannel, setPayChannel] = useState<PaystackChannel>('mobile_money');
@@ -148,6 +150,12 @@ export function TraderDashboardPage() {
   const [newProdUnit, setNewProdUnit] = useState('basket');
   const [newProdWeight, setNewProdWeight] = useState('2.0');
   const [newProdStock, setNewProdStock] = useState('20');
+  const [newProdCategoryId, setNewProdCategoryId] = useState('');
+  const [newProdSubcategory, setNewProdSubcategory] = useState('');
+  const [newProdBrand, setNewProdBrand] = useState('');
+  const [newProdListingType, setNewProdListingType] = useState<'RETAIL' | 'WHOLESALE' | 'BOTH'>('RETAIL');
+  const [newProdDescription, setNewProdDescription] = useState('');
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [stallTagOpen, setStallTagOpen] = useState(false);
   const [tagCopied, setTagCopied] = useState(false);
 
@@ -178,6 +186,15 @@ export function TraderDashboardPage() {
         }
       }
     }
+    fetch('/api/categories')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((catJson: { categories?: CategoryRecord[] } | null) => {
+        if (catJson?.categories?.length) {
+          setCategories(catJson.categories);
+          if (!newProdCategoryId) setNewProdCategoryId(catJson.categories[0].id);
+        }
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -272,6 +289,11 @@ export function TraderDashboardPage() {
       method: 'POST',
       body: JSON.stringify({
         name: newProdName,
+        categoryId: newProdCategoryId || undefined,
+        subcategory: newProdSubcategory || undefined,
+        brand: newProdBrand || undefined,
+        listingType: newProdListingType,
+        description: newProdDescription || undefined,
         basePrice: Number(newProdPrice),
         passEncounterFee,
         unit: newProdUnit,
@@ -291,6 +313,9 @@ export function TraderDashboardPage() {
     );
     setNewProdName('');
     setNewProdPrice('');
+    setNewProdBrand('');
+    setNewProdDescription('');
+    setNewProdSubcategory('');
     await load();
   };
 
@@ -653,10 +678,39 @@ export function TraderDashboardPage() {
                 {/* Identity + Business Performance */}
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                   <div className="lg:col-span-7 rounded-2xl bg-white p-5 shadow-sm border border-slate-200/70 flex flex-wrap sm:flex-nowrap items-center gap-5">
-                    <div className="flex h-20 w-20 shrink-0 flex-col items-center justify-center rounded-full bg-[#07193f] text-[#f5c418] shadow-md border-4 border-[#eef3fb]">
-                      <ShoppingBag className="h-7 w-7" />
-                      <span className="mt-0.5 text-[9px] font-extrabold tracking-widest text-white">DWADIE</span>
-                    </div>
+                    <AvatarUploadField
+                      variant="avatar"
+                      value={data?.profile.logoUrl || user.avatarUrl}
+                      initials={(data?.profile.businessName || user.fullName)
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .map((w) => w[0])
+                        .join('')
+                        .slice(0, 2)
+                        .toUpperCase()}
+                      label={data?.profile.businessName || user.fullName}
+                      busy={avatarBusy}
+                      onChange={async (dataUrl) => {
+                        setAvatarBusy(true);
+                        setError('');
+                        setNotice('');
+                        try {
+                          const res = await apiFetch('/api/account/avatar', {
+                            method: 'POST',
+                            body: JSON.stringify({ avatarUrl: dataUrl }),
+                          });
+                          const json = (await res.json()) as { error?: string };
+                          if (!res.ok) {
+                            setError(json.error || 'Could not update profile picture.');
+                            return;
+                          }
+                          await Promise.all([refreshAuth(), load()]);
+                          setNotice(dataUrl ? 'Profile / shop picture updated.' : 'Profile / shop picture removed.');
+                        } finally {
+                          setAvatarBusy(false);
+                        }
+                      }}
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h1 className="font-display text-xl sm:text-2xl font-extrabold text-[#07193f] truncate">
@@ -1205,6 +1259,70 @@ export function TraderDashboardPage() {
                     onChange={(e) => setNewProdName(e.target.value)}
                     placeholder="Product name"
                     className="w-full rounded-xl border border-slate-200 bg-[#f8fafd] px-3.5 py-2.5 text-sm text-[#07193f]"
+                  />
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Category</label>
+                      <select
+                        value={newProdCategoryId}
+                        onChange={(e) => {
+                          setNewProdCategoryId(e.target.value);
+                          setNewProdSubcategory('');
+                        }}
+                        className="w-full rounded-xl border border-slate-200 bg-[#f8fafd] px-3 py-2 text-xs text-[#07193f]"
+                      >
+                        <option value="">Select category</option>
+                        {categories.map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Subcategory</label>
+                      <select
+                        value={newProdSubcategory}
+                        onChange={(e) => setNewProdSubcategory(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-[#f8fafd] px-3 py-2 text-xs text-[#07193f]"
+                      >
+                        <option value="">Optional</option>
+                        {(categories.find((c) => c.id === newProdCategoryId)?.subcategories ?? []).map((sub) => (
+                          <option key={sub} value={sub}>{sub}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Brand (optional)</label>
+                      <input
+                        value={newProdBrand}
+                        onChange={(e) => setNewProdBrand(e.target.value)}
+                        placeholder="e.g., Samsung, Nasco"
+                        className="w-full rounded-xl border border-slate-200 bg-[#f8fafd] px-3 py-2 text-xs text-[#07193f]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Listing Type</label>
+                      <select
+                        value={newProdListingType}
+                        onChange={(e) => setNewProdListingType(e.target.value as 'RETAIL' | 'WHOLESALE' | 'BOTH')}
+                        className="w-full rounded-xl border border-slate-200 bg-[#f8fafd] px-3 py-2 text-xs text-[#07193f]"
+                      >
+                        <option value="RETAIL">Retail</option>
+                        <option value="WHOLESALE">Wholesale / Bulk</option>
+                        <option value="BOTH">Retail & Wholesale</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    value={newProdDescription}
+                    onChange={(e) => setNewProdDescription(e.target.value)}
+                    placeholder="Short product description, specs, or bulk pricing note..."
+                    className="w-full rounded-xl border border-slate-200 bg-[#f8fafd] px-3.5 py-2 text-xs text-[#07193f]"
                   />
 
                   <div className="grid grid-cols-2 gap-3">

@@ -216,6 +216,7 @@ export const categories = pgTable('categories', {
   name: text('name').notNull(),
   description: text('description').default(''),
   iconKey: text('icon_key').notNull().default('package'),
+  imageUrl: text('image_url'),
   subcategories: jsonb('subcategories').$type<string[]>().notNull().default([]),
   sortOrder: integer('sort_order').notNull().default(0),
   active: boolean('active').notNull().default(true),
@@ -280,11 +281,15 @@ export const products = pgTable('products', {
   weightKg: numeric('weight_kg', { precision: 8, scale: 2 }).notNull().default('1.00'),
   packageSize: text('package_size').default('Standard'),
   condition: text('condition').default('Fresh'),
+  brand: text('brand').default(''),
+  listingType: text('listing_type').notNull().default('RETAIL'), // RETAIL | WHOLESALE | BOTH
   variations: jsonb('variations').$type<string[]>().notNull().default([]),
   stockQty: integer('stock_qty').notNull().default(0),
   reservedQty: integer('reserved_qty').notNull().default(0),
   available: boolean('available').notNull().default(true),
   isPopular: boolean('is_popular').notNull().default(false),
+  isFeatured: boolean('is_featured').notNull().default(false),
+  moderationStatus: text('moderation_status').notNull().default('APPROVED'), // APPROVED | PENDING | REJECTED | REMOVED
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -680,4 +685,16 @@ export const verificationCodes = pgTable('verification_codes', {
   usedAt: timestamp('used_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
-
+// ── Product Reports (Moderation Queue) ──
+export const productReports = pgTable('product_reports', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  productId: uuid('product_id').notNull().references(() => products.id),
+  reporterUserId: uuid('reporter_user_id').references(() => users.id),
+  reason: text('reason').notNull(), // FAKE_PRODUCT | WRONG_PRICE | PROHIBITED | MISLEADING | SPAM | OTHER
+  details: text('details').default(''),
+  status: text('status').notNull().default('OPEN'), // OPEN | UNDER_REVIEW | RESOLVED | DISMISSED
+  resolutionNotes: text('resolution_notes'),
+  resolvedByUserId: uuid('resolved_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});

@@ -109,7 +109,22 @@ export interface CategoryRecord {
   name: string;
   description: string | null;
   iconKey: string;
+  imageUrl?: string | null;
   subcategories: string[];
+  sortOrder?: number;
+  active?: boolean;
+  productCount?: number;
+  traderCount?: number;
+}
+
+export interface ShopLocation {
+  regionId: string | null;
+  regionName: string | null;
+  cityId: string | null;
+  cityName: string | null;
+  areaId?: string | null;
+  areaName?: string | null;
+  scope: 'location' | 'all';
 }
 
 export interface TraderRecord {
@@ -123,7 +138,15 @@ export interface TraderRecord {
   description: string | null;
   logoUrl: string | null;
   bannerUrl: string | null;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  regionId?: string | null;
+  regionName?: string | null;
+  cityId?: string | null;
+  cityName?: string | null;
+  areaId?: string | null;
   areaName?: string;
+  productCount?: number;
   businessAddress: string;
   operatingHours: string;
   verificationStatus: string;
@@ -177,6 +200,8 @@ export interface ProductRecord {
   id: string;
   traderId: string;
   categoryId: string | null;
+  categoryName?: string | null;
+  subcategory?: string | null;
   name: string;
   description: string | null;
   images: string[];
@@ -185,14 +210,47 @@ export interface ProductRecord {
   weightKg: string;
   packageSize: string | null;
   condition: string | null;
+  brand?: string | null;
+  listingType?: 'RETAIL' | 'WHOLESALE' | 'BOTH' | string;
+  variations?: string[];
   stockQty: number;
   reservedQty: number;
   available: boolean;
   isPopular: boolean;
+  isFeatured?: boolean;
+  moderationStatus?: string;
+  createdAt?: string;
   traderName?: string;
   traderMarketId?: string;
+  traderLogoUrl?: string | null;
   traderLive?: boolean;
+  traderIsLive?: boolean;
+  traderOnline?: boolean;
   traderRestricted?: boolean;
+  traderOperatingHours?: string | null;
+  traderMarketLocation?: string | null;
+  traderRatingAvg?: string | null;
+  liveSessionId?: string | null;
+  regionId?: string | null;
+  regionName?: string | null;
+  cityId?: string | null;
+  cityName?: string | null;
+  areaId?: string | null;
+  areaName?: string | null;
+}
+
+export interface ProductReportRecord {
+  id: string;
+  productId: string;
+  productName?: string | null;
+  traderName?: string | null;
+  reporterUserId?: string | null;
+  reporterEmail?: string | null;
+  reason: string;
+  details: string | null;
+  status: string;
+  resolutionNotes?: string | null;
+  createdAt: string;
 }
 
 export interface LiveSessionRecord {

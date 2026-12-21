@@ -1,25 +1,61 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Check,
   ExternalLink,
-  Fish,
-  Home,
+  Globe,
   MapPin,
   Package,
   Radio,
   Search,
-  Shirt,
-  Smartphone,
-  Sparkles,
-  Sprout,
+  SlidersHorizontal,
   Star,
   Store,
+  Users,
+  X,
 } from 'lucide-react';
 import { DwadieTrustFooter } from '../components/DwadieGhanaBrand.tsx';
+import { LocationSelectorModal } from '../components/LocationSelectorModal.tsx';
+import { ProductDetailModal } from '../components/ProductDetailModal.tsx';
+import { getCategoryIcon, getCategoryTileClass } from '../lib/categoryIcons.tsx';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
-import type { CategoryRecord, LiveSessionRecord, PlatformSettings, ProductRecord, SponsorAdRecord, TraderRecord } from '../types.ts';
+import type {
+  CategoryRecord,
+  LiveSessionRecord,
+  PlatformSettings,
+  ProductRecord,
+  ShopLocation,
+  SponsorAdRecord,
+  TraderRecord,
+} from '../types.ts';
+
+const LOCATION_STORAGE_KEY = 'dwadie_shop_location';
+const DEFAULT_LOCATION: ShopLocation = {
+  regionId: null,
+  regionName: null,
+  cityId: null,
+  cityName: null,
+  scope: 'all',
+};
+
+function loadSavedLocation(): ShopLocation {
+  try {
+    const raw = localStorage.getItem(LOCATION_STORAGE_KEY);
+    if (!raw) return DEFAULT_LOCATION;
+    const parsed = JSON.parse(raw) as Partial<ShopLocation>;
+    return {
+      regionId: typeof parsed.regionId === 'string' ? parsed.regionId : null,
+      regionName: typeof parsed.regionName === 'string' ? parsed.regionName : null,
+      cityId: typeof parsed.cityId === 'string' ? parsed.cityId : null,
+      cityName: typeof parsed.cityName === 'string' ? parsed.cityName : null,
+      scope: parsed.scope === 'location' && (parsed.regionId || parsed.cityId) ? 'location' : 'all',
+    };
+  } catch {
+    return DEFAULT_LOCATION;
+  }
+}
 
 function isSafeLink(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -40,6 +76,7 @@ interface HomePayload {
   traders: TraderRecord[];
   products: ProductRecord[];
   liveSessions: LiveSessionRecord[];
+  allLiveSessionsCount?: number;
   sponsorAds?: SponsorAdRecord[];
   onlineCustomersCount?: number;
   recentActivity?: Array<{
@@ -51,19 +88,6 @@ interface HomePayload {
     status: string;
     createdAt: string;
   }>;
-}
-
-function CategoryIcon({ iconKey }: { iconKey: string }) {
-  const cls = 'h-4 w-4 text-[#07193f]';
-  switch (iconKey) {
-    case 'sprout': return <Sprout className={cls} />;
-    case 'shirt': return <Shirt className={cls} />;
-    case 'home': return <Home className={cls} />;
-    case 'smartphone': return <Smartphone className={cls} />;
-    case 'sparkles': return <Sparkles className={cls} />;
-    case 'fish': return <Fish className={cls} />;
-    default: return <Package className={cls} />;
-  }
 }
 
 function TraderMonogram({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' }) {
@@ -91,16 +115,57 @@ function scrollToId(id: string) {
 export function MarketplaceHomePage() {
   const { user } = useAuth();
   const [data, setData] = useState<HomePayload | null>(null);
+  const [shopLocation, setShopLocation] = useState<ShopLocation>(() => loadSavedLocation());
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
+
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>('');
+  const [listingType, setListingType] = useState<'ALL' | 'RETAIL' | 'WHOLESALE'>('ALL');
+  const [sort, setSort] = useState<'newest' | 'price_asc' | 'price_desc' | 'live' | 'featured'>('newest');
+  const [availableOnly, setAvailableOnly] = useState(false);
+  const [liveOnly, setLiveOnly] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+
+  // Debounce global search input
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(searchInput.trim()), 260);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const updateLocation = (loc: ShopLocation) => {
+    setShopLocation(loc);
+    try {
+      localStorage.setItem(LOCATION_STORAGE_KEY, JSON.stringify(loc));
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   useEffect(() => {
     let active = true;
     setLoadError(null);
-    fetch('/api/marketplace/home')
+    setLoading(true);
+    const params = new URLSearchParams();
+    params.set('scope', shopLocation.scope);
+    if (shopLocation.scope === 'location') {
+      if (shopLocation.regionId) params.set('regionId', shopLocation.regionId);
+      if (shopLocation.cityId) params.set('cityId', shopLocation.cityId);
+    }
+    if (selectedCategory !== 'ALL') params.set('categoryId', selectedCategory);
+    if (selectedSubcategory) params.set('subcategory', selectedSubcategory);
+    if (search) params.set('q', search);
+    if (listingType !== 'ALL') params.set('listingType', listingType);
+    if (sort) params.set('sort', sort);
+    if (availableOnly) params.set('availableOnly', 'true');
+    if (liveOnly) params.set('liveOnly', 'true');
+
+    fetch(`/api/marketplace/home?${params.toString()}`)
       .then(async (r) => {
         const payload = await r.json().catch(() => null);
         if (!r.ok || !payload || !Array.isArray(payload.products)) {
@@ -119,27 +184,29 @@ export function MarketplaceHomePage() {
             sponsorAds: Array.isArray(payload.sponsorAds) ? payload.sponsorAds : [],
             recentActivity: Array.isArray(payload.recentActivity) ? payload.recentActivity : [],
           });
+          setLoading(false);
         }
       })
       .catch(() => {
-        if (active) setLoadError('Could not load marketplace listings right now. Please try again.');
+        if (active) {
+          setLoadError('Could not load marketplace listings right now. Please try again.');
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
     };
-  }, [reloadKey]);
+  }, [shopLocation, selectedCategory, selectedSubcategory, search, listingType, sort, availableOnly, liveOnly, reloadKey]);
 
-  const filteredProducts = (data?.products ?? []).filter((p) => {
-    const matchesCat = selectedCategory === 'ALL' || p.categoryId === selectedCategory;
-    const q = search.trim().toLowerCase();
-    const matchesQ = !q || p.name.toLowerCase().includes(q) || (p.traderName ?? '').toLowerCase().includes(q);
-    return matchesCat && matchesQ;
-  });
+  const activeCategoryObj = useMemo(
+    () => (selectedCategory === 'ALL' ? null : (data?.categories ?? []).find((c) => c.id === selectedCategory) ?? null),
+    [data?.categories, selectedCategory],
+  );
 
-  const filteredTraders = (data?.traders ?? []).filter((t) => {
-    const q = search.trim().toLowerCase();
-    return !q || t.businessName.toLowerCase().includes(q) || (t.areaName ?? '').toLowerCase().includes(q);
-  });
+  const locationDisplayLabel =
+    shopLocation.scope === 'all'
+      ? 'All Ghana (16 Regions)'
+      : [shopLocation.cityName, shopLocation.regionName].filter(Boolean).join(', ') || 'Selected Location';
 
   const sym = data?.settings?.currencySymbol || 'GH₵';
   const activationFee = data?.settings?.customerActivationFee || '5.00';
@@ -152,6 +219,17 @@ export function MarketplaceHomePage() {
   const handleContinueTrader = () => {
     if (user?.role === 'TRADER') navigate('/trader');
     else navigate('/login?mode=register-trader');
+  };
+
+  const handleSelectCategory = (catId: string) => {
+    if (catId === selectedCategory) {
+      setSelectedCategory('ALL');
+      setSelectedSubcategory('');
+    } else {
+      setSelectedCategory(catId);
+      setSelectedSubcategory('');
+      setTimeout(() => scrollToId('products'), 80);
+    }
   };
 
   return (
@@ -224,7 +302,7 @@ export function MarketplaceHomePage() {
         {/* Quiet scroll-down cue to reach Sponsor Ads, Live Market, Products & Traders */}
         <button
           type="button"
-          onClick={() => scrollToId('sponsors')}
+          onClick={() => scrollToId('discover')}
           className="absolute bottom-3 right-3 sm:bottom-5 sm:right-6 mb-safe z-20 inline-flex items-center gap-1.5 rounded-full bg-[#07193f]/85 border border-white/25 px-3.5 py-2 text-xs font-bold text-white hover:bg-[#07193f] transition-colors"
         >
           {user ? 'Explore Marketplace' : 'Browse Market'}
@@ -235,7 +313,89 @@ export function MarketplaceHomePage() {
       {/* ================================================================= */}
       {/* BELOW THE FOLD: REAL MARKETPLACE, SPONSORS, PRODUCTS & TRADERS    */}
       {/* ================================================================= */}
-      <main className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 space-y-12">
+      <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-12">
+        {/* =============================================================== */}
+        {/* GHANA LOCATION SELECTOR & GLOBAL MARKETPLACE SEARCH             */}
+        {/* =============================================================== */}
+        <section
+          id="discover"
+          className="scroll-mt-4 rounded-3xl bg-[#07193f] p-5 text-white shadow-md sm:p-7"
+        >
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-[#f5c418]">
+                Ghana Location-Based Marketplace
+              </p>
+              <h2 className="font-display text-2xl font-black tracking-tight sm:text-3xl">
+                Where are you shopping from?
+              </h2>
+              <p className="text-xs text-white/75 sm:text-sm">
+                Showing verified traders and products in{' '}
+                <strong className="font-bold text-[#f5c418]">{locationDisplayLabel}</strong>. Change anytime to browse any region.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setLocationModalOpen(true)}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#f5c418] px-4 py-3 text-xs font-extrabold text-[#07193f] transition hover:bg-amber-300"
+              >
+                <MapPin className="h-4 w-4" />
+                {shopLocation.scope === 'all' ? 'Choose Region / Town' : 'Change Location'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateLocation(
+                    shopLocation.scope === 'all'
+                      ? { ...shopLocation, scope: 'all' }
+                      : { regionId: null, regionName: null, cityId: null, cityName: null, scope: 'all' },
+                  )
+                }
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-3 text-xs font-bold transition ${
+                  shopLocation.scope === 'all'
+                    ? 'border-[#f5c418]/70 bg-white/15 text-white'
+                    : 'border-white/25 bg-white/5 text-white/85 hover:bg-white/15'
+                }`}
+              >
+                <Globe className="h-4 w-4 text-[#f5c418]" />
+                {shopLocation.scope === 'all' ? 'Browsing All Ghana' : 'Browse All Ghana'}
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#07193f]/45" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={`Search products, brands, or traders in ${locationDisplayLabel}...`}
+                className="w-full rounded-xl bg-white py-3 pl-11 pr-10 text-sm text-[#07193f] placeholder:text-[#07193f]/45 focus:outline-none focus:ring-2 focus:ring-[#f5c418]"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#07193f]/50 hover:text-[#07193f]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => scrollToId('categories')}
+              className="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap"
+            >
+              Browse {(data?.categories ?? []).length || 19} Categories
+            </button>
+          </div>
+        </section>
+
         {/* Live Sponsor Ad Spotlight (Real Head-Admin Managed Campaigns Only) */}
         <section id="sponsors" className="scroll-mt-20">
           {(data?.sponsorAds ?? []).length > 0 ? (
@@ -372,55 +532,283 @@ export function MarketplaceHomePage() {
           )}
         </section>
 
-        {/* Browse & Available Products */}
-        <section id="products" className="scroll-mt-20 space-y-6">
+        {/* =============================================================== */}
+        {/* DEDICATED LIVE NOW SECTION (Strictly Active Live Sessions Only) */}
+        {/* =============================================================== */}
+        <section id="live-now" className="scroll-mt-20 space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 pb-3">
+            <div>
+              <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#07193f]">
+                Live Now
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                Real-time trader broadcasts in {locationDisplayLabel} — join, ask questions, and order live
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-slate-500">
+              <strong className="font-mono text-[#dc2626] tabular-nums">{data?.liveSessions?.length ?? 0}</strong> active in view
+              {typeof data?.allLiveSessionsCount === 'number' && data.allLiveSessionsCount > (data?.liveSessions?.length ?? 0) && (
+                <>
+                  <span className="mx-1.5">·</span>
+                  <button
+                    type="button"
+                    onClick={() => updateLocation({ regionId: null, regionName: null, cityId: null, cityName: null, scope: 'all' })}
+                    className="font-bold text-[#07193f] underline"
+                  >
+                    {data.allLiveSessionsCount} across Ghana
+                  </button>
+                </>
+              )}
+            </span>
+          </div>
+
+          {(data?.liveSessions ?? []).length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white px-5 py-5 shadow-xs">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-[#07193f]">
+                  <Radio className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-[#07193f]">No traders are broadcasting live right now</p>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    When verified traders start a live market session, they appear here automatically with live video and group chat.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleContinueTrader}
+                className="rounded-xl bg-[#07193f] px-4 py-2 text-xs font-bold text-white hover:bg-[#102a63] transition-colors"
+              >
+                Go Live as a Trader
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {(data?.liveSessions ?? []).map((sess) => {
+                const traderLoc = [sess.trader?.cityName, sess.trader?.regionName].filter(Boolean).join(', ') || sess.trader?.areaName || 'Ghana';
+                return (
+                  <button
+                    key={sess.id}
+                    type="button"
+                    onClick={() => navigate(`/live/${sess.id}`)}
+                    className="group flex flex-col overflow-hidden rounded-2xl border border-[#dc2626]/25 bg-white text-left shadow-xs transition hover:-translate-y-0.5 hover:shadow-md"
+                  >
+                    <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#07193f]">
+                      <img
+                        src={sess.trader?.bannerUrl || sess.trader?.logoUrl || '/images/hero_live_market.jpg'}
+                        alt={sess.title}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = '/images/hero_live_market.jpg';
+                        }}
+                        className="h-full w-full object-cover opacity-90 transition duration-300 group-hover:scale-[1.03]"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#07193f]/80 via-transparent to-transparent" />
+                      <div className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg bg-[#dc2626] px-2.5 py-1 text-[11px] font-black uppercase tracking-wider text-white">
+                        <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                        Live
+                      </div>
+                      <div className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg bg-black/60 px-2 py-1 text-[11px] font-semibold text-white">
+                        <Users className="h-3 w-3" />
+                        {sess.viewerCount}
+                      </div>
+                      <div className="absolute bottom-3 left-3 right-3 text-white">
+                        <p className="truncate text-sm font-extrabold">{sess.title}</p>
+                        <p className="truncate text-[11px] text-white/80">
+                          {sess.trader?.businessName} · {traderLoc}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* =============================================================== */}
+        {/* IMAGE-BASED CATEGORY MARKETPLACE (All 19 DB Categories)         */}
+        {/* =============================================================== */}
+        <section id="categories" className="scroll-mt-20 space-y-5">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 pb-4">
+            <div>
+              <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#07193f]">
+                Shop by Category
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {(data?.categories ?? []).length} marketplace categories · Live product and trader counts for {locationDisplayLabel}
+              </p>
+            </div>
+            {selectedCategory !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('ALL');
+                  setSelectedSubcategory('');
+                }}
+                className="text-xs font-bold text-[#066e5e] hover:underline"
+              >
+                Show All Categories
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            {(data?.categories ?? []).map((cat) => {
+              const Icon = getCategoryIcon(cat.iconKey);
+              const isSelected = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => handleSelectCategory(cat.id)}
+                  className={`group flex flex-col overflow-hidden rounded-2xl border bg-white text-left transition duration-150 hover:-translate-y-0.5 hover:shadow-md ${
+                    isSelected
+                      ? 'border-[#07193f] ring-2 ring-[#f5c418]'
+                      : 'border-slate-200/80 hover:border-[#07193f]/30'
+                  }`}
+                >
+                  <div className="relative aspect-[4/3] w-full overflow-hidden">
+                    {cat.imageUrl ? (
+                      <img
+                        src={cat.imageUrl}
+                        alt={cat.name}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                        }}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
+                      />
+                    ) : (
+                      <div className={`flex h-full w-full flex-col items-center justify-center bg-gradient-to-br ${getCategoryTileClass(cat.iconKey)}`}>
+                        <Icon className="h-9 w-9 transition duration-300 group-hover:scale-110" strokeWidth={1.75} />
+                      </div>
+                    )}
+                    {isSelected && (
+                      <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-[#f5c418] text-[#07193f] shadow">
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-1 flex-col justify-between p-3">
+                    <h3 className="text-xs font-extrabold leading-snug text-[#07193f] line-clamp-2 sm:text-[13px]">
+                      {cat.name}
+                    </h3>
+                    <p className="mt-1.5 text-[11px] font-medium text-slate-500 tabular-nums">
+                      {cat.productCount ?? 0} {(cat.productCount ?? 0) === 1 ? 'item' : 'items'} · {cat.traderCount ?? 0} {(cat.traderCount ?? 0) === 1 ? 'shop' : 'shops'}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* =============================================================== */}
+        {/* PRODUCT DISCOVERY WITH SORTING & FILTERING                      */}
+        {/* =============================================================== */}
+        <section id="products" className="scroll-mt-20 space-y-5">
           <div className="flex flex-col gap-4 border-b border-slate-200/80 pb-5 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#07193f]">Available Products</h2>
-              <p className="mt-1 text-sm text-slate-500">Real inventory listed by approved shops across Ghana</p>
+              <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#07193f]">
+                {activeCategoryObj ? activeCategoryObj.name : 'Available Products'}
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {(data?.products ?? []).length} {(data?.products ?? []).length === 1 ? 'listing' : 'listings'} in {locationDisplayLabel}
+                {selectedSubcategory ? ` · ${selectedSubcategory}` : ''}
+              </p>
             </div>
-            <div className="relative w-full sm:w-72">
-              <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search products or shops..."
-                className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 py-2 text-sm text-[#07193f] placeholder:text-slate-400 focus:border-[#07193f] focus:outline-none"
-              />
-            </div>
-          </div>
 
-          {/* Interactive Category Filter Buttons */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setSelectedCategory('ALL')}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                selectedCategory === 'ALL'
-                  ? 'border-[#07193f] bg-[#07193f] text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Package className={`h-3.5 w-3.5 ${selectedCategory === 'ALL' ? 'text-[#f5c418]' : 'text-[#07193f]'}`} />
-              All Items
-            </button>
-            {(data?.categories ?? []).map((cat) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#07193f]/60" />
+                <select
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as typeof sort)}
+                  aria-label="Sort products"
+                  className="bg-transparent font-bold text-[#07193f] focus:outline-none"
+                >
+                  <option value="newest">Newest listings</option>
+                  <option value="price_asc">Lowest price</option>
+                  <option value="price_desc">Highest price</option>
+                  <option value="live">Live traders first</option>
+                  <option value="featured">Featured</option>
+                </select>
+              </div>
+              <select
+                value={listingType}
+                onChange={(e) => setListingType(e.target.value as typeof listingType)}
+                aria-label="Listing type filter"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#07193f] focus:outline-none"
+              >
+                <option value="ALL">Retail & Wholesale</option>
+                <option value="RETAIL">Retail only</option>
+                <option value="WHOLESALE">Wholesale only</option>
+              </select>
               <button
-                key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                  selectedCategory === cat.id
-                    ? 'border-[#07193f] bg-[#07193f] text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                type="button"
+                onClick={() => setAvailableOnly((v) => !v)}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                  availableOnly
+                    ? 'border-[#066e5e] bg-[#066e5e] text-white'
+                    : 'border-slate-200 bg-white text-[#07193f] hover:bg-slate-50'
                 }`}
               >
-                <CategoryIcon iconKey={cat.iconKey} />
-                {cat.name}
+                Available now
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setLiveOnly((v) => !v)}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                  liveOnly
+                    ? 'border-[#dc2626] bg-[#dc2626] text-white'
+                    : 'border-slate-200 bg-white text-[#07193f] hover:bg-slate-50'
+                }`}
+              >
+                Live traders
+              </button>
+            </div>
           </div>
 
-          {!data && loadError ? (
+          {/* Subcategory filter bar when a category is active */}
+          {activeCategoryObj && (activeCategoryObj.subcategories ?? []).length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedSubcategory('')}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                  !selectedSubcategory
+                    ? 'border-[#07193f] bg-[#07193f] text-white'
+                    : 'border-slate-200 bg-white text-[#07193f] hover:bg-slate-50'
+                }`}
+              >
+                All {activeCategoryObj.name}
+              </button>
+              {activeCategoryObj.subcategories.map((sub) => (
+                <button
+                  key={sub}
+                  type="button"
+                  onClick={() => setSelectedSubcategory(sub)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                    selectedSubcategory === sub
+                      ? 'border-[#07193f] bg-[#07193f] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {sub}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {loading && !data ? (
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-80 rounded-2xl bg-slate-200/70" />
+              ))}
+            </div>
+          ) : !data && loadError ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white px-6 py-12 text-center shadow-xs">
               <AlertCircle className="h-7 w-7 text-amber-600" />
               <p className="mt-3 text-sm font-semibold text-[#07193f]">{loadError}</p>
@@ -432,70 +820,114 @@ export function MarketplaceHomePage() {
                 Retry
               </button>
             </div>
-          ) : !data ? (
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-80 rounded-2xl bg-slate-200/70" />
-              ))}
-            </div>
-          ) : filteredProducts.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white px-6 py-16 text-center shadow-xs">
+          ) : (data?.products ?? []).length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white px-6 py-14 text-center shadow-xs">
               <Store className="h-8 w-8 text-[#07193f]/70" />
-              <h3 className="mt-4 font-display text-lg font-extrabold text-[#07193f]">No products listed yet</h3>
+              <h3 className="mt-4 font-display text-lg font-extrabold text-[#07193f]">
+                No matching products in {locationDisplayLabel}
+              </h3>
               <p className="mt-1.5 max-w-md text-sm text-slate-500">
-                Approved traders publish live inventory here once verified by the Head Admin. Own a shop? Submit your trader application today.
+                Try switching to All Ghana, clearing a filter, or register as a trader to list the first item in this location.
               </p>
-              <button
-                onClick={handleContinueTrader}
-                className="mt-6 rounded-xl bg-[#07193f] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#102a63] transition-colors"
-              >
-                Register as a Trader
-              </button>
+              <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                {shopLocation.scope !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => updateLocation({ regionId: null, regionName: null, cityId: null, cityName: null, scope: 'all' })}
+                    className="rounded-xl border border-[#07193f]/20 bg-white px-4 py-2.5 text-xs font-bold text-[#07193f] hover:bg-[#eef3fb]"
+                  >
+                    Search All Ghana
+                  </button>
+                )}
+                {(selectedCategory !== 'ALL' || searchInput || listingType !== 'ALL' || availableOnly || liveOnly) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory('ALL');
+                      setSelectedSubcategory('');
+                      setSearchInput('');
+                      setListingType('ALL');
+                      setAvailableOnly(false);
+                      setLiveOnly(false);
+                    }}
+                    className="rounded-xl border border-[#07193f]/20 bg-white px-4 py-2.5 text-xs font-bold text-[#07193f] hover:bg-[#eef3fb]"
+                  >
+                    Clear Filters
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleContinueTrader}
+                  className="rounded-xl bg-[#07193f] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#102a63] transition-colors"
+                >
+                  Register as a Trader
+                </button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredProducts.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => navigate(`/trader/${p.traderId}`)}
-                  className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white text-left transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-md"
-                >
-                  <div className="aspect-[4/3] w-full overflow-hidden bg-slate-100">
-                    {p.images?.[0] ? (
-                      <img
-                        src={p.images[0]}
-                        alt={p.name}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-[#eef3fb]">
-                        <Package className="h-10 w-10 text-[#07193f]/25" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex flex-1 flex-col justify-between p-5">
-                    <div>
-                      <p className="text-xs text-slate-500">
-                        {p.traderName} · {p.weightKg} kg
-                      </p>
-                      <h3 className="mt-1.5 text-base font-bold text-[#07193f] line-clamp-1">{p.name}</h3>
-                      {p.traderRestricted && (
-                        <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800">
-                          <AlertCircle className="h-3 w-3 shrink-0" />
-                          Seller Limited Availability
-                        </p>
+              {(data?.products ?? []).map((p) => {
+                const isLive = Boolean(p.traderIsLive || p.traderLive);
+                const locLabel = [p.cityName, p.regionName].filter(Boolean).join(', ') || p.areaName || '';
+                const typeText = p.listingType === 'WHOLESALE' ? 'Wholesale' : p.listingType === 'BOTH' ? 'Retail & Wholesale' : 'Retail';
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setSelectedProduct(p)}
+                    className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white text-left transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-md"
+                  >
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
+                      {p.images?.[0] ? (
+                        <img
+                          src={p.images[0]}
+                          alt={p.name}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = '/images/hero_live_market.jpg';
+                          }}
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-[#eef3fb]">
+                          <Package className="h-10 w-10 text-[#07193f]/25" />
+                        </div>
+                      )}
+                      {isLive && (
+                        <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg bg-[#dc2626] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white shadow">
+                          <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                          Live
+                        </span>
                       )}
                     </div>
-                    <div className="mt-4 flex items-baseline justify-between border-t border-slate-100 pt-3">
-                      <span className="font-mono text-base font-extrabold text-[#07193f] tabular-nums">
-                        {sym} {Number(p.price).toFixed(2)}
-                      </span>
-                      <span className="text-xs text-slate-500">per {p.unit}</span>
+                    <div className="flex flex-1 flex-col justify-between p-5">
+                      <div>
+                        <p className="text-[11px] font-semibold text-[#066e5e]">
+                          {typeText}
+                          {locLabel ? ` · ${locLabel}` : ''}
+                        </p>
+                        <h3 className="mt-1 text-base font-bold text-[#07193f] line-clamp-1">{p.name}</h3>
+                        <p className="mt-0.5 text-xs text-slate-500 line-clamp-1">
+                          {p.traderName || 'Verified shop'}
+                          {p.weightKg ? ` · ${p.weightKg} kg` : ''}
+                        </p>
+                        {p.traderRestricted && (
+                          <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800">
+                            <AlertCircle className="h-3 w-3 shrink-0" />
+                            Seller Limited Availability
+                          </p>
+                        )}
+                      </div>
+                      <div className="mt-4 flex items-baseline justify-between border-t border-slate-100 pt-3">
+                        <span className="font-mono text-base font-extrabold text-[#07193f] tabular-nums">
+                          {sym} {Number(p.price).toFixed(2)}
+                        </span>
+                        <span className="text-xs text-slate-500">per {p.unit}</span>
+                      </div>
                     </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>
@@ -505,74 +937,82 @@ export function MarketplaceHomePage() {
           <div className="flex items-end justify-between border-b border-slate-200/80 pb-4">
             <div>
               <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#07193f]">Verified Traders</h2>
-              <p className="mt-1 text-sm text-slate-500">Every shop is approved before listing or hosting live market rooms</p>
+              <p className="mt-1 text-sm text-slate-500">
+                Approved shops in {locationDisplayLabel}
+              </p>
             </div>
             <button onClick={handleContinueTrader} className="text-xs font-bold text-[#07193f] hover:underline whitespace-nowrap">
               Apply to sell
             </button>
           </div>
 
-          {filteredTraders.length === 0 ? (
+          {(data?.traders ?? []).length === 0 ? (
             <div className="mt-6 rounded-2xl border border-slate-200/80 bg-white px-6 py-12 text-center text-sm text-slate-500 shadow-xs">
-              No verified traders have opened their storefront yet. Once the Head Admin approves a trader application, their real shop will appear here.
+              No verified traders registered in {locationDisplayLabel} match your filters yet.
             </div>
           ) : (
             <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2">
-              {filteredTraders.map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => navigate(`/trader/${t.id}`)}
-                  className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 text-left hover:border-[#07193f]/30 transition-colors shadow-xs"
-                >
-                  <div className="flex items-center gap-4 min-w-0">
-                    {t.logoUrl ? (
-                      <img
-                        src={t.logoUrl}
-                        alt={t.businessName}
-                        referrerPolicy="no-referrer"
-                        className="h-14 w-14 rounded-full object-cover shrink-0 border border-slate-100"
-                      />
-                    ) : (
-                      <TraderMonogram name={t.businessName} />
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-xs text-slate-500">
-                        <span className="font-mono">{t.marketId}</span>
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        <span className={t.subscriptionState?.isRestricted ? 'text-amber-700 font-semibold' : ''}>
-                          {t.subscriptionState?.isRestricted
-                            ? 'Limited Availability'
-                            : t.isLive
-                              ? 'Live now'
-                              : t.isOnline
-                                ? 'Online'
-                                : 'Verified'}
-                        </span>
-                      </p>
-                      <h3 className="mt-0.5 truncate text-base font-bold text-[#07193f]">{t.businessName}</h3>
-                      {t.subscriptionState?.isRestricted && (
-                        <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-amber-800">
-                          <AlertCircle className="h-3 w-3 shrink-0" />
-                          {t.subscriptionState.customerFacingLabel || 'Subscription renewal pending'}
-                        </p>
+              {(data?.traders ?? []).map((t) => {
+                const locText = [t.cityName, t.regionName].filter(Boolean).join(', ') || t.areaName || '';
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => navigate(`/trader/${t.id}`)}
+                    className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 text-left hover:border-[#07193f]/30 transition-colors shadow-xs"
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      {t.logoUrl ? (
+                        <img
+                          src={t.logoUrl}
+                          alt={t.businessName}
+                          referrerPolicy="no-referrer"
+                          className="h-14 w-14 rounded-full object-cover shrink-0 border border-slate-100"
+                        />
+                      ) : (
+                        <TraderMonogram name={t.businessName} />
                       )}
-                      <div className="mt-1 flex items-center gap-3 text-xs text-slate-500">
-                        <span className="inline-flex items-center gap-1 tabular-nums">
-                          <Star className="h-3.5 w-3.5 fill-[#f5c418] text-[#f5c418]" />
-                          {Number(t.ratingAvg).toFixed(1)} ({t.completedSalesCount} sales)
-                        </span>
-                        {t.areaName && (
-                          <span className="inline-flex items-center gap-1 truncate">
-                            <MapPin className="h-3 w-3" />
-                            {t.areaName}
+                      <div className="min-w-0">
+                        <p className="text-xs text-slate-500">
+                          <span className="font-mono">{t.marketId}</span>
+                          <span className="mx-1.5" aria-hidden="true">·</span>
+                          <span className={t.isLive ? 'font-bold text-[#dc2626]' : t.subscriptionState?.isRestricted ? 'text-amber-700 font-semibold' : ''}>
+                            {t.subscriptionState?.isRestricted
+                              ? 'Limited Availability'
+                              : t.isLive
+                                ? 'Live now'
+                                : t.isOnline
+                                  ? 'Online'
+                                  : 'Verified'}
                           </span>
-                        )}
+                          {t.categoryName && (
+                            <>
+                              <span className="mx-1.5" aria-hidden="true">·</span>
+                              <span>{t.categoryName}</span>
+                            </>
+                          )}
+                        </p>
+                        <h3 className="mt-0.5 truncate text-base font-bold text-[#07193f]">{t.businessName}</h3>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Star className="h-3.5 w-3.5 fill-[#f5c418] text-[#f5c418]" />
+                            {Number(t.ratingAvg).toFixed(1)} ({t.completedSalesCount} sales)
+                          </span>
+                          {locText && (
+                            <span className="inline-flex items-center gap-1 truncate">
+                              <MapPin className="h-3 w-3" />
+                              {locText}
+                            </span>
+                          )}
+                          {typeof t.productCount === 'number' && (
+                            <span>{t.productCount} items</span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
-                </button>
-              ))}
+                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>
@@ -580,6 +1020,23 @@ export function MarketplaceHomePage() {
       </main>
 
       <DwadieTrustFooter />
+
+      <LocationSelectorModal
+        open={locationModalOpen}
+        onClose={() => setLocationModalOpen(false)}
+        value={shopLocation}
+        onSelect={(loc) => {
+          updateLocation(loc);
+          setTimeout(() => scrollToId('categories'), 100);
+        }}
+      />
+
+      <ProductDetailModal
+        product={selectedProduct}
+        currencySymbol={sym}
+        onClose={() => setSelectedProduct(null)}
+        isAuthenticated={Boolean(user)}
+      />
     </div>
   );
 }

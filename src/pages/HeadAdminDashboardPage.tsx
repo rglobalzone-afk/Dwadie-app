@@ -25,6 +25,7 @@ import {
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { AdminMarketplaceManager } from '../components/AdminMarketplaceManager.tsx';
 import type { FacilityRecord, LocationTree, PlatformSettings, SponsorAdRecord, TraderRecord } from '../types.ts';
 
 type AdminTab =
@@ -583,7 +584,7 @@ export function HeadAdminDashboardPage() {
     { id: 'SPONSORS', label: 'Sponsor Ads', icon: Radio },
     { id: 'TRANSACTIONS', label: 'Orders', icon: ShoppingCart },
     { id: 'TRADERS', label: 'Traders', icon: Store },
-    { id: 'LOCATIONS', label: 'Locations', icon: MapPin },
+    { id: 'LOCATIONS', label: 'Marketplace', icon: MapPin },
     { id: 'FACILITIES', label: 'Facilities', icon: Warehouse },
     { id: 'STAFF', label: 'Staff & URLs', icon: Users },
     { id: 'FLEET', label: 'Fleet Centre', icon: Truck },
@@ -1385,29 +1386,15 @@ export function HeadAdminDashboardPage() {
           )}
 
           {tab === 'LOCATIONS' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <form onSubmit={createCountry} className="lg:col-span-4 rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3 h-fit">
-                <h2 className="font-display text-base font-bold text-white">Add Country</h2>
-                <input required value={locCountryName} onChange={(e) => setLocCountryName(e.target.value)} placeholder="Country Name (e.g., Nigeria)" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
-                <input required maxLength={4} value={locCountryCode} onChange={(e) => setLocCountryCode(e.target.value)} placeholder="Code (e.g., NG)" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-mono text-white" />
-                <button type="submit" className="w-full rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white">Add Country</button>
-              </form>
-              <div className="lg:col-span-8 rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3">
-                <h2 className="font-display text-base font-bold text-white">Active Location Hierarchy</h2>
-                <p className="text-xs text-slate-400">
-                  Countries: {tree?.countries.length ?? 0} · Regions: {tree?.regions.length ?? 0} · Cities: {tree?.cities.length ?? 0} · Areas: {tree?.areas.length ?? 0}
-                </p>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {(tree?.areas ?? []).map((a) => (
-                    <div key={a.id} className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs">
-                      <span className="font-semibold text-white">{a.name}</span>
-                      <span className="mx-1.5 text-slate-600">·</span>
-                      <span className="font-mono text-slate-400">{a.serviceZone}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+            <AdminMarketplaceManager
+              tree={tree}
+              onRefreshLocations={async () => {
+                const loc = await fetch('/api/locations/tree').then((r) => (r.ok ? r.json() : null));
+                if (loc) setTree(loc as LocationTree);
+              }}
+              onNotice={setNotice}
+              onError={setError}
+            />
           )}
 
           {tab === 'FACILITIES' && (
