@@ -85,7 +85,9 @@ import {
   calculateDeliveryFee,
   calculateProratedSubscription,
   normalizeWhatsAppNumber,
-  getNovuStatus,
+  getWhatsAppOtpProviderStatus,
+  sendWhatsAppOtpViaMessageCentral,
+  verifyWhatsAppOtpViaMessageCentral,
   sendWhatsAppOtpViaNovu,
   type PaystackChannel,
 } from './src/server/providers.ts';
@@ -1776,11 +1778,11 @@ app.post('/api/auth/delete-account', requireAuth, async (req: AuthRequest, res) 
   }
 });
 
-// ── WhatsApp Number Activation via Novu ──────────────────────────────────────
+// ── WhatsApp Number Activation (Message Central primary, Novu fallback) ──────
 app.get('/api/auth/whatsapp/status', requireAuth, async (req: AuthRequest, res) => {
   try {
     const actor = req.actor!;
-    const novu = getNovuStatus();
+    const providerStatus = getWhatsAppOtpProviderStatus();
     const [u] = await db
       .select({
         whatsappNumber: users.whatsappNumber,
@@ -1795,8 +1797,15 @@ app.get('/api/auth/whatsapp/status', requireAuth, async (req: AuthRequest, res) 
       whatsappNumber: u?.whatsappNumber ?? null,
       whatsappVerified: Boolean(u?.whatsappVerified),
       whatsappVerifiedAt: u?.whatsappVerifiedAt ?? null,
-      novuConfigured: novu.configured,
-      workflowId: novu.workflowId,
+      provider: providerStatus.provider,
+      configured: providerStatus.configured,
+      messageCentralConfigured: providerStatus.messageCentralConfigured,
+      novuConfigured: providerStatus.novuConfigured,
+      senderConfigured: providerStatus.senderConfigured,
+      senderRegionHint: providerStatus.senderRegionHint,
+      supportedRecipients: providerStatus.supportedRecipients,
+      workflowId: providerStatus.workflowId,
+      missingEnv: providerStatus.missingEnv,
     });
   } catch (err) {
     handleRouteError(res, err, 'Could not load WhatsApp activation status.');
@@ -1807,37 +1816,44 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
   try {
     const actor = req.actor!;
     const schema = z.object({
-      whatsappNumber: z.string().min(8).max(30),
+      whatsappNumber: z.string().min(6).max(30),
+      countryCode: z.string().regex(/^\+?\d{1,3}$/).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Enter a valid WhatsApp phone number (e.g. 0241234567 or +233241234567).' });
+      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international WhatsApp phone number.' });
       return;
     }
 
-    const normalized = normalizeWhatsAppNumber(parsed.data.whatsappNumber);
+    const normalized = normalizeWhatsAppNumber(parsed.data.whatsappNumber, parsed.data.countryCode);
     if (!normalized) {
-      res.status(400).json({ error: 'Enter a valid WhatsApp phone number (e.g. 0241234567 or +233241234567).' });
-      return;
-    }
-
-    const novu = getNovuStatus();
-    if (!novu.configured) {
-      res.status(503).json({
-        error: 'Novu is not configured yet. Add NOVU_API_KEY (and optional NOVU_WORKFLOW_ID) in Settings → Secrets to deliver WhatsApp verification codes.',
-        novuConfigured: false,
+      res.status(400).json({
+        error: 'Enter a valid WhatsApp phone number (e.g. 0241234567, +233241234567, or an international +countrycode number).',
       });
       return;
     }
 
-    // 60-second cooldown between OTP requests per user
+    const providerStatus = getWhatsAppOtpProviderStatus();
+    if (!providerStatus.configured) {
+      res.status(503).json({
+        error: `Message Central WhatsApp OTP is not configured yet. Add ${providerStatus.missingEnv.join(' and ')} in Settings → Secrets to deliver verification codes to Ghanaian (+233) and international numbers.`,
+        configured: false,
+        provider: 'NONE',
+        novuConfigured: false,
+        messageCentralConfigured: false,
+        missingEnv: providerStatus.missingEnv,
+      });
+      return;
+    }
+
+    // 60-second cooldown between OTP requests per user across WhatsApp channels
     const [latest] = await db
       .select({ createdAt: verificationCodes.createdAt })
       .from(verificationCodes)
       .where(
         and(
           eq(verificationCodes.userId, actor.userId),
-          eq(verificationCodes.channel, 'WHATSAPP_NOVU'),
+          inArray(verificationCodes.channel, ['WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
         ),
       )
       .orderBy(desc(verificationCodes.createdAt))
@@ -1855,22 +1871,75 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
       }
     }
 
-    const otpCode = crypto.randomInt(100000, 1000000).toString();
-    const codeHash = await hashPassword(otpCode);
     const expiresInMinutes = 10;
     const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
 
-    // Invalidate any older unused codes for this user before storing the new one
+    // Invalidate any older unused WhatsApp OTP records for this user
     await db
       .update(verificationCodes)
       .set({ usedAt: new Date() })
       .where(
         and(
           eq(verificationCodes.userId, actor.userId),
-          eq(verificationCodes.channel, 'WHATSAPP_NOVU'),
+          inArray(verificationCodes.channel, ['WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
           isNull(verificationCodes.usedAt),
         ),
       );
+
+    if (providerStatus.provider === 'MESSAGE_CENTRAL') {
+      const delivery = await sendWhatsAppOtpViaMessageCentral({
+        whatsappNumber: normalized,
+        countryCode: parsed.data.countryCode,
+        otpLength: 6,
+      });
+
+      if (!delivery.sent || !delivery.verificationId) {
+        res.status(delivery.configured ? 502 : 503).json({
+          error: delivery.message || 'Could not send the WhatsApp verification code via Message Central.',
+          configured: delivery.configured,
+          provider: 'MESSAGE_CENTRAL',
+          messageCentralConfigured: delivery.configured,
+        });
+        return;
+      }
+
+      await db.insert(verificationCodes).values({
+        userId: actor.userId,
+        channel: 'WHATSAPP_MESSAGE_CENTRAL',
+        targetPhone: normalized,
+        targetEmail: actor.email,
+        codeHash: `mc:${delivery.verificationId}`,
+        expiresAt,
+      });
+
+      await logAuditEvent({
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: 'WHATSAPP_OTP_SENT_MESSAGE_CENTRAL',
+        entityType: 'USER',
+        entityId: actor.userId,
+        newValue: {
+          whatsappNumber: normalized,
+          provider: 'MESSAGE_CENTRAL',
+          recipientCountryCode: delivery.recipientCountryCode,
+        },
+      });
+
+      res.json({
+        ok: true,
+        provider: 'MESSAGE_CENTRAL',
+        whatsappNumber: normalized,
+        expiresInMinutes,
+        retryAfterSeconds: 60,
+        message: `A 6-digit verification code has been sent via WhatsApp to ${normalized}.`,
+      });
+      return;
+    }
+
+    // Fallback: Novu WhatsApp OTP
+    const otpCode = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = await hashPassword(otpCode);
 
     const [created] = await db
       .insert(verificationCodes)
@@ -1899,7 +1968,9 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
         .set({ usedAt: new Date() })
         .where(eq(verificationCodes.id, created.id));
       res.status(delivery.configured ? 502 : 503).json({
-        error: delivery.message || 'Could not send the verification code via Novu.',
+        error: delivery.message || 'Could not send the verification code via WhatsApp.',
+        configured: delivery.configured,
+        provider: 'NOVU',
         novuConfigured: delivery.configured,
       });
       return;
@@ -1917,10 +1988,11 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
 
     res.json({
       ok: true,
+      provider: 'NOVU',
       whatsappNumber: normalized,
       expiresInMinutes,
       retryAfterSeconds: 60,
-      message: `A 6-digit verification code has been sent via Novu to ${normalized}.`,
+      message: `A 6-digit verification code has been sent via WhatsApp to ${normalized}.`,
     });
   } catch (err) {
     handleRouteError(res, err, 'Could not send WhatsApp verification code.');
@@ -1946,7 +2018,7 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
         .where(
           and(
             eq(verificationCodes.userId, actor.userId),
-            eq(verificationCodes.channel, 'WHATSAPP_NOVU'),
+            inArray(verificationCodes.channel, ['WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
             isNull(verificationCodes.usedAt),
             gt(verificationCodes.expiresAt, new Date()),
           ),
@@ -1967,21 +2039,60 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
         return { ok: false as const, status: 429, error: 'Too many incorrect attempts. Request a new code.' };
       }
 
-      const matched = await verifyPassword(parsed.data.code, record.codeHash);
+      const isMessageCentral = record.channel === 'WHATSAPP_MESSAGE_CENTRAL' || record.codeHash.startsWith('mc:');
+      let matched = false;
+      let providerErrorMsg: string | undefined;
+      let invalidateNow = false;
+
+      if (isMessageCentral) {
+        const verificationId = record.codeHash.replace(/^mc:/, '');
+        const check = await verifyWhatsAppOtpViaMessageCentral({
+          verificationId,
+          code: parsed.data.code,
+        });
+        matched = check.verified;
+        if (!check.verified) {
+          providerErrorMsg = check.message;
+          if (check.reason === 'EXPIRED' || check.reason === 'ALREADY_USED') {
+            invalidateNow = true;
+          }
+          if (check.reason === 'PROVIDER_ERROR') {
+            return {
+              ok: false as const,
+              status: 502,
+              error: check.message || 'Unable to reach Message Central to verify your code right now.',
+            };
+          }
+        }
+      } else {
+        matched = await verifyPassword(parsed.data.code, record.codeHash);
+      }
+
       if (!matched) {
         const nextAttempts = record.attempts + 1;
+        const shouldClose = invalidateNow || nextAttempts >= 5;
         await tx
           .update(verificationCodes)
           .set({
             attempts: nextAttempts,
-            ...(nextAttempts >= 5 ? { usedAt: new Date() } : {}),
+            ...(shouldClose ? { usedAt: new Date() } : {}),
           })
           .where(eq(verificationCodes.id, record.id));
+        if (invalidateNow) {
+          return {
+            ok: false as const,
+            status: 400,
+            error: providerErrorMsg || 'Verification code has expired. Request a new code.',
+          };
+        }
         const left = Math.max(0, 5 - nextAttempts);
         return {
           ok: false as const,
-          status: 400,
-          error: left > 0 ? `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} remaining.` : 'Too many incorrect attempts. Request a new code.',
+          status: nextAttempts >= 5 ? 429 : 400,
+          error:
+            left > 0
+              ? `${providerErrorMsg || 'Incorrect code.'} ${left} attempt${left === 1 ? '' : 's'} remaining.`
+              : 'Too many incorrect attempts. Request a new code.',
         };
       }
 
@@ -2001,7 +2112,12 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
         })
         .where(eq(users.id, actor.userId));
 
-      return { ok: true as const, whatsappNumber: record.targetPhone, verifiedAt: now.toISOString() };
+      return {
+        ok: true as const,
+        whatsappNumber: record.targetPhone,
+        verifiedAt: now.toISOString(),
+        provider: isMessageCentral ? 'MESSAGE_CENTRAL' : 'NOVU',
+      };
     });
 
     if (!result.ok) {
@@ -2016,11 +2132,12 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
       action: 'WHATSAPP_VERIFIED',
       entityType: 'USER',
       entityId: actor.userId,
-      newValue: { whatsappNumber: result.whatsappNumber, provider: 'NOVU' },
+      newValue: { whatsappNumber: result.whatsappNumber, provider: result.provider },
     });
 
     res.json({
       verified: true,
+      provider: result.provider,
       whatsappNumber: result.whatsappNumber,
       whatsappVerifiedAt: result.verifiedAt,
     });

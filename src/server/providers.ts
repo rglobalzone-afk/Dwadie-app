@@ -580,24 +580,487 @@ export function calculateProratedSubscription(monthlyPrice: number, startDate: D
   };
 }
 
-// ── Novu WhatsApp OTP Verification Provider ──────────────────────────────────
-export function normalizeWhatsAppNumber(raw: string): string | null {
-  const cleaned = raw.trim().replace(/[\s\-()]/g, '');
+// ── WhatsApp OTP Providers (Message Central primary, Novu fallback) ───────────
+// ITU-T E.164 calling code prefixes sorted longest-first for reliable splitting.
+// Never restricts customer recipients to the sender's country (+971 UAE).
+const E164_CALLING_CODES: readonly string[] = [
+  // 3-digit codes
+  '211', '212', '213', '216', '218', '220', '221', '222', '223', '224', '225', '226', '227', '228', '229',
+  '230', '231', '232', '233', '234', '235', '236', '237', '238', '239', '240', '241', '242', '243', '244',
+  '245', '246', '247', '248', '249', '250', '251', '252', '253', '254', '255', '256', '257', '258', '260',
+  '261', '262', '263', '264', '265', '266', '267', '268', '269', '290', '291', '297', '298', '299',
+  '350', '351', '352', '353', '354', '355', '356', '357', '358', '359', '370', '371', '372', '373', '374',
+  '375', '376', '377', '378', '380', '381', '382', '383', '385', '386', '387', '389', '420', '421', '423',
+  '500', '501', '502', '503', '504', '505', '506', '507', '508', '509', '590', '591', '592', '593', '594',
+  '595', '596', '597', '598', '599', '670', '672', '673', '674', '675', '676', '677', '678', '679', '680',
+  '681', '682', '683', '685', '686', '687', '688', '689', '690', '691', '692', '850', '852', '853', '855',
+  '856', '880', '886', '960', '961', '962', '963', '964', '965', '966', '967', '968', '970', '971', '972',
+  '973', '974', '975', '976', '977', '992', '993', '994', '995', '996', '998',
+  // 2-digit codes
+  '20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44', '45', '46', '47', '48', '49',
+  '51', '52', '53', '54', '55', '56', '57', '58', '60', '61', '62', '63', '64', '65', '66', '81', '82', '84',
+  '86', '90', '91', '92', '93', '94', '95', '98',
+  // 1-digit codes
+  '1', '7',
+];
+
+const MC_VERIFICATION_ID_RE = /^[A-Za-z0-9_-]{4,128}$/;
+
+export function normalizeWhatsAppNumber(raw: string, selectedCountryCode?: string): string | null {
+  let cleaned = raw.trim().replace(/[\s\-().]/g, '');
   if (!cleaned) return null;
 
-  // Accept Ghanaian local format: 0XXXXXXXXX -> +233XXXXXXXXX
+  // Convert international 00 prefix to +
+  if (cleaned.startsWith('00')) {
+    cleaned = `+${cleaned.slice(2)}`;
+  }
+
+  // If user already supplied full E.164 international format (+...), validate directly
+  if (cleaned.startsWith('+')) {
+    return /^\+[1-9]\d{7,14}$/.test(cleaned) ? cleaned : null;
+  }
+
+  // If an explicit country code was chosen (e.g. '233' Ghana, '44' UK, '234' Nigeria, '1' US, '971' UAE)
+  const ccDigits = (selectedCountryCode || '').trim().replace(/\D/g, '');
+  if (/^[1-9]\d{0,2}$/.test(ccDigits) && /^\d+$/.test(cleaned)) {
+    // User already typed country code without '+'
+    if (cleaned.startsWith(ccDigits) && cleaned.length >= ccDigits.length + 6 && cleaned.length <= 15) {
+      return `+${cleaned}`;
+    }
+    // Strip a single trunk leading '0' (e.g. Ghana 024..., Nigeria 080..., UK 07..., UAE 050...)
+    const national = cleaned.startsWith('0') ? cleaned.slice(1) : cleaned;
+    const candidate = `+${ccDigits}${national}`;
+    if (/^\+[1-9]\d{7,14}$/.test(candidate)) {
+      return candidate;
+    }
+    return null;
+  }
+
+  // Default Ghanaian local format: 0XXXXXXXXX -> +233XXXXXXXXX
   if (/^0\d{9}$/.test(cleaned)) {
     return `+233${cleaned.slice(1)}`;
   }
-  // Accept Ghanaian format without plus: 233XXXXXXXXX -> +233XXXXXXXXX
+  // Ghanaian format without plus: 233XXXXXXXXX -> +233XXXXXXXXX
   if (/^233\d{9}$/.test(cleaned)) {
     return `+${cleaned}`;
   }
-  // Accept strict E.164 international format: + followed by 8–15 digits
-  if (/^\+[1-9]\d{7,14}$/.test(cleaned)) {
-    return cleaned;
+  // Any known international format entered without leading '+' (10–15 digits)
+  if (/^[1-9]\d{9,14}$/.test(cleaned)) {
+    const split = splitE164ForMessageCentral(`+${cleaned}`);
+    if (split) return `+${cleaned}`;
   }
   return null;
+}
+
+export function splitE164ForMessageCentral(
+  e164: string,
+  hintCountryCode?: string,
+): { countryCode: string; mobileNumber: string } | null {
+  const normalized = e164.trim();
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) return null;
+  const digits = normalized.slice(1);
+
+  const hintDigits = (hintCountryCode || '').trim().replace(/\D/g, '');
+  if (/^[1-9]\d{0,2}$/.test(hintDigits) && digits.startsWith(hintDigits)) {
+    const mobileNumber = digits.slice(hintDigits.length);
+    if (mobileNumber.length >= 5 && mobileNumber.length <= 13) {
+      return { countryCode: hintDigits, mobileNumber };
+    }
+  }
+
+  for (const prefix of E164_CALLING_CODES) {
+    if (digits.startsWith(prefix)) {
+      const mobileNumber = digits.slice(prefix.length);
+      if (mobileNumber.length >= 5 && mobileNumber.length <= 13) {
+        return { countryCode: prefix, mobileNumber };
+      }
+    }
+  }
+  return null;
+}
+
+function getSafeMessageCentralBaseUrl(): string {
+  const defaultUrl = 'https://cpaas.messagecentral.com';
+  const raw = (process.env['MESSAGE_CENTRAL_API_URL'] || defaultUrl).trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return defaultUrl;
+    const host = parsed.hostname.toLowerCase();
+    const isAllowed = host === 'cpaas.messagecentral.com' || host.endsWith('.messagecentral.com');
+    if (!isAllowed) return defaultUrl;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return defaultUrl;
+  }
+}
+
+function getSenderRegionHint(senderCountry: string, senderNumber: string): string | null {
+  const cleanCountry = senderCountry.replace(/\D/g, '');
+  const cleanNum = senderNumber.trim();
+  if (cleanCountry === '971' || cleanNum.startsWith('+971')) return 'UAE (+971)';
+  if (cleanCountry === '233' || cleanNum.startsWith('+233')) return 'Ghana (+233)';
+  if (cleanCountry) return `Country +${cleanCountry}`;
+  return cleanNum ? 'Configured' : null;
+}
+
+export function getMessageCentralStatus() {
+  const customerId = (process.env['MESSAGE_CENTRAL_CUSTOMER_ID'] || '').trim();
+  const authToken = (process.env['MESSAGE_CENTRAL_AUTH_TOKEN'] || '').trim();
+  const key = (process.env['MESSAGE_CENTRAL_KEY'] || '').trim();
+  const senderCountry = (process.env['MESSAGE_CENTRAL_SENDER_COUNTRY'] || '971').trim().replace(/\D/g, '') || '971';
+  const senderNumber = (process.env['MESSAGE_CENTRAL_SENDER_NUMBER'] || '').trim();
+  const senderId = (process.env['MESSAGE_CENTRAL_SENDER_ID'] || '').trim();
+  const email = (process.env['MESSAGE_CENTRAL_EMAIL'] || '').trim();
+  const apiUrl = getSafeMessageCentralBaseUrl();
+
+  const missingEnv: string[] = [];
+  if (!authToken) {
+    if (!customerId) missingEnv.push('MESSAGE_CENTRAL_CUSTOMER_ID');
+    if (!key) missingEnv.push('MESSAGE_CENTRAL_KEY');
+  }
+
+  const configured = Boolean(authToken || (customerId && key));
+  return {
+    provider: 'MESSAGE_CENTRAL' as const,
+    configured,
+    apiUrl,
+    senderConfigured: Boolean(senderNumber || senderId || configured),
+    senderRegionHint: getSenderRegionHint(senderCountry, senderNumber),
+    hasSenderCountry: Boolean(senderCountry),
+    hasEmail: Boolean(email),
+    usesStaticToken: Boolean(authToken),
+    missingEnv,
+  };
+}
+
+let mcTokenCache: { token: string; expiresAt: number } | null = null;
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 12_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getMessageCentralAuthToken(forceRefresh = false): Promise<{ token: string | null; error?: string }> {
+  const staticToken = (process.env['MESSAGE_CENTRAL_AUTH_TOKEN'] || '').trim();
+  if (staticToken) {
+    return { token: staticToken };
+  }
+
+  if (!forceRefresh && mcTokenCache && mcTokenCache.expiresAt > Date.now()) {
+    return { token: mcTokenCache.token };
+  }
+
+  const customerId = (process.env['MESSAGE_CENTRAL_CUSTOMER_ID'] || '').trim();
+  const key = (process.env['MESSAGE_CENTRAL_KEY'] || '').trim();
+  const email = (process.env['MESSAGE_CENTRAL_EMAIL'] || '').trim();
+  const senderCountry = (process.env['MESSAGE_CENTRAL_SENDER_COUNTRY'] || '971').trim().replace(/\D/g, '') || '971';
+
+  if (!customerId || !key) {
+    return { token: null, error: 'Message Central credentials are not configured.' };
+  }
+
+  const baseUrl = getSafeMessageCentralBaseUrl();
+  const params = new URLSearchParams({
+    customerId,
+    key,
+    scope: 'NEW',
+  });
+  if (senderCountry && /^\d{1,3}$/.test(senderCountry)) {
+    params.set('country', senderCountry);
+  }
+  if (email) {
+    params.set('email', email);
+  }
+
+  try {
+    const res = await fetchWithTimeout(`${baseUrl}/auth/v1/authentication/token?${params.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!res.ok) {
+      console.error(`Message Central token request failed with HTTP ${res.status}`);
+      return {
+        token: null,
+        error: 'Could not authenticate with Message Central. Verify MESSAGE_CENTRAL_CUSTOMER_ID and MESSAGE_CENTRAL_KEY (Base64 encoded).',
+      };
+    }
+
+    const body = (await res.json().catch(() => ({}))) as { token?: string; status?: number };
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
+    if (!token) {
+      console.error('Message Central token response did not include a token.');
+      return {
+        token: null,
+        error: 'Message Central did not return an authentication token. Confirm your account credentials.',
+      };
+    }
+
+    mcTokenCache = {
+      token,
+      expiresAt: Date.now() + 30 * 60 * 1000,
+    };
+    return { token };
+  } catch (err) {
+    console.error('Message Central token request error:', err instanceof Error ? err.message : String(err));
+    return { token: null, error: 'Unable to reach Message Central authentication service right now.' };
+  }
+}
+
+export async function sendWhatsAppOtpViaMessageCentral(params: {
+  whatsappNumber: string;
+  countryCode?: string;
+  otpLength?: number;
+}): Promise<{
+  configured: boolean;
+  sent: boolean;
+  verificationId?: string;
+  recipientCountryCode?: string;
+  message?: string;
+}> {
+  const status = getMessageCentralStatus();
+  if (!status.configured) {
+    return {
+      configured: false,
+      sent: false,
+      message: `WhatsApp OTP delivery via Message Central is not configured yet. Add ${status.missingEnv.join(' and ')} in Settings → Secrets.`,
+    };
+  }
+
+  const split = splitE164ForMessageCentral(params.whatsappNumber, params.countryCode);
+  if (!split) {
+    return {
+      configured: true,
+      sent: false,
+      message: 'Enter a valid Ghanaian (+233) or international WhatsApp phone number.',
+    };
+  }
+
+  const otpLength = Math.min(8, Math.max(4, params.otpLength ?? 6));
+  const senderId = (process.env['MESSAGE_CENTRAL_SENDER_ID'] || '').trim();
+  const baseUrl = status.apiUrl;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const auth = await getMessageCentralAuthToken(attempt > 0);
+    if (!auth.token) {
+      return { configured: true, sent: false, message: auth.error };
+    }
+
+    const query = new URLSearchParams({
+      countryCode: split.countryCode,
+      flowType: 'WHATSAPP',
+      mobileNumber: split.mobileNumber,
+      otpLength: String(otpLength),
+    });
+    if (senderId) {
+      query.set('senderId', senderId);
+    }
+
+    try {
+      const response = await fetchWithTimeout(`${baseUrl}/verification/v3/send?${query.toString()}`, {
+        method: 'POST',
+        headers: {
+          authToken: auth.token,
+          Accept: 'application/json',
+        },
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        responseCode?: number | string;
+        message?: string;
+        data?: {
+          verificationId?: string | number;
+          responseCode?: string | number;
+          errorMessage?: string | null;
+        };
+      };
+
+      // Retry once with a refreshed token if token expired (only when not using a static token)
+      if ((response.status === 401 || String(body.responseCode) === '800') && attempt === 0 && !status.usesStaticToken) {
+        mcTokenCache = null;
+        continue;
+      }
+
+      const rawId = body.data?.verificationId != null ? String(body.data.verificationId).trim() : '';
+      const mcCode = String(body.data?.responseCode ?? body.responseCode ?? response.status);
+      if (!response.ok || (mcCode !== '200' && mcCode !== '201') || !MC_VERIFICATION_ID_RE.test(rawId)) {
+        const providerMsg = typeof body.data?.errorMessage === 'string' && body.data.errorMessage.trim()
+          ? body.data.errorMessage.trim()
+          : typeof body.message === 'string' && body.message.trim()
+            ? body.message.trim()
+            : '';
+        console.error(`Message Central send failed (HTTP ${response.status}, code ${mcCode}) for country +${split.countryCode}`);
+        const isRouteIssue = /country|route|template|sender|whatsapp|unsupported|disabled/i.test(providerMsg);
+        return {
+          configured: true,
+          sent: false,
+          recipientCountryCode: split.countryCode,
+          message: isRouteIssue
+            ? `Message Central could not send WhatsApp OTP to +${split.countryCode} numbers yet. Confirm your approved WhatsApp sender and +${split.countryCode} destination routing in Message Central.`
+            : 'Could not deliver the WhatsApp verification code right now. Please try again shortly or verify your Message Central WhatsApp setup.',
+        };
+      }
+
+      return {
+        configured: true,
+        sent: true,
+        verificationId: rawId,
+        recipientCountryCode: split.countryCode,
+      };
+    } catch (err) {
+      console.error('Message Central send request error:', err instanceof Error ? err.message : String(err));
+      return {
+        configured: true,
+        sent: false,
+        message: 'Unable to reach Message Central right now. Please try again shortly.',
+      };
+    }
+  }
+
+  return {
+    configured: true,
+    sent: false,
+    message: 'Could not authenticate with Message Central right now.',
+  };
+}
+
+export async function verifyWhatsAppOtpViaMessageCentral(params: {
+  verificationId: string;
+  code: string;
+}): Promise<{
+  verified: boolean;
+  reason?: 'WRONG_CODE' | 'EXPIRED' | 'ALREADY_USED' | 'PROVIDER_ERROR';
+  message?: string;
+}> {
+  if (!MC_VERIFICATION_ID_RE.test(params.verificationId) || !/^\d{4,8}$/.test(params.code)) {
+    return { verified: false, reason: 'WRONG_CODE', message: 'Invalid verification code format.' };
+  }
+
+  const status = getMessageCentralStatus();
+  if (!status.configured) {
+    return {
+      verified: false,
+      reason: 'PROVIDER_ERROR',
+      message: 'Message Central is not configured on the server.',
+    };
+  }
+
+  const baseUrl = status.apiUrl;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const auth = await getMessageCentralAuthToken(attempt > 0);
+    if (!auth.token) {
+      return { verified: false, reason: 'PROVIDER_ERROR', message: auth.error || 'Could not authenticate with Message Central.' };
+    }
+
+    const query = new URLSearchParams({
+      verificationId: params.verificationId,
+      code: params.code,
+    });
+
+    try {
+      const response = await fetchWithTimeout(`${baseUrl}/verification/v3/validateOtp?${query.toString()}`, {
+        method: 'GET',
+        headers: {
+          authToken: auth.token,
+          Accept: 'application/json',
+        },
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        responseCode?: number | string;
+        message?: string;
+        data?: {
+          responseCode?: string | number;
+          verificationStatus?: string;
+          errorMessage?: string | null;
+        };
+      };
+
+      if ((response.status === 401 || String(body.responseCode) === '800') && attempt === 0 && !status.usesStaticToken) {
+        mcTokenCache = null;
+        continue;
+      }
+
+      const mcCode = String(body.data?.responseCode ?? body.responseCode ?? response.status);
+      const verStatus = String(body.data?.verificationStatus || '').toUpperCase();
+
+      if (response.ok && (verStatus === 'VERIFICATION_COMPLETED' || (!verStatus && mcCode === '200'))) {
+        return { verified: true };
+      }
+      if (mcCode === '702' || verStatus.includes('WRONG')) {
+        return { verified: false, reason: 'WRONG_CODE', message: 'Incorrect verification code.' };
+      }
+      if (mcCode === '705' || verStatus.includes('EXPIRED')) {
+        return { verified: false, reason: 'EXPIRED', message: 'Verification code has expired. Request a new code.' };
+      }
+      if (mcCode === '703' || verStatus.includes('ALREADY_VERIFIED')) {
+        return { verified: false, reason: 'ALREADY_USED', message: 'This verification code has already been used. Request a new code.' };
+      }
+
+      console.error(`Message Central validateOtp failed (HTTP ${response.status}, code ${mcCode}, status ${verStatus || 'none'})`);
+      return {
+        verified: false,
+        reason: 'WRONG_CODE',
+        message: 'Could not verify that code. Check the 6 digits or request a new code.',
+      };
+    } catch (err) {
+      console.error('Message Central validateOtp error:', err instanceof Error ? err.message : String(err));
+      return {
+        verified: false,
+        reason: 'PROVIDER_ERROR',
+        message: 'Unable to reach Message Central to verify your code. Please try again.',
+      };
+    }
+  }
+
+  return { verified: false, reason: 'PROVIDER_ERROR', message: 'Could not verify code with Message Central right now.' };
+}
+
+export function getWhatsAppOtpProviderStatus() {
+  const mc = getMessageCentralStatus();
+  const novu = getNovuStatus();
+  if (mc.configured) {
+    return {
+      provider: 'MESSAGE_CENTRAL' as const,
+      configured: true,
+      novuConfigured: novu.configured,
+      messageCentralConfigured: true,
+      senderConfigured: mc.senderConfigured,
+      senderRegionHint: mc.senderRegionHint,
+      supportedRecipients: 'Ghana (+233) & international numbers',
+      workflowId: novu.workflowId,
+      missingEnv: [] as string[],
+    };
+  }
+  if (novu.configured) {
+    return {
+      provider: 'NOVU' as const,
+      configured: true,
+      novuConfigured: true,
+      messageCentralConfigured: false,
+      senderConfigured: true,
+      senderRegionHint: null,
+      supportedRecipients: 'Ghana (+233) & international numbers',
+      workflowId: novu.workflowId,
+      missingEnv: [] as string[],
+    };
+  }
+  return {
+    provider: 'NONE' as const,
+    configured: false,
+    novuConfigured: false,
+    messageCentralConfigured: false,
+    senderConfigured: Boolean(process.env['MESSAGE_CENTRAL_SENDER_NUMBER']?.trim() || process.env['MESSAGE_CENTRAL_SENDER_ID']?.trim()),
+    senderRegionHint: mc.senderRegionHint,
+    supportedRecipients: 'Ghana (+233) & international numbers',
+    workflowId: novu.workflowId,
+    missingEnv: mc.missingEnv,
+  };
 }
 
 function getSafeNovuBaseUrl(): string {

@@ -352,6 +352,7 @@ export function MarketplaceLoginPage() {
                         className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
                       />
                     </div>
+                    <p className="mt-1 text-[11px] text-slate-500">Ghana (+233) &amp; international numbers accepted</p>
                   </div>
                 </div>
 

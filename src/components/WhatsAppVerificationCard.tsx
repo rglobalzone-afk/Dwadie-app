@@ -7,12 +7,37 @@ interface WhatsAppStatusPayload {
   whatsappNumber: string | null;
   whatsappVerified: boolean;
   whatsappVerifiedAt: string | null;
+  provider?: 'MESSAGE_CENTRAL' | 'NOVU' | 'NONE';
+  configured?: boolean;
+  messageCentralConfigured?: boolean;
   novuConfigured: boolean;
+  senderConfigured?: boolean;
+  senderRegionHint?: string | null;
+  supportedRecipients?: string;
   workflowId: string;
+  missingEnv?: string[];
 }
+
+const COUNTRY_OPTIONS = [
+  { code: '233', label: 'GH +233', name: 'Ghana', placeholder: '24 123 4567' },
+  { code: '234', label: 'NG +234', name: 'Nigeria', placeholder: '803 123 4567' },
+  { code: '44', label: 'UK +44', name: 'United Kingdom', placeholder: '7700 900123' },
+  { code: '1', label: 'US +1', name: 'USA / Canada', placeholder: '202 555 0123' },
+  { code: '27', label: 'ZA +27', name: 'South Africa', placeholder: '82 123 4567' },
+  { code: '254', label: 'KE +254', name: 'Kenya', placeholder: '712 345678' },
+  { code: '225', label: 'CI +225', name: "Côte d'Ivoire", placeholder: '07 12 34 56 78' },
+  { code: '228', label: 'TG +228', name: 'Togo', placeholder: '90 12 34 56' },
+  { code: '971', label: 'AE +971', name: 'UAE', placeholder: '50 123 4567' },
+  { code: '49', label: 'DE +49', name: 'Germany', placeholder: '151 23456789' },
+  { code: '33', label: 'FR +33', name: 'France', placeholder: '6 12 34 56 78' },
+  { code: '31', label: 'NL +31', name: 'Netherlands', placeholder: '6 12345678' },
+  { code: '91', label: 'IN +91', name: 'India', placeholder: '98765 43210' },
+  { code: 'OTHER', label: 'Other (+)', name: 'International', placeholder: '+countrycode...' },
+] as const;
 
 export function WhatsAppVerificationCard() {
   const { user, refreshAuth } = useAuth();
+  const [countryCode, setCountryCode] = useState<string>('233');
   const [phone, setPhone] = useState(user?.whatsappNumber || user?.phone || '');
   const [code, setCode] = useState('');
   const [status, setStatus] = useState<WhatsAppStatusPayload | null>(null);
@@ -51,32 +76,62 @@ export function WhatsAppVerificationCard() {
 
   const isVerified = Boolean(status?.whatsappVerified ?? user?.whatsappVerified);
   const verifiedNumber = status?.whatsappNumber || user?.whatsappNumber || null;
+  const isProviderConfigured = Boolean(
+    status?.configured ?? (status?.messageCentralConfigured || status?.novuConfigured),
+  );
+  const selectedCountry = COUNTRY_OPTIONS.find((c) => c.code === countryCode) || COUNTRY_OPTIONS[0];
+  const activeProviderLabel =
+    status?.provider === 'NOVU' ? 'Novu' : 'Message Central';
+  const missingEnvList =
+    status?.missingEnv && status.missingEnv.length > 0
+      ? status.missingEnv
+      : ['MESSAGE_CENTRAL_CUSTOMER_ID', 'MESSAGE_CENTRAL_KEY'];
 
   const handleSendCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setMessage('');
-    if (!phone.trim()) {
+    const trimmedPhone = phone.trim();
+    if (!trimmedPhone) {
       setError('Enter your WhatsApp phone number first.');
       return;
+    }
+
+    const payload: { whatsappNumber: string; countryCode?: string } = {
+      whatsappNumber: trimmedPhone,
+    };
+    if (countryCode !== 'OTHER' && !trimmedPhone.startsWith('+') && !trimmedPhone.startsWith('00')) {
+      payload.countryCode = countryCode;
     }
 
     setSending(true);
     try {
       const res = await apiFetch('/api/auth/whatsapp/send-code', {
         method: 'POST',
-        body: JSON.stringify({ whatsappNumber: phone.trim() }),
+        body: JSON.stringify(payload),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         message?: string;
         whatsappNumber?: string;
         retryAfterSeconds?: number;
+        configured?: boolean;
         novuConfigured?: boolean;
+        messageCentralConfigured?: boolean;
       };
       if (!res.ok) {
-        if (data.novuConfigured === false) {
-          setStatus((prev) => (prev ? { ...prev, novuConfigured: false } : prev));
+        if (data.configured === false || (data.messageCentralConfigured === false && data.novuConfigured === false)) {
+          setStatus((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  configured: false,
+                  messageCentralConfigured: false,
+                  novuConfigured: false,
+                  provider: 'NONE',
+                }
+              : prev,
+          );
         }
         if (data.retryAfterSeconds) {
           setCooldown(data.retryAfterSeconds);
@@ -85,7 +140,7 @@ export function WhatsAppVerificationCard() {
         return;
       }
 
-      setCodeSentTo(data.whatsappNumber || phone.trim());
+      setCodeSentTo(data.whatsappNumber || trimmedPhone);
       setShowCodeInput(true);
       setCooldown(data.retryAfterSeconds ?? 60);
       setMessage(data.message || 'Verification code sent via WhatsApp.');
@@ -113,6 +168,7 @@ export function WhatsAppVerificationCard() {
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         verified?: boolean;
+        provider?: 'MESSAGE_CENTRAL' | 'NOVU';
         whatsappNumber?: string;
         whatsappVerifiedAt?: string;
       };
@@ -125,7 +181,13 @@ export function WhatsAppVerificationCard() {
         whatsappNumber: data.whatsappNumber || phone.trim(),
         whatsappVerified: true,
         whatsappVerifiedAt: data.whatsappVerifiedAt || new Date().toISOString(),
-        novuConfigured: prev?.novuConfigured ?? true,
+        provider: data.provider || prev?.provider || 'MESSAGE_CENTRAL',
+        configured: prev?.configured ?? true,
+        messageCentralConfigured: prev?.messageCentralConfigured ?? data.provider === 'MESSAGE_CENTRAL',
+        novuConfigured: prev?.novuConfigured ?? false,
+        senderConfigured: prev?.senderConfigured ?? true,
+        senderRegionHint: prev?.senderRegionHint ?? null,
+        supportedRecipients: prev?.supportedRecipients ?? 'Ghana (+233) & international numbers',
         workflowId: prev?.workflowId ?? 'whatsapp-otp',
       }));
       setCode('');
@@ -147,7 +209,7 @@ export function WhatsAppVerificationCard() {
             WhatsApp Number Activation
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Verify your WhatsApp number via Novu to receive one-time activation codes and delivery updates.
+            Verify your Ghanaian (<span className="font-mono">+233</span>) or international WhatsApp number via {activeProviderLabel} to receive one-time activation codes and delivery updates.
           </p>
         </div>
 
@@ -170,11 +232,17 @@ export function WhatsAppVerificationCard() {
         </div>
       )}
 
-      {status && !status.novuConfigured && (
+      {status && !isProviderConfigured && (
         <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-4 py-3 text-xs leading-relaxed text-amber-900">
-          <strong>Novu setup pending:</strong> Add <span className="font-mono font-semibold">NOVU_API_KEY</span> (and your workflow ID in{' '}
-          <span className="font-mono font-semibold">NOVU_WORKFLOW_ID</span>, default{' '}
-          <span className="font-mono font-semibold">{status.workflowId}</span>) in Settings → Secrets to turn on live WhatsApp code delivery.
+          <strong>Message Central setup pending:</strong> Add{' '}
+          {missingEnvList.map((name, idx) => (
+            <React.Fragment key={name}>
+              <span className="font-mono font-semibold">{name}</span>
+              {idx < missingEnvList.length - 1 ? ' and ' : ''}
+            </React.Fragment>
+          ))}{' '}
+          (plus optional <span className="font-mono font-semibold">MESSAGE_CENTRAL_EMAIL</span> and your approved sender identity in{' '}
+          <span className="font-mono font-semibold">MESSAGE_CENTRAL_SENDER_NUMBER</span>) in Settings → Secrets to turn on live WhatsApp OTP delivery for Ghana (<span className="font-mono">+233</span>) and international numbers.
         </div>
       )}
 
@@ -189,34 +257,54 @@ export function WhatsAppVerificationCard() {
         </div>
       )}
 
-      <form onSubmit={handleSendCode} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-        <div className="flex-1">
-          <label htmlFor="whatsapp-number-input" className="mb-1 block text-xs font-semibold text-slate-700">
-            WhatsApp Phone Number
-          </label>
-          <input
-            id="whatsapp-number-input"
-            type="tel"
-            inputMode="tel"
-            placeholder="024 123 4567 or +233241234567"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-mono focus:border-[#07193f] focus:outline-none min-h-[44px]"
-          />
+      <form onSubmit={handleSendCode} className="space-y-2">
+        <label htmlFor="whatsapp-number-input" className="block text-xs font-semibold text-slate-700">
+          WhatsApp Phone Number
+        </label>
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex flex-1 gap-2">
+            <select
+              aria-label="Country code"
+              value={countryCode}
+              onChange={(e) => setCountryCode(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2.5 text-xs font-semibold text-[#07193f] focus:border-[#07193f] focus:outline-none min-h-[44px]"
+            >
+              {COUNTRY_OPTIONS.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <input
+              id="whatsapp-number-input"
+              type="tel"
+              inputMode="tel"
+              placeholder={selectedCountry.placeholder}
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-mono focus:border-[#07193f] focus:outline-none min-h-[44px]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={sending || cooldown > 0}
+            className="rounded-xl bg-[#07193f] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#12337d] disabled:opacity-55 whitespace-nowrap min-h-[44px]"
+          >
+            {sending
+              ? 'Sending...'
+              : cooldown > 0
+                ? `Resend in ${cooldown}s`
+                : codeSentTo
+                  ? 'Resend Code'
+                  : 'Send WhatsApp Code'}
+          </button>
         </div>
-        <button
-          type="submit"
-          disabled={sending || cooldown > 0}
-          className="rounded-xl bg-[#07193f] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#12337d] disabled:opacity-55 whitespace-nowrap min-h-[44px]"
-        >
-          {sending
-            ? 'Sending...'
-            : cooldown > 0
-              ? `Resend in ${cooldown}s`
-              : codeSentTo
-                ? 'Resend Code'
-                : 'Send WhatsApp Code'}
-        </button>
+        <p className="text-[11px] text-slate-500">
+          Ghana (<span className="font-mono">+233</span>) local numbers like <span className="font-mono">024 123 4567</span> and full international numbers (e.g. <span className="font-mono">+44…</span>, <span className="font-mono">+234…</span>, <span className="font-mono">+971…</span>) are accepted.
+          {status?.senderRegionHint ? (
+            <> Verification messages are dispatched from Dwadie&apos;s verified {status.senderRegionHint} sender.</>
+          ) : null}
+        </p>
       </form>
 
       {showCodeInput ? (
