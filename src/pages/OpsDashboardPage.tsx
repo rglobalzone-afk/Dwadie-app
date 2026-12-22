@@ -109,6 +109,8 @@ interface TraderLookupMatch {
   subscriptionState?: {
     phase: string;
     monthlyFee: string;
+    dailyRate?: string;
+    dailyStreamingHours?: number;
     isRestricted: boolean;
     inGracePeriod: boolean;
     graceDaysRemaining: number;
@@ -208,6 +210,7 @@ export function OpsDashboardPage() {
   const [subAmount, setSubAmount] = useState('');
   const [subReceiptRef, setSubReceiptRef] = useState('');
   const [subNotes, setSubNotes] = useState('');
+  const [subDays, setSubDays] = useState(1);
   const [subBusy, setSubBusy] = useState(false);
 
   // Delivery release form state
@@ -406,7 +409,8 @@ export function OpsDashboardPage() {
     setTraderMatches(list);
     if (list.length === 1) {
       setSelectedTrader(list[0]);
-      setSubAmount(list[0].subscriptionState?.monthlyFee || settings?.traderSubscriptionFee || '50.00');
+      const unitRate = Number(list[0].subscriptionState?.dailyRate || settings?.traderDailyRate || '5.00');
+      setSubAmount((unitRate * subDays).toFixed(2));
     }
     if (list.length === 0) {
       setError('No trader matched that Market ID or business name.');
@@ -432,6 +436,7 @@ export function OpsDashboardPage() {
         method: 'POST',
         body: JSON.stringify({
           traderMarketId: selectedTrader.marketId,
+          days: subDays,
           amount: amt,
           receiptRef: subReceiptRef.trim(),
           notes: subNotes.trim(),
@@ -439,14 +444,15 @@ export function OpsDashboardPage() {
       });
       const json = (await res.json()) as { error?: string; payment?: { paymentRef: string } };
       if (!res.ok) {
-        setError(json.error || 'Could not confirm cash subscription.');
+        setError(json.error || 'Could not confirm daily pass cash payment.');
         return;
       }
       setNotice(
-        `Cash subscription confirmed (${json.payment?.paymentRef}) for ${selectedTrader.businessName}. Sent to Head Admin for final approval to unlock the trader's account.`,
+        `Daily pass cash confirmed (${json.payment?.paymentRef}) for ${selectedTrader.businessName} (${subDays} day${subDays === 1 ? '' : 's'}). Sent to Head Admin for final approval.`,
       );
       setSubReceiptRef('');
       setSubNotes('');
+      setSubDays(1);
       setSelectedTrader(null);
       setTraderMatches([]);
       setTraderQuery('');
@@ -1166,10 +1172,10 @@ export function OpsDashboardPage() {
                 </div>
                 <div>
                   <h2 className="font-display text-lg font-extrabold text-[#07193f]">
-                    Confirm Trader Monthly Subscription (Cash)
+                    Confirm Trader Daily Pass (Cash)
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Receive physical cash for a trader&apos;s monthly subscription ({sym} {Number(settings?.traderSubscriptionFee || '50').toFixed(2)}/mo). Once confirmed here, the Head Admin approves it to lift any account block automatically.
+                    Receive physical cash for a trader&apos;s daily pay-as-you-go pass ({sym} {Number(settings?.traderDailyRate || '5').toFixed(2)}/day · {settings?.dailyStreamingHours ?? 4}h/day live limit). Once confirmed here, the Head Admin approves it to unlock their shop.
                   </p>
                 </div>
               </div>
@@ -1199,7 +1205,8 @@ export function OpsDashboardPage() {
                         type="button"
                         onClick={() => {
                           setSelectedTrader(t);
-                          setSubAmount(t.subscriptionState?.monthlyFee || settings?.traderSubscriptionFee || '50.00');
+                          const unitRate = Number(t.subscriptionState?.dailyRate || settings?.traderDailyRate || '5.00');
+                          setSubAmount((unitRate * subDays).toFixed(2));
                         }}
                         className={`rounded-xl border p-3 text-left text-xs transition-colors ${
                           selected
@@ -1210,7 +1217,7 @@ export function OpsDashboardPage() {
                         <p className="font-mono font-bold text-[#07193f]">{t.marketId}</p>
                         <p className="mt-0.5 font-medium text-slate-700">{t.businessName}</p>
                         <p className="mt-1 text-[11px] font-semibold text-[#5d33bd]">
-                          Plan: {(t.subscriptionState?.phase || t.subscriptionStatus).replace(/_/g, ' ')}
+                          Pass: {(t.subscriptionState?.phase || t.subscriptionStatus).replace(/_/g, ' ')}
                         </p>
                       </button>
                     );
@@ -1218,7 +1225,7 @@ export function OpsDashboardPage() {
                 </div>
               )}
 
-              <form onSubmit={submitTraderSubscriptionCash} className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4">
+              <form onSubmit={submitTraderSubscriptionCash} className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-5">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Trader Market ID</label>
                   <input
@@ -1230,6 +1237,23 @@ export function OpsDashboardPage() {
                   />
                 </div>
                 <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Days</label>
+                  <select
+                    value={subDays}
+                    onChange={(e) => {
+                      const nextDays = Number(e.target.value) || 1;
+                      setSubDays(nextDays);
+                      const unitRate = Number(selectedTrader?.subscriptionState?.dailyRate || settings?.traderDailyRate || '5.00');
+                      setSubAmount((unitRate * nextDays).toFixed(2));
+                    }}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#5d33bd] focus:outline-none"
+                  >
+                    {[1, 2, 3, 5, 7, 14].map((d) => (
+                      <option key={d} value={d}>{d} day{d === 1 ? '' : 's'}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Cash Amount ({sym})</label>
                   <input
                     required
@@ -1238,7 +1262,7 @@ export function OpsDashboardPage() {
                     min="1"
                     value={subAmount}
                     onChange={(e) => setSubAmount(e.target.value)}
-                    placeholder={settings?.traderSubscriptionFee || '50.00'}
+                    placeholder={settings?.traderDailyRate || '5.00'}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-[#5d33bd] focus:outline-none"
                   />
                 </div>
@@ -1248,7 +1272,7 @@ export function OpsDashboardPage() {
                     required
                     value={subReceiptRef}
                     onChange={(e) => setSubReceiptRef(e.target.value)}
-                    placeholder="e.g., SUB-CASH-101"
+                    placeholder="e.g., DAY-CASH-101"
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-[#5d33bd] focus:outline-none"
                   />
                 </div>

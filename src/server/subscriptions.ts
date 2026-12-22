@@ -1,13 +1,23 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, or } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   auditEvents,
   ledgerEntries,
+  liveSessions,
   notifications,
   platformSettings,
   traderProfiles,
 } from '../db/schema.ts';
 import { generateRef, logAuditEvent } from './security.ts';
+
+export interface TraderStreamingUsage {
+  dailyStreamingHours: number;
+  dailyLimitMinutes: number;
+  streamingMinutesUsedToday: number;
+  streamingMinutesRemainingToday: number;
+  streamingLimitReached: boolean;
+  resetsAtUtc: string;
+}
 
 export interface TraderSubscriptionState {
   phase: 'PENDING_APPROVAL' | 'TRIAL' | 'ACTIVE' | 'DUE_REMINDER' | 'GRACE_PERIOD' | 'RESTRICTED';
@@ -16,6 +26,11 @@ export interface TraderSubscriptionState {
   showMonthlyReminder: boolean;
   inGracePeriod: boolean;
   monthlyFee: string;
+  dailyRate: string;
+  dailyStreamingHours: number;
+  streamingMinutesUsedToday?: number;
+  streamingMinutesRemainingToday?: number;
+  streamingLimitReached?: boolean;
   trialDays: number;
   billingReminderDay: number;
   gracePeriodDays: number;
@@ -53,6 +68,8 @@ type TraderSubFields = {
 
 type SettingsSubFields = {
   traderSubscriptionFee: string;
+  traderDailyRate?: string | null;
+  dailyStreamingHours?: number | null;
   traderTrialDays: number;
   billingDayOfMonth: number;
   gracePeriodDays: number;
@@ -60,6 +77,72 @@ type SettingsSubFields = {
 };
 
 const DAY_MS = 86_400_000;
+
+export function getEffectiveDailyRate(settings: Pick<SettingsSubFields, 'traderDailyRate' | 'traderSubscriptionFee'>): number {
+  const raw = settings.traderDailyRate;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return Math.round(parsed * 100) / 100;
+  }
+  const fallback = Number(settings.traderSubscriptionFee || '5.00');
+  return Number.isFinite(fallback) && fallback >= 0 ? Math.round(fallback * 100) / 100 : 5;
+}
+
+export function getEffectiveDailyStreamingHours(settings: Pick<SettingsSubFields, 'dailyStreamingHours'>): number {
+  const raw = Number(settings.dailyStreamingHours ?? 4);
+  if (!Number.isFinite(raw)) return 4;
+  return Math.min(12, Math.max(1, Math.round(raw)));
+}
+
+export async function getTraderStreamingUsageToday(
+  traderId: string,
+  dailyStreamingHours: number,
+  now: Date = new Date(),
+): Promise<TraderStreamingUsage> {
+  const safeHours = Math.min(12, Math.max(1, Math.round(dailyStreamingHours || 4)));
+  const dailyLimitMinutes = safeHours * 60;
+  const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
+  const resetsAtUtc = new Date(startOfUtcDay.getTime() + DAY_MS).toISOString();
+
+  const rows = await db
+    .select({
+      startedAt: liveSessions.startedAt,
+      endedAt: liveSessions.endedAt,
+      status: liveSessions.status,
+    })
+    .from(liveSessions)
+    .where(
+      and(
+        eq(liveSessions.traderId, traderId),
+        or(gte(liveSessions.endedAt, startOfUtcDay), isNull(liveSessions.endedAt)),
+      ),
+    );
+
+  let usedMs = 0;
+  const nowMs = now.getTime();
+  const dayStartMs = startOfUtcDay.getTime();
+
+  for (const row of rows) {
+    if (!row.startedAt) continue;
+    const startMs = Math.max(new Date(row.startedAt).getTime(), dayStartMs);
+    const endMs = row.endedAt ? Math.min(new Date(row.endedAt).getTime(), nowMs) : nowMs;
+    if (endMs > startMs) {
+      usedMs += endMs - startMs;
+    }
+  }
+
+  const usedMinutes = Math.min(dailyLimitMinutes, Math.ceil(usedMs / 60_000));
+  const remainingMinutes = Math.max(0, dailyLimitMinutes - usedMinutes);
+
+  return {
+    dailyStreamingHours: safeHours,
+    dailyLimitMinutes,
+    streamingMinutesUsedToday: usedMinutes,
+    streamingMinutesRemainingToday: remainingMinutes,
+    streamingLimitReached: remainingMinutes <= 0,
+    resetsAtUtc,
+  };
+}
 
 export function isSafeHttpOrRelativeUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -76,26 +159,34 @@ export function isSafeHttpOrRelativeUrl(raw: string | null | undefined): string 
 }
 
 export function getNextMonthlyCycleEnd(fromDate: Date): Date {
-  // Always grant at least a full calendar month from the later of now / existing expiry
-  const next = new Date(fromDate.getTime());
-  const targetMonth = next.getMonth() + 1;
-  next.setMonth(targetMonth);
-  return next;
+  return new Date(fromDate.getTime() + DAY_MS);
 }
 
 export function computeTraderSubscriptionState(
   trader: TraderSubFields,
   settings: SettingsSubFields,
   now: Date = new Date(),
+  streamingUsage?: TraderStreamingUsage,
 ): TraderSubscriptionState {
   const sym = settings.currencySymbol || 'GH₵';
-  const monthlyFee = Number(settings.traderSubscriptionFee || '50').toFixed(2);
+  const dailyRateNum = getEffectiveDailyRate(settings);
+  const dailyRate = dailyRateNum.toFixed(2);
+  const dailyStreamingHours = getEffectiveDailyStreamingHours(settings);
   const trialDays = Math.max(0, settings.traderTrialDays ?? 7);
   const reminderDay = Math.min(31, Math.max(1, settings.billingDayOfMonth ?? 29));
-  const graceDays = Math.max(0, settings.gracePeriodDays ?? 3);
+  const graceDays = Math.max(0, settings.gracePeriodDays ?? 1);
 
   const base = {
-    monthlyFee,
+    monthlyFee: dailyRate,
+    dailyRate,
+    dailyStreamingHours,
+    ...(streamingUsage
+      ? {
+          streamingMinutesUsedToday: streamingUsage.streamingMinutesUsedToday,
+          streamingMinutesRemainingToday: streamingUsage.streamingMinutesRemainingToday,
+          streamingLimitReached: streamingUsage.streamingLimitReached,
+        }
+      : {}),
     trialDays,
     billingReminderDay: reminderDay,
     gracePeriodDays: graceDays,
@@ -115,7 +206,7 @@ export function computeTraderSubscriptionState(
       showMonthlyReminder: false,
       inGracePeriod: false,
       customerFacingLabel: 'Pending Store Verification',
-      bannerMessage: `Your store is awaiting Head Admin approval. Once approved, you receive a ${trialDays}-day free trial.`,
+      bannerMessage: `Your store is awaiting Head Admin approval. Once approved, you get a ${trialDays}-day free trial (${dailyStreamingHours}h/day live streaming limit), then pay-as-you-go at ${sym} ${dailyRate}/day.`,
     };
   }
 
@@ -127,26 +218,24 @@ export function computeTraderSubscriptionState(
       isRestricted: true,
       showMonthlyReminder: true,
       inGracePeriod: false,
-      customerFacingLabel: 'Temporarily Unavailable — Limited Availability',
-      bannerMessage: `Your trading communication is paused. Settle your monthly subscription (${sym} ${monthlyFee}) via Paystack MoMo or Collection Point cash to restore access.`,
+      customerFacingLabel: 'Temporarily Unavailable — Daily Pass Needed',
+      bannerMessage: `Your trading access is paused. Activate a daily pay-as-you-go pass (${sym} ${dailyRate}/day · ${dailyStreamingHours}h/day live limit) via Paystack MoMo or Collection Point cash to resume.`,
     };
   }
 
   const paidThrough = trader.subscriptionRenewsAt ? new Date(trader.subscriptionRenewsAt) : null;
   const trialEnds = trader.trialEndsAt ? new Date(trader.trialEndsAt) : null;
 
-  // Determine the active entitlement anchor date (paid cycle takes precedence over trial)
+  // Determine the active entitlement anchor date (paid pass takes precedence over trial)
   const effectiveDue = paidThrough && (!trialEnds || paidThrough.getTime() >= trialEnds.getTime())
     ? paidThrough
     : trialEnds;
 
-  const isReminderCalendarWindow = now.getDate() >= reminderDay;
-
-  // Active paid subscription
+  // Active paid daily pass
   if (paidThrough && now.getTime() <= paidThrough.getTime()) {
     const msLeft = paidThrough.getTime() - now.getTime();
-    const daysLeft = Math.ceil(msLeft / DAY_MS);
-    const shouldRemind = isReminderCalendarWindow && daysLeft <= 10;
+    const hoursLeft = Math.ceil(msLeft / 3_600_000);
+    const shouldRemind = hoursLeft <= 12;
     return {
       ...base,
       phase: shouldRemind ? 'DUE_REMINDER' : 'ACTIVE',
@@ -158,15 +247,15 @@ export function computeTraderSubscriptionState(
       graceEndsAt: new Date(paidThrough.getTime() + graceDays * DAY_MS).toISOString(),
       customerFacingLabel: null,
       bannerMessage: shouldRemind
-        ? `Monthly subscription reminder (${reminderDay}th cycle): Renew ${sym} ${monthlyFee} before ${paidThrough.toLocaleDateString()} to avoid the ${graceDays}-day grace period and communication pause.`
+        ? `Daily pass expires in ${hoursLeft} hour${hoursLeft === 1 ? '' : 's'} (${paidThrough.toLocaleString()}). Top up ${sym} ${dailyRate}/day to keep live selling (${dailyStreamingHours}h/day streaming cap).`
         : null,
     };
   }
 
-  // Active 7-day free trial
+  // Active free trial
   if (trialEnds && now.getTime() <= trialEnds.getTime()) {
     const daysLeftInTrial = Math.max(1, Math.ceil((trialEnds.getTime() - now.getTime()) / DAY_MS));
-    const shouldRemind = isReminderCalendarWindow || daysLeftInTrial <= 2;
+    const shouldRemind = daysLeftInTrial <= 2;
     return {
       ...base,
       phase: 'TRIAL',
@@ -178,11 +267,11 @@ export function computeTraderSubscriptionState(
       dueAt: trialEnds.toISOString(),
       graceEndsAt: new Date(trialEnds.getTime() + graceDays * DAY_MS).toISOString(),
       customerFacingLabel: null,
-      bannerMessage: `Free trial active: ${daysLeftInTrial} day${daysLeftInTrial === 1 ? '' : 's'} remaining. Monthly subscription of ${sym} ${monthlyFee} starts after your trial (reminders begin on the ${reminderDay}th of each month).`,
+      bannerMessage: `Free trial active: ${daysLeftInTrial} day${daysLeftInTrial === 1 ? '' : 's'} left (${dailyStreamingHours}h/day live limit). After trial, pay only on the days you sell at ${sym} ${dailyRate}/day.`,
     };
   }
 
-  // If expired (or no date set yet), compute grace period end = effectiveDue + graceDays
+  // Expired — check grace period
   if (effectiveDue) {
     const graceEnds = new Date(effectiveDue.getTime() + graceDays * DAY_MS);
     if (now.getTime() <= graceEnds.getTime()) {
@@ -197,8 +286,8 @@ export function computeTraderSubscriptionState(
         graceDaysRemaining,
         dueAt: effectiveDue.toISOString(),
         graceEndsAt: graceEnds.toISOString(),
-        customerFacingLabel: 'Renewal Due Soon',
-        bannerMessage: `Grace period active (${graceDaysRemaining} of ${graceDays} day${graceDays === 1 ? '' : 's'} left). Settle ${sym} ${monthlyFee} via Paystack MoMo or Collection Point cash before ${graceEnds.toLocaleDateString()} or customer messaging will be paused.`,
+        customerFacingLabel: 'Daily Pass Expiring',
+        bannerMessage: `Grace window active (${graceDaysRemaining} day${graceDaysRemaining === 1 ? '' : 's'} left). Buy a daily pass (${sym} ${dailyRate}/day · ${dailyStreamingHours}h/day live limit) to keep customer replies and live rooms open.`,
       };
     }
 
@@ -211,12 +300,12 @@ export function computeTraderSubscriptionState(
       inGracePeriod: false,
       dueAt: effectiveDue.toISOString(),
       graceEndsAt: graceEnds.toISOString(),
-      customerFacingLabel: 'Limited Availability — Subscription Renewal Pending',
-      bannerMessage: `Your ${graceDays}-day grace period has ended. You can still view awaiting and requested customers online, but you cannot reply, host live chat, or send purchase requests until your ${sym} ${monthlyFee} monthly subscription is settled and approved.`,
+      customerFacingLabel: 'Limited Availability — Daily Pass Required',
+      bannerMessage: `No active daily pass. You can still view waiting customers, but replies and live streaming (${dailyStreamingHours}h/day cap) stay paused until you buy a ${sym} ${dailyRate}/day pass.`,
     };
   }
 
-  // Approved trader with neither trialEndsAt nor subscriptionRenewsAt set — treat as restricted until settled or trial granted
+  // Approved trader with neither trial nor paid daily pass active
   return {
     ...base,
     phase: 'RESTRICTED',
@@ -224,12 +313,12 @@ export function computeTraderSubscriptionState(
     isRestricted: true,
     showMonthlyReminder: true,
     inGracePeriod: false,
-    customerFacingLabel: 'Limited Availability — Subscription Renewal Pending',
-    bannerMessage: `Settle your monthly subscription (${sym} ${monthlyFee}) via Paystack MoMo or Collection Point cash to unlock customer messaging and live selling.`,
+    customerFacingLabel: 'Limited Availability — Daily Pass Required',
+    bannerMessage: `Buy a daily pay-as-you-go pass (${sym} ${dailyRate}/day · ${dailyStreamingHours}h/day live streaming limit) via Paystack MoMo or Collection Point cash to start live selling.`,
   };
 }
 
-// Fire one monthly reminder notification per billing month starting on the configured day (e.g., 29th)
+// Fire one reminder notification per day when a trader's pass is expiring or paused
 export async function maybeSendMonthlyTraderReminder(
   trader: typeof traderProfiles.$inferSelect,
   settings: SettingsSubFields,
@@ -237,13 +326,13 @@ export async function maybeSendMonthlyTraderReminder(
 ): Promise<void> {
   if (!subState.showMonthlyReminder) return;
   const now = new Date();
-  const cycleKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${subState.phase}`;
+  const dayKey = now.toISOString().slice(0, 10);
   const markerTitle =
     subState.phase === 'RESTRICTED'
-      ? `Action Required: Account Paused (${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')})`
+      ? `Daily Pass Required (${dayKey})`
       : subState.phase === 'GRACE_PERIOD'
-        ? `Grace Period Reminder (${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')})`
-        : `Subscription Reminder (${settings.billingDayOfMonth}th · ${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')})`;
+        ? `Grace Window Reminder (${dayKey})`
+        : `Daily Pass Reminder (${dayKey})`;
 
   const existing = await db
     .select({ id: notifications.id, title: notifications.title })
@@ -259,7 +348,7 @@ export async function maybeSendMonthlyTraderReminder(
     title: markerTitle,
     message:
       subState.bannerMessage ||
-      `Reminder (${cycleKey}): Please settle your monthly subscription (${settings.currencySymbol} ${subState.monthlyFee}) via Paystack MoMo or Collection Point cash.`,
+      `Activate a daily pay-as-you-go pass (${settings.currencySymbol} ${subState.dailyRate}/day · ${subState.dailyStreamingHours}h/day live limit) via Paystack MoMo or Collection Point cash.`,
     linkPath: '/trader',
   });
 }
@@ -273,6 +362,7 @@ export async function activateTraderSubscriptionCycle(params: {
   amount: string;
   paymentRef: string;
   methodLabel: string;
+  daysCount?: number;
   actingUserId?: string | null;
   actingRole: string;
   skipAudit?: boolean;
@@ -286,12 +376,22 @@ export async function activateTraderSubscriptionCycle(params: {
     .limit(1);
   if (!trader) return null;
 
+  const dailyRate = getEffectiveDailyRate(settings);
+  const dailyHours = getEffectiveDailyStreamingHours(settings);
+  const computedDays =
+    params.daysCount && Number.isFinite(params.daysCount) && params.daysCount > 0
+      ? Math.round(params.daysCount)
+      : dailyRate > 0
+        ? Math.max(1, Math.round(Number(amount) / dailyRate))
+        : 1;
+  const days = Math.min(30, Math.max(1, computedDays));
+
   const now = new Date();
   const baseDate =
     trader.subscriptionRenewsAt && trader.subscriptionRenewsAt.getTime() > now.getTime()
       ? trader.subscriptionRenewsAt
       : now;
-  const newRenewsAt = getNextMonthlyCycleEnd(baseDate);
+  const newRenewsAt = new Date(baseDate.getTime() + days * DAY_MS);
 
   const [updated] = await executor
     .update(traderProfiles)
@@ -310,13 +410,13 @@ export async function activateTraderSubscriptionCycle(params: {
     amount: Number(amount).toFixed(2),
     currencyCode: settings.currencyCode,
     traderId: trader.id,
-    description: `Trader monthly subscription confirmed (${methodLabel}) — ${paymentRef}. Active through ${newRenewsAt.toLocaleDateString()}.`,
+    description: `Trader daily pay-as-you-go pass (${days} day${days === 1 ? '' : 's'}, ${dailyHours}h/day live limit, ${methodLabel}) — ${paymentRef}. Active through ${newRenewsAt.toLocaleString()}.`,
   });
 
   await executor.insert(notifications).values({
     userId: trader.userId,
-    title: 'Subscription Active — Account Unlocked',
-    message: `Your monthly subscription of ${settings.currencySymbol}${Number(amount).toFixed(2)} (${methodLabel}, ${paymentRef}) is approved. Full customer messaging and live market access are active through ${newRenewsAt.toLocaleDateString()}.`,
+    title: `Daily Pass Active — ${days} Day${days === 1 ? '' : 's'} Unlocked`,
+    message: `Your daily pay-as-you-go pass of ${settings.currencySymbol}${Number(amount).toFixed(2)} (${days} day${days === 1 ? '' : 's'}, ${dailyHours}h/day live streaming limit, ${methodLabel}, ${paymentRef}) is approved and active through ${newRenewsAt.toLocaleString()}.`,
     linkPath: '/trader',
   });
 
@@ -324,11 +424,20 @@ export async function activateTraderSubscriptionCycle(params: {
     await logAuditEvent({
       actorUserId: actingUserId ?? null,
       actorRole: actingRole,
-      action: 'TRADER_SUBSCRIPTION_ACTIVATED',
+      action: 'TRADER_DAILY_PASS_ACTIVATED',
       entityType: 'trader_profiles',
       entityId: trader.marketId,
       previousValue: { subscriptionStatus: trader.subscriptionStatus, subscriptionRenewsAt: trader.subscriptionRenewsAt },
-      newValue: { subscriptionStatus: 'ACTIVE', subscriptionRenewsAt: newRenewsAt.toISOString(), paymentRef, methodLabel, amount },
+      newValue: {
+        subscriptionStatus: 'ACTIVE',
+        subscriptionRenewsAt: newRenewsAt.toISOString(),
+        days,
+        dailyRate: dailyRate.toFixed(2),
+        dailyStreamingHours: dailyHours,
+        paymentRef,
+        methodLabel,
+        amount,
+      },
     });
   }
 

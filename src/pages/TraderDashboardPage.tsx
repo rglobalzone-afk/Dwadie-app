@@ -53,6 +53,14 @@ import type { CategoryRecord, LiveSessionRecord, PlatformSettings, ProductRecord
 interface TraderDashboardData {
   profile: TraderRecord;
   subscriptionState?: TraderSubscriptionState;
+  streamingUsage?: {
+    dailyStreamingHours: number;
+    dailyLimitMinutes: number;
+    streamingMinutesUsedToday: number;
+    streamingMinutesRemainingToday: number;
+    streamingLimitReached: boolean;
+    resetsAtUtc: string;
+  };
   subscriptionPayments?: Array<{
     id: string;
     paymentRef: string;
@@ -139,8 +147,9 @@ export function TraderDashboardPage() {
   const [notice, setNotice] = useState('');
   const [avatarBusy, setAvatarBusy] = useState(false);
 
-  // Subscription Paystack checkout state (kept intact while Paystack is on hold)
+  // Daily pay-as-you-go pass Paystack checkout state
   const [payChannel, setPayChannel] = useState<PaystackChannel>('mobile_money');
+  const [payDays, setPayDays] = useState<number>(1);
   const [subBusy, setSubBusy] = useState(false);
   const [verifyingRef, setVerifyingRef] = useState<string | null>(null);
   const [fallbackPayUrl, setFallbackPayUrl] = useState<string | null>(null);
@@ -419,7 +428,7 @@ export function TraderDashboardPage() {
     try {
       const res = await apiFetch('/api/trader/subscription/pay-paystack', {
         method: 'POST',
-        body: JSON.stringify({ channels: [payChannel] }),
+        body: JSON.stringify({ channels: [payChannel], days: payDays }),
       });
       const json = (await res.json()) as {
         error?: string;
@@ -470,7 +479,15 @@ export function TraderDashboardPage() {
   const encounterFee = Number(data?.settings?.traderOrderFee ?? 3);
   const subState = data?.subscriptionState || data?.profile?.subscriptionState;
   const isRestricted = Boolean(subState?.isRestricted);
-  const monthlyFee = Number(subState?.monthlyFee ?? data?.settings?.traderSubscriptionFee ?? 50);
+  const dailyRate = Number(subState?.dailyRate ?? data?.settings?.traderDailyRate ?? 5);
+  const dailyStreamingHours = Number(data?.streamingUsage?.dailyStreamingHours ?? subState?.dailyStreamingHours ?? data?.settings?.dailyStreamingHours ?? 4);
+  const streamUsedMin = Number(data?.streamingUsage?.streamingMinutesUsedToday ?? subState?.streamingMinutesUsedToday ?? 0);
+  const streamLimitMin = dailyStreamingHours * 60;
+  const streamRemainingMin = Math.max(0, Number(data?.streamingUsage?.streamingMinutesRemainingToday ?? subState?.streamingMinutesRemainingToday ?? streamLimitMin - streamUsedMin));
+  const streamLimitReached = Boolean(data?.streamingUsage?.streamingLimitReached ?? subState?.streamingLimitReached ?? streamRemainingMin <= 0);
+  const streamUsedPct = Math.min(100, streamLimitMin > 0 ? Math.round((streamUsedMin / streamLimitMin) * 100) : 0);
+  const fmtHrsMin = (mins: number) => `${Math.floor(mins / 60)}h ${mins % 60}m`;
+  const totalPassAmount = Math.round(dailyRate * payDays * 100) / 100;
   const parsedBase = Number(newProdPrice) || 0;
   const previewCustomerPrice = passEncounterFee ? parsedBase + encounterFee : parsedBase;
   const previewTraderNet = passEncounterFee ? parsedBase : Math.max(0, parsedBase - encounterFee);
@@ -485,7 +502,7 @@ export function TraderDashboardPage() {
     { id: 'ORDERS', label: 'Orders', icon: ShoppingBag },
     { id: 'EARNINGS', label: 'Sales Analytics', icon: BarChart3 },
     { id: 'LIVE', label: 'Market Group', icon: Users, badge: waitingCount > 0 ? waitingCount : undefined },
-    { id: 'SUBSCRIPTION', label: 'Subscription', icon: CreditCard, alert: isRestricted },
+    { id: 'SUBSCRIPTION', label: 'Daily Pass', icon: CreditCard, alert: isRestricted },
   ];
 
   const selectTab = (next: TraderTab) => {
@@ -693,11 +710,11 @@ export function TraderDashboardPage() {
                           ? `Grace Period Active (${subState.graceDaysRemaining} day${subState.graceDaysRemaining === 1 ? '' : 's'} remaining)`
                           : subState.phase === 'TRIAL'
                             ? `Free Trial Active (${subState.daysLeftInTrial} day${subState.daysLeftInTrial === 1 ? '' : 's'} left)`
-                            : `Monthly Subscription Reminder (From the ${subState.billingReminderDay}th)`}
+                            : `Daily Pass Reminder (${dailyStreamingHours}h/day live limit)`}
                     </p>
                     <p className="mt-0.5 opacity-90 leading-relaxed">
                       {subState.bannerMessage ||
-                        `Monthly trader subscription is ${sym} ${monthlyFee.toFixed(2)}. Settle in cash at a Collection Point for Head Admin approval and instant unlock.`}
+                        `Pay-as-you-go rate is ${sym} ${dailyRate.toFixed(2)}/day (${dailyStreamingHours}h/day live streaming limit). Settle via Paystack MoMo or cash at a Collection Point.`}
                     </p>
                   </div>
                 </div>
@@ -709,7 +726,7 @@ export function TraderDashboardPage() {
                       : 'bg-[#07193f] text-white hover:bg-[#102a63]'
                   }`}
                 >
-                  {subState.isRestricted ? 'Settle Now to Unlock' : 'Manage Subscription'}
+                  {subState.isRestricted ? 'Activate Daily Pass' : 'Manage Daily Pass'}
                 </button>
               </div>
             )}
@@ -1101,6 +1118,25 @@ export function TraderDashboardPage() {
                         {data?.videoProvider.provider || 'LiveKit'}
                       </span>
                     </div>
+                    <div className="mt-3 rounded-xl border border-slate-200 bg-[#f8fafd] px-3.5 py-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#07193f]">Daily Live Streaming Allowance</span>
+                        <span className={`font-mono font-bold tabular-nums ${streamLimitReached ? 'text-rose-600' : 'text-[#07193f]'}`}>
+                          {fmtHrsMin(streamUsedMin)} / {dailyStreamingHours}h 0m used today
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className={`h-full rounded-full transition-all ${streamLimitReached ? 'bg-rose-600' : streamUsedPct >= 80 ? 'bg-amber-500' : 'bg-emerald-600'}`}
+                          style={{ width: `${streamUsedPct}%` }}
+                        />
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {streamLimitReached
+                          ? 'Daily limit reached. Your allowance resets automatically at midnight UTC (no 24-hour non-stop streaming).'
+                          : `${fmtHrsMin(streamRemainingMin)} remaining today · Daily allowance resets at midnight UTC.`}
+                      </p>
+                    </div>
                     {activeSession ? (
                       <div className="mt-4 rounded-xl bg-[#07193f] p-4 flex flex-wrap items-center justify-between gap-4 text-white">
                         <div>
@@ -1136,11 +1172,15 @@ export function TraderDashboardPage() {
                         />
                         <button
                           type="submit"
-                          disabled={isRestricted}
+                          disabled={isRestricted || streamLimitReached}
                           className="inline-flex items-center gap-2 rounded-xl bg-[#07193f] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#102a63] disabled:opacity-45"
                         >
-                          {isRestricted ? <Lock className="h-4 w-4" /> : <Video className="h-4 w-4 text-[#f5c418]" />}
-                          {isRestricted ? 'Locked Until Subscription Settled' : 'Start Live Market'}
+                          {isRestricted || streamLimitReached ? <Lock className="h-4 w-4" /> : <Video className="h-4 w-4 text-[#f5c418]" />}
+                          {isRestricted
+                            ? 'Locked — Daily Pass Required'
+                            : streamLimitReached
+                              ? `Daily Limit Reached (${dailyStreamingHours}h/day)`
+                              : 'Start Live Market'}
                         </button>
                       </form>
                     )}
@@ -1712,17 +1752,17 @@ export function TraderDashboardPage() {
                     <div>
                       <h3 className="font-display text-lg font-extrabold flex items-center gap-2">
                         <TrendingUp className="h-5 w-5 text-[#f5c418]" />
-                        Monthly Shop Subscription
+                        Daily Pay-As-You-Go Pass
                       </h3>
                       <p className="mt-1 text-sm text-blue-100">
-                        Monthly fee: <strong className="text-[#f5c418]">{sym} {monthlyFee.toFixed(2)}</strong> · {data.settings.traderTrialDays ?? 7}-day free trial on approval · Reminder from the <strong>{data.settings.billingDayOfMonth ?? 29}th</strong> · <strong>{data.settings.gracePeriodDays ?? 3}-day</strong> grace period.
+                        Daily rate: <strong className="text-[#f5c418]">{sym} {dailyRate.toFixed(2)}/day</strong> · Live streaming limit: <strong>{dailyStreamingHours}h/day</strong> (not 24h non-stop) · {data.settings.traderTrialDays ?? 7}-day free trial on approval.
                       </p>
                     </div>
                     <button
                       onClick={() => setTab('SUBSCRIPTION')}
                       className="rounded-xl bg-[#f5c418] px-5 py-2.5 text-xs font-extrabold text-[#07193f] hover:bg-amber-300"
                     >
-                      Open Subscription Billing
+                      Manage Daily Pass
                     </button>
                   </div>
                 )}
@@ -1740,25 +1780,54 @@ export function TraderDashboardPage() {
                     </p>
                   </div>
                   <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-200/70">
-                    <p className="text-xs font-medium text-slate-500">Monthly Fee</p>
-                    <p className="mt-1 font-mono text-2xl font-extrabold text-[#07193f] tabular-nums">{sym} {monthlyFee.toFixed(2)}</p>
+                    <p className="text-xs font-medium text-slate-500">Daily Rate (Suggested)</p>
+                    <p className="mt-1 font-mono text-2xl font-extrabold text-[#07193f] tabular-nums">{sym} {dailyRate.toFixed(2)}<span className="text-xs font-semibold text-slate-500">/day</span></p>
                   </div>
                   <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-200/70">
-                    <p className="text-xs font-medium text-slate-500">Due / Trial Ends</p>
+                    <p className="text-xs font-medium text-slate-500">Active Until / Trial Ends</p>
                     <p className="mt-1 text-sm font-bold text-[#07193f]">
-                      {subState?.dueAt ? new Date(subState.dueAt).toLocaleDateString() : 'Starts on approval'}
+                      {subState?.dueAt ? new Date(subState.dueAt).toLocaleString() : 'Starts on approval'}
                     </p>
                   </div>
                   <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-200/70">
-                    <p className="text-xs font-medium text-slate-500">Reminder &amp; Grace Rule</p>
-                    <p className="mt-1 text-xs font-medium text-slate-700 leading-snug">
-                      Reminder from the {subState?.billingReminderDay ?? 29}th · {subState?.gracePeriodDays ?? 3}-day grace period before messaging pauses
+                    <p className="text-xs font-medium text-slate-500">Today&apos;s Streaming Limit</p>
+                    <p className={`mt-1 text-sm font-bold tabular-nums ${streamLimitReached ? 'text-rose-600' : 'text-[#07193f]'}`}>
+                      {fmtHrsMin(streamUsedMin)} / {dailyStreamingHours}h used
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {streamLimitReached ? 'Resets at midnight UTC' : `${fmtHrsMin(streamRemainingMin)} left today`}
                     </p>
                   </div>
                 </div>
 
+                {/* Days Selector for Pay-As-You-Go */}
+                <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-200/70 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h3 className="font-display text-sm font-extrabold text-[#07193f]">Choose Days to Activate (Pay-As-You-Go)</h3>
+                    <p className="text-xs text-slate-500">
+                      Pay only for the days you want to sell live. Each day includes up to <strong>{dailyStreamingHours} hours</strong> of live streaming.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[1, 3, 7].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setPayDays(d)}
+                        className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
+                          payDays === d
+                            ? 'border-[#07193f] bg-[#07193f] text-white'
+                            : 'border-slate-200 bg-[#f8fafd] text-[#07193f] hover:border-[#07193f]/40'
+                        }`}
+                      >
+                        {d} Day{d === 1 ? '' : 's'} · {sym} {(dailyRate * d).toFixed(2)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                  {/* Option 1 (Highlighted while Paystack is on hold): Cash at Collection Point */}
+                  {/* Option 1: Cash at Collection Point */}
                   <div className="lg:col-span-6 rounded-2xl bg-white p-6 shadow-sm border-2 border-[#07193f]/20 space-y-4">
                     <div>
                       <span className="inline-block rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-700 mb-2">
@@ -1771,7 +1840,8 @@ export function TraderDashboardPage() {
                       <p className="mt-1 text-xs text-slate-600 leading-relaxed">
                         Visit any Dwadie Collection Centre with your Trader Market ID{' '}
                         <strong className="font-mono text-[#07193f]">{data?.profile.marketId}</strong> and pay{' '}
-                        <strong className="font-mono text-[#07193f]">{sym} {monthlyFee.toFixed(2)}</strong>. The Collection Manager confirms receipt, then the Head Admin approves it to lift your block automatically.
+                        <strong className="font-mono text-[#07193f]">{sym} {totalPassAmount.toFixed(2)}</strong> for{' '}
+                        <strong>{payDays} day{payDays === 1 ? '' : 's'}</strong> ({dailyStreamingHours}h/day live streaming limit). The Collection Manager confirms receipt, then Head Admin approves it to unlock your shop.
                       </p>
                     </div>
 
@@ -1792,7 +1862,7 @@ export function TraderDashboardPage() {
                     </div>
                   </div>
 
-                  {/* Option 2: Paystack (Paused gently per user request) */}
+                  {/* Option 2: Paystack */}
                   <div className="lg:col-span-6 rounded-2xl bg-white p-6 shadow-sm border border-slate-200/70 space-y-4">
                     <div>
                       <span className="inline-block rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-800 mb-2">
@@ -1803,7 +1873,7 @@ export function TraderDashboardPage() {
                         Online MoMo / Card (Paystack)
                       </h2>
                       <p className="mt-1 text-xs text-slate-600">
-                        Online gateway setup is currently paused. When enabled, Ghana Mobile Money and Card payments automatically unlock your account.
+                        Online gateway setup is currently paused. When enabled, Ghana Mobile Money and Card payments activate your daily pass instantly.
                       </p>
                     </div>
 
@@ -1839,7 +1909,7 @@ export function TraderDashboardPage() {
                       onClick={() => void paySubscriptionPaystack()}
                       className="w-full rounded-xl bg-[#07193f] py-3 text-sm font-bold text-white hover:bg-[#102a63] disabled:opacity-60"
                     >
-                      {subBusy ? 'Checking Gateway...' : `Pay ${sym} ${monthlyFee.toFixed(2)} Monthly Subscription`}
+                      {subBusy ? 'Checking Gateway...' : `Pay ${sym} ${totalPassAmount.toFixed(2)} for ${payDays}-Day Pass`}
                     </button>
 
                     {fallbackPayUrl && fallbackPayRef && (
@@ -1865,10 +1935,10 @@ export function TraderDashboardPage() {
                   </div>
                 </div>
 
-                {/* Subscription Payment History */}
+                {/* Daily Pass Payment History */}
                 <div className="overflow-x-auto rounded-2xl bg-white p-6 shadow-sm border border-slate-200/70">
                   <h3 className="font-display text-base font-extrabold text-[#07193f] mb-3">
-                    Subscription Payment History ({data?.subscriptionPayments?.length ?? 0})
+                    Daily Pass Payment History ({data?.subscriptionPayments?.length ?? 0})
                   </h3>
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-slate-200 text-slate-500">

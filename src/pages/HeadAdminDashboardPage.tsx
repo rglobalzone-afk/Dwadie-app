@@ -496,9 +496,11 @@ export function HeadAdminDashboardPage() {
         tagline: settingsDraft.tagline,
         customerActivationFee: Number(settingsDraft.customerActivationFee),
         traderSubscriptionFee: Number(settingsDraft.traderSubscriptionFee),
+        traderDailyRate: Number(settingsDraft.traderDailyRate ?? 5),
+        dailyStreamingHours: Number(settingsDraft.dailyStreamingHours ?? 4),
         traderTrialDays: Number(settingsDraft.traderTrialDays),
         billingDayOfMonth: Number(settingsDraft.billingDayOfMonth ?? 29),
-        gracePeriodDays: Number(settingsDraft.gracePeriodDays ?? 3),
+        gracePeriodDays: Number(settingsDraft.gracePeriodDays ?? 1),
         traderOrderFee: Number(settingsDraft.traderOrderFee),
         khayaAssistanceFee: Number(settingsDraft.khayaAssistanceFee ?? 3),
         productsHandlingFee: Number(settingsDraft.productsHandlingFee ?? 2),
@@ -1146,9 +1148,9 @@ export function HeadAdminDashboardPage() {
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-white">Trader Monthly Subscriptions &amp; Cash Approvals</h2>
+                  <h2 className="font-display text-lg font-bold text-white">Trader Daily Pay-As-You-Go Passes &amp; Cash Approvals</h2>
                   <p className="text-xs text-slate-400">
-                    Approve cash receipts logged by Collection Centres to automatically lift trader restrictions and unlock their shop for the next month.
+                    Approve cash receipts logged by Collection Centres to unlock trader accounts for the paid day(s) with the configured daily live streaming hour limit.
                   </p>
                 </div>
                 <button
@@ -1592,8 +1594,30 @@ export function HeadAdminDashboardPage() {
                   <input type="number" step="0.01" value={settingsDraft.customerActivationFee ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, customerActivationFee: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-slate-400">Trader Monthly Subscription ({sym})</label>
-                  <input type="number" step="0.01" value={settingsDraft.traderSubscriptionFee ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, traderSubscriptionFee: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
+                  <label className="mb-1 block text-slate-400">Trader Daily Pay-As-You-Go Rate ({sym} / day)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    step="0.01"
+                    value={settingsDraft.traderDailyRate ?? '5.00'}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, traderDailyRate: e.target.value })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">Suggested daily rate paid only on days traders sell.</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">Daily Live Streaming Limit (Hours / day, 1–12)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    step={1}
+                    value={settingsDraft.dailyStreamingHours ?? 4}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, dailyStreamingHours: Math.min(12, Math.max(1, Number(e.target.value) || 1)) })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">Strictly capped below 24h; resets at midnight UTC.</p>
                 </div>
                 <div>
                   <label className="mb-1 block text-slate-400">Trader Free Trial (Days)</label>

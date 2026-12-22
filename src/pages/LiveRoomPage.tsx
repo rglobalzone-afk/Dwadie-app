@@ -71,6 +71,14 @@ interface SessionPayload {
   canParticipate: boolean;
   activationRequired: boolean;
   activationFee: string;
+  streamingUsage?: {
+    dailyStreamingHours: number;
+    dailyLimitMinutes: number;
+    streamingMinutesUsedToday: number;
+    streamingMinutesRemainingToday: number;
+    streamingLimitReached: boolean;
+    resetsAtUtc: string;
+  } | null;
   providerStatus: { provider: string; configured: boolean; note: string };
 }
 
@@ -389,7 +397,7 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
               <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
               <strong>{data.trader.subscriptionState.customerFacingLabel || 'Limited Availability'}</strong>
               <span className="hidden sm:inline text-amber-200/85">
-                — Host trader cannot respond to customers until their monthly subscription is settled and approved.
+                — Host trader cannot respond to customers until their daily pay-as-you-go pass is active.
               </span>
             </span>
             {user?.role === 'TRADER' && user.traderProfile?.id === data.trader.id && (
@@ -397,12 +405,30 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
                 onClick={() => navigate('/trader')}
                 className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
               >
-                Settle Subscription
+                Activate Daily Pass
               </button>
             )}
           </div>
         </div>
       )}
+
+      {user?.role === 'TRADER' &&
+        user.traderProfile?.id === data.trader?.id &&
+        data.streamingUsage &&
+        (data.streamingUsage.streamingLimitReached || data.streamingUsage.streamingMinutesRemainingToday <= 30) && (
+          <div className={`border-b px-4 py-2.5 text-xs ${data.streamingUsage.streamingLimitReached ? 'bg-rose-950/90 border-rose-500/40 text-rose-100' : 'bg-amber-950/80 border-amber-500/40 text-amber-100'}`}>
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+              <span>
+                {data.streamingUsage.streamingLimitReached
+                  ? `Daily streaming limit reached (${data.streamingUsage.dailyStreamingHours}h/day). Your mic and camera are paused until midnight UTC.`
+                  : `Daily streaming time running low: ${data.streamingUsage.streamingMinutesRemainingToday} min left of your ${data.streamingUsage.dailyStreamingHours}h/day allowance.`}
+              </span>
+              <span className="font-mono text-[11px] opacity-80">
+                {data.streamingUsage.streamingMinutesUsedToday}/{data.streamingUsage.dailyLimitMinutes} min used today
+              </span>
+            </div>
+          </div>
+        )}
 
       {incomingRequest && (
         <div className="bg-emerald-950/90 border-b border-emerald-500/40 px-4 py-3">

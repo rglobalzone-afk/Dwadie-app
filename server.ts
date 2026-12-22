@@ -99,6 +99,9 @@ import {
   computeTraderSubscriptionState,
   maybeSendMonthlyTraderReminder,
   activateTraderSubscriptionCycle,
+  getEffectiveDailyRate,
+  getEffectiveDailyStreamingHours,
+  getTraderStreamingUsageToday,
   loadSponsorAds,
   isSafeHttpOrRelativeUrl,
 } from './src/server/subscriptions.ts';
@@ -172,9 +175,11 @@ async function getSettings() {
       khayaAssistanceFee: '3.00',
       productsHandlingFee: '2.00',
       traderSubscriptionFee: '50.00',
+      traderDailyRate: '5.00',
+      dailyStreamingHours: 4,
       traderTrialDays: 7,
       billingDayOfMonth: 29,
-      gracePeriodDays: 3,
+      gracePeriodDays: 1,
     })
     .onConflictDoNothing()
     .returning();
@@ -1484,6 +1489,7 @@ app.post('/api/auth/whatsapp/login-verify', async (req, res) => {
         const check = await verifyWhatsAppOtpViaMessageCentral({
           verificationId: record.codeHash.replace(/^mc:/, ''),
           code: parsed.data.code,
+          whatsappNumber: record.targetPhone,
         });
         matched = check.verified;
         if (!check.verified) {
@@ -2393,6 +2399,7 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
         const check = await verifyWhatsAppOtpViaMessageCentral({
           verificationId,
           code: parsed.data.code,
+          whatsappNumber: record.targetPhone,
         });
         matched = check.verified;
         if (!check.verified) {
@@ -3053,11 +3060,20 @@ app.post('/api/customer/activation-details', requireRoles('CUSTOMER'), async (re
     const assignedDp = await assignBestDeliveryPoint(loc.area.id);
     const now = new Date();
 
+    const [currentUser] = await db
+      .select({ whatsappNumber: users.whatsappNumber, whatsappVerified: users.whatsappVerified })
+      .from(users)
+      .where(eq(users.id, actor.userId))
+      .limit(1);
+    const numberChanged = currentUser?.whatsappNumber !== normalizedPhone;
+    const stillVerified = Boolean(currentUser?.whatsappVerified && !numberChanged);
+
     await db
       .update(users)
       .set({
         phone: normalizedPhone,
         whatsappNumber: normalizedPhone,
+        ...(numberChanged ? { whatsappVerified: false, whatsappVerifiedAt: null } : {}),
         updatedAt: now,
       })
       .where(eq(users.id, actor.userId));
@@ -3089,6 +3105,7 @@ app.post('/api/customer/activation-details', requireRoles('CUSTOMER'), async (re
         covered: Boolean(assignedDp),
         deliveryCode: assignedDp?.deliveryCode ?? null,
         whatsappProvided: true,
+        whatsappVerified: stillVerified,
       },
       reason: 'Customer confirmed location and WhatsApp number for account activation',
     });
@@ -3100,6 +3117,7 @@ app.post('/api/customer/activation-details', requireRoles('CUSTOMER'), async (re
     res.json({
       ok: true,
       whatsappNumber: normalizedPhone,
+      whatsappVerified: stillVerified,
       location: {
         country: loc.country.name,
         region: loc.region.name,
@@ -3215,7 +3233,7 @@ app.post('/api/payments/customer-activation', requireRoles('CUSTOMER'), async (r
       return;
     }
     const [freshUser] = await db
-      .select({ whatsappNumber: users.whatsappNumber, phone: users.phone })
+      .select({ whatsappNumber: users.whatsappNumber, phone: users.phone, whatsappVerified: users.whatsappVerified })
       .from(users)
       .where(eq(users.id, req.actor!.userId))
       .limit(1);
@@ -3224,6 +3242,13 @@ app.post('/api/payments/customer-activation', requireRoles('CUSTOMER'), async (r
       res.status(400).json({
         code: 'ACTIVATION_DETAILS_REQUIRED',
         error: 'Please provide your delivery location and WhatsApp number before completing account activation.',
+      });
+      return;
+    }
+    if (!freshUser?.whatsappVerified) {
+      res.status(400).json({
+        code: 'WHATSAPP_VERIFICATION_REQUIRED',
+        error: 'Please verify your WhatsApp number with the 6-digit activation code before paying the activation fee.',
       });
       return;
     }
@@ -3420,14 +3445,20 @@ app.post('/api/wallet/pay-activation', requireRoles('CUSTOMER'), async (req: Aut
         throw Object.assign(new Error('Your customer account is already activated.'), { statusCode: 409 });
       }
       const [freshUser] = await tx
-        .select({ whatsappNumber: users.whatsappNumber, phone: users.phone })
+        .select({ whatsappNumber: users.whatsappNumber, phone: users.phone, whatsappVerified: users.whatsappVerified })
         .from(users)
         .where(eq(users.id, actor.userId))
         .limit(1);
       if (!cp.areaId || !(freshUser?.whatsappNumber || freshUser?.phone)) {
         throw Object.assign(
           new Error('Please provide your delivery location and WhatsApp number before completing account activation.'),
-          { statusCode: 400 },
+          { statusCode: 400, code: 'ACTIVATION_DETAILS_REQUIRED' },
+        );
+      }
+      if (!freshUser?.whatsappVerified) {
+        throw Object.assign(
+          new Error('Please verify your WhatsApp number with the 6-digit activation code before paying the activation fee.'),
+          { statusCode: 400, code: 'WHATSAPP_VERIFICATION_REQUIRED' },
         );
       }
 
@@ -3510,8 +3541,9 @@ app.post('/api/wallet/pay-activation', requireRoles('CUSTOMER'), async (req: Aut
     res.json({ ok: true, payment: result.payment, balance: result.balanceAfter.toFixed(2) });
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode;
+    const code = (err as { code?: string }).code;
     if (status) {
-      res.status(status).json({ error: (err as Error).message });
+      res.status(status).json({ error: (err as Error).message, ...(code ? { code } : {}) });
       return;
     }
     handleRouteError(res, err, 'Failed to pay activation from balance.');
@@ -3955,8 +3987,12 @@ app.get('/api/live/sessions/:id', async (req, res) => {
     });
 
     const activeProduct = traderProducts.find((p) => p.id === session.activeProductId) ?? traderProducts[0] ?? null;
+    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const streamingUsage = trader
+      ? await getTraderStreamingUsageToday(trader.id, dailyHours)
+      : null;
     const traderWithState = trader
-      ? { ...trader, subscriptionState: computeTraderSubscriptionState(trader, settings) }
+      ? { ...trader, subscriptionState: computeTraderSubscriptionState(trader, settings, new Date(), streamingUsage ?? undefined) }
       : null;
 
     res.json({
@@ -3971,6 +4007,7 @@ app.get('/api/live/sessions/:id', async (req, res) => {
       canParticipate: isPrivileged,
       activationRequired: Boolean(actor?.role === 'CUSTOMER' && !actor.customerProfile?.isActivated),
       activationFee: settings.customerActivationFee,
+      streamingUsage,
       providerStatus: getLiveVideoProviderStatus(),
     });
   } catch (err) {
@@ -3987,12 +4024,28 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
     }
     const settings = await getSettings();
     const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
-    const subState = computeTraderSubscriptionState(freshTrader || { ...trader, subscriptionRenewsAt: null }, settings);
+    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const streamingUsage = await getTraderStreamingUsageToday(trader.id, dailyHours);
+    const subState = computeTraderSubscriptionState(
+      freshTrader || { ...trader, subscriptionRenewsAt: null },
+      settings,
+      new Date(),
+      streamingUsage,
+    );
     if (subState.isRestricted) {
       res.status(403).json({
         code: 'TRADER_SUBSCRIPTION_REQUIRED',
         subscriptionState: subState,
-        error: subState.bannerMessage || `Monthly subscription (${settings.currencySymbol} ${subState.monthlyFee}) required to go live.`,
+        error: subState.bannerMessage || `Daily pay-as-you-go pass (${settings.currencySymbol} ${subState.dailyRate}/day) required to go live.`,
+      });
+      return;
+    }
+    if (streamingUsage.streamingLimitReached) {
+      res.status(403).json({
+        code: 'DAILY_STREAM_LIMIT_REACHED',
+        streamingUsage,
+        subscriptionState: subState,
+        error: `Daily live streaming limit reached (${streamingUsage.dailyStreamingHours}h/day). Your allowance resets automatically at midnight UTC so live streaming is never non-stop 24 hours.`,
       });
       return;
     }
@@ -4116,7 +4169,11 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       .where(eq(traderProfiles.id, session.traderId))
       .limit(1);
     const settings = await getSettings();
-    const subState = trader ? computeTraderSubscriptionState(trader, settings) : null;
+    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const streamingUsage = trader ? await getTraderStreamingUsageToday(trader.id, dailyHours) : null;
+    const subState = trader
+      ? computeTraderSubscriptionState(trader, settings, new Date(), streamingUsage ?? undefined)
+      : null;
 
     let role: 'HOST' | 'SPEAKER' | 'VIEWER' | 'OBSERVER' = 'OBSERVER';
     let identity = `obs-${crypto.randomBytes(6).toString('hex')}`;
@@ -4135,8 +4192,8 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       if (actor.role === 'TRADER' && actor.traderProfile?.id === session.traderId) {
         role = 'HOST';
         isHost = true;
-        // Restricted traders can observe waiting customers, but cannot publish mic/camera until settled
-        if (!subState?.isRestricted && trader?.verificationStatus === 'APPROVED') {
+        // Restricted traders or traders past their daily streaming hour cap cannot publish mic/camera
+        if (!subState?.isRestricted && !streamingUsage?.streamingLimitReached && trader?.verificationStatus === 'APPROVED') {
           canPublishAudio = true;
           canPublishVideo = true;
           isRoomAdmin = true;
@@ -4192,6 +4249,8 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       isHost,
       isObserver: role === 'OBSERVER',
       traderRestricted: Boolean(subState?.isRestricted),
+      streamingLimitReached: Boolean(streamingUsage?.streamingLimitReached),
+      streamingUsage,
     });
   } catch (err) {
     handleRouteError(res, err, 'Failed to generate live video token.');
@@ -4256,7 +4315,7 @@ app.post('/api/live/sessions/:id/moderate', requireRoles('TRADER'), async (req: 
       res.status(403).json({
         code: 'TRADER_SUBSCRIPTION_REQUIRED',
         subscriptionState: subState,
-        error: subState.bannerMessage || `Settle your monthly subscription (${subSettings.currencySymbol} ${subState.monthlyFee}) before responding to customers in live rooms.`,
+        error: subState.bannerMessage || `Activate a daily pay-as-you-go pass (${subSettings.currencySymbol} ${subState.dailyRate}/day) before responding to customers in live rooms.`,
       });
       return;
     }
@@ -4405,7 +4464,7 @@ app.post('/api/purchase-requests', requireRoles('TRADER'), async (req: AuthReque
       res.status(403).json({
         code: 'TRADER_SUBSCRIPTION_REQUIRED',
         subscriptionState: subState,
-        error: subState.bannerMessage || `Settle your monthly subscription (${subSettings.currencySymbol} ${subState.monthlyFee}) before responding to customers or sending purchase requests.`,
+        error: subState.bannerMessage || `Activate a daily pay-as-you-go pass (${subSettings.currencySymbol} ${subState.dailyRate}/day) before responding to customers or sending purchase requests.`,
       });
       return;
     }
@@ -4821,7 +4880,9 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
         .limit(20),
     ]);
 
-    const subscriptionState = computeTraderSubscriptionState(profile, settings);
+    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const streamingUsage = await getTraderStreamingUsageToday(profile.id, dailyHours);
+    const subscriptionState = computeTraderSubscriptionState(profile, settings, new Date(), streamingUsage);
     await maybeSendMonthlyTraderReminder(profile, settings, subscriptionState);
 
     // Waiting customers online in this trader's live sessions (visible even when restricted so trader sees who is waiting!)
@@ -4858,7 +4919,7 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
       .orderBy(collectionCentres.name);
 
     const proration = calculateProratedSubscription(
-      Number(settings.traderSubscriptionFee),
+      getEffectiveDailyRate(settings),
       profile.trialEndsAt ?? new Date(),
     );
 
@@ -4900,6 +4961,7 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
     res.json({
       profile: { ...profile, subscriptionState },
       subscriptionState,
+      streamingUsage,
       subscriptionPayments: subPayments,
       waitingCustomers,
       collectionCentres: activeCollectionCentres,
@@ -4918,16 +4980,24 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
   }
 });
 
-// Trader Monthly Subscription via Paystack Mobile Money / Card
+// Trader Daily Pay-As-You-Go Pass via Paystack Mobile Money / Card
 app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async (req: AuthRequest, res) => {
   try {
-    const schema = z.object({ channels: PAYSTACK_CHANNELS_SCHEMA }).optional();
+    const schema = z
+      .object({
+        channels: PAYSTACK_CHANNELS_SCHEMA,
+        days: z.number().int().min(1).max(30).default(1),
+      })
+      .optional();
     const body = schema.parse(req.body ?? {});
     const channels = normalizeChannels(body?.channels);
+    const days = body?.days ?? 1;
 
     const trader = req.actor!.traderProfile!;
     const settings = await getSettings();
-    const feeAmount = Math.round(Number(settings.traderSubscriptionFee) * 100) / 100;
+    const dailyRate = getEffectiveDailyRate(settings);
+    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const feeAmount = Math.round(dailyRate * days * 100) / 100;
     const paymentRef = await generateRef('TSB');
     const idempotencyKey = `tsb-${trader.id}-${Date.now()}`;
 
@@ -4943,6 +5013,9 @@ app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async 
         traderId: trader.id,
         traderMarketId: trader.marketId,
         businessName: trader.businessName,
+        days,
+        dailyRate: dailyRate.toFixed(2),
+        dailyStreamingHours: dailyHours,
       },
     });
 
@@ -4957,7 +5030,7 @@ app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async 
         amount: feeAmount.toFixed(2),
         currencyCode: settings.currencyCode,
         status: initResult.status,
-        rawStatusNote: initResult.note,
+        rawStatusNote: `${days} day(s) daily pay-as-you-go pass @ ${settings.currencySymbol}${dailyRate.toFixed(2)}/day (${dailyHours}h/day live limit). ${initResult.note || ''}`.trim(),
       })
       .returning();
 
@@ -4965,15 +5038,31 @@ app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async 
       actorUserId: req.actor!.userId,
       actorEmail: req.actor!.email,
       actorRole: 'TRADER',
-      action: 'TRADER_SUBSCRIPTION_PAYSTACK_INITIATED',
+      action: 'TRADER_DAILY_PASS_PAYSTACK_INITIATED',
       entityType: 'payments',
       entityId: paymentRef,
-      newValue: { traderMarketId: trader.marketId, amount: feeAmount.toFixed(2), channels, mode: initResult.mode },
+      newValue: {
+        traderMarketId: trader.marketId,
+        days,
+        dailyRate: dailyRate.toFixed(2),
+        dailyStreamingHours: dailyHours,
+        amount: feeAmount.toFixed(2),
+        channels,
+        mode: initResult.mode,
+      },
     });
 
-    res.status(201).json({ payment, paymentInit: initResult, monthlyFee: feeAmount.toFixed(2), currencySymbol: settings.currencySymbol });
+    res.status(201).json({
+      payment,
+      paymentInit: initResult,
+      dailyRate: dailyRate.toFixed(2),
+      dailyStreamingHours: dailyHours,
+      days,
+      monthlyFee: feeAmount.toFixed(2),
+      currencySymbol: settings.currencySymbol,
+    });
   } catch (err) {
-    handleRouteError(res, err, 'Failed to initiate trader subscription payment.');
+    handleRouteError(res, err, 'Failed to initiate daily pass payment.');
   }
 });
 
@@ -7623,6 +7712,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       tagline: z.string().max(120).optional(),
       customerActivationFee: z.number().min(0).optional(),
       traderSubscriptionFee: z.number().min(0).optional(),
+      traderDailyRate: z.number().min(0).max(10000).optional(),
+      dailyStreamingHours: z.number().int().min(1).max(12).optional(),
       traderTrialDays: z.number().int().min(0).max(90).optional(),
       traderOrderFee: z.number().min(0).optional(),
       khayaAssistanceFee: z.number().min(0).max(500).optional(),
@@ -7647,6 +7738,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         ...(body.tagline !== undefined ? { tagline: body.tagline } : {}),
         ...(body.customerActivationFee !== undefined ? { customerActivationFee: body.customerActivationFee.toFixed(2) } : {}),
         ...(body.traderSubscriptionFee !== undefined ? { traderSubscriptionFee: body.traderSubscriptionFee.toFixed(2) } : {}),
+        ...(body.traderDailyRate !== undefined ? { traderDailyRate: body.traderDailyRate.toFixed(2) } : {}),
+        ...(body.dailyStreamingHours !== undefined ? { dailyStreamingHours: body.dailyStreamingHours } : {}),
         ...(body.traderTrialDays !== undefined ? { traderTrialDays: body.traderTrialDays } : {}),
         ...(body.traderOrderFee !== undefined ? { traderOrderFee: body.traderOrderFee.toFixed(2) } : {}),
         ...(body.khayaAssistanceFee !== undefined ? { khayaAssistanceFee: body.khayaAssistanceFee.toFixed(2) } : {}),
@@ -7675,6 +7768,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       previousValue: {
         brandName: current.brandName,
         traderSubscriptionFee: current.traderSubscriptionFee,
+        traderDailyRate: current.traderDailyRate,
+        dailyStreamingHours: current.dailyStreamingHours,
         traderOrderFee: current.traderOrderFee,
         khayaAssistanceFee: current.khayaAssistanceFee,
         productsHandlingFee: current.productsHandlingFee,
@@ -7723,6 +7818,7 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
   try {
     const schema = z.object({
       traderMarketId: z.string().min(4),
+      days: z.number().int().min(1).max(30).default(1),
       amount: z.number().finite().positive().max(50000),
       receiptRef: z.string().min(2).max(80),
       notes: z.string().max(300).optional(),
@@ -7733,9 +7829,13 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
       ? await db.select().from(collectionCentres).where(eq(collectionCentres.id, admin.assignedFacilityId)).limit(1)
       : [];
     const settings = await getSettings();
-    const expectedFee = Number(settings.traderSubscriptionFee);
+    const dailyRate = getEffectiveDailyRate(settings);
+    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const expectedFee = Math.round(dailyRate * body.days * 100) / 100;
     if (Math.round(body.amount * 100) < Math.round(expectedFee * 100)) {
-      res.status(400).json({ error: `Cash amount must cover the monthly subscription of ${settings.currencySymbol} ${expectedFee.toFixed(2)}.` });
+      res.status(400).json({
+        error: `Cash amount must cover ${body.days} day${body.days === 1 ? '' : 's'} at ${settings.currencySymbol} ${dailyRate.toFixed(2)}/day (${settings.currencySymbol} ${expectedFee.toFixed(2)} total).`,
+      });
       return;
     }
 
@@ -7762,7 +7862,7 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
         amount: body.amount.toFixed(2),
         currencyCode: settings.currencyCode,
         status: 'AWAITING_HEAD_ADMIN_APPROVAL',
-        rawStatusNote: `Confirmed cash at ${facility?.collectionCode ?? 'Collection Centre'} (Receipt: ${body.receiptRef.trim()}). ${body.notes?.trim() ?? ''}`.trim(),
+        rawStatusNote: `${body.days} day(s) daily pay-as-you-go pass (${dailyHours}h/day live limit) cash confirmed at ${facility?.collectionCode ?? 'Collection Centre'} (Receipt: ${body.receiptRef.trim()}). ${body.notes?.trim() ?? ''}`.trim(),
       })
       .returning();
 
@@ -7773,8 +7873,8 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
 
     await db.insert(notifications).values({
       userId: trader.userId,
-      title: 'Cash Subscription Logged',
-      message: `Collection Point confirmed ${settings.currencySymbol}${body.amount.toFixed(2)} (Receipt: ${body.receiptRef.trim()}). Awaiting final Head Admin approval to unlock your account.`,
+      title: 'Daily Pass Cash Logged',
+      message: `Collection Point confirmed ${settings.currencySymbol}${body.amount.toFixed(2)} for ${body.days} day${body.days === 1 ? '' : 's'} (Receipt: ${body.receiptRef.trim()}). Awaiting final Head Admin approval to unlock your account.`,
       linkPath: '/trader',
     });
 
@@ -7783,16 +7883,23 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
       actorEmail: req.actor!.email,
       actorRole: 'COLLECTION_POINT_ADMIN',
       facilityCode: facility?.collectionCode ?? null,
-      action: 'TRADER_SUB_CASH_CONFIRMED',
+      action: 'TRADER_DAILY_PASS_CASH_CONFIRMED',
       entityType: 'payments',
       entityId: paymentRef,
-      newValue: { traderMarketId: trader.marketId, businessName: trader.businessName, amount: body.amount.toFixed(2), receiptRef: body.receiptRef.trim() },
-      reason: body.notes?.trim() || 'Collection point cash confirmation awaiting Head Admin approval',
+      newValue: {
+        traderMarketId: trader.marketId,
+        businessName: trader.businessName,
+        days: body.days,
+        dailyRate: dailyRate.toFixed(2),
+        amount: body.amount.toFixed(2),
+        receiptRef: body.receiptRef.trim(),
+      },
+      reason: body.notes?.trim() || 'Collection point daily pass cash confirmation awaiting Head Admin approval',
     });
 
     res.status(201).json({ payment });
   } catch (err) {
-    handleRouteError(res, err, 'Failed to confirm trader cash subscription.');
+    handleRouteError(res, err, 'Failed to confirm trader daily pass cash payment.');
   }
 });
 
@@ -7884,6 +7991,14 @@ app.post('/api/admin/trader-subscriptions/:paymentId/approve', requireRoles('MAI
         })
         .where(eq(payments.id, pay.id));
 
+      const dailyRate = getEffectiveDailyRate(settings);
+      const parsedDaysMatch = pay.rawStatusNote?.match(/^(\d+)\s+day\(s\)/i);
+      const daysCount = parsedDaysMatch
+        ? Math.min(30, Math.max(1, Number(parsedDaysMatch[1])))
+        : dailyRate > 0
+          ? Math.min(30, Math.max(1, Math.round(Number(pay.amount) / dailyRate)))
+          : 1;
+
       const updatedTrader = await activateTraderSubscriptionCycle({
         executor: tx,
         traderId: trader.id,
@@ -7891,6 +8006,7 @@ app.post('/api/admin/trader-subscriptions/:paymentId/approve', requireRoles('MAI
         amount: pay.amount,
         paymentRef: pay.paymentRef,
         methodLabel: pay.provider,
+        daysCount,
         actingUserId: req.actor!.userId,
         actingRole: 'MAIN_HEAD_ADMIN',
         skipAudit: true,

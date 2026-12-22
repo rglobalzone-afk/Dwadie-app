@@ -171,9 +171,9 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
                 </ul>
               </SectionBlock>
 
-              <SectionBlock title="3. Customer Activation & Trader Subscriptions">
+              <SectionBlock title="3. Customer Activation & Trader Daily Passes">
                 <p>
-                  Browsing products and approved shops is free. One-time buyer activation verifies your shopping account for live room participation and direct purchase requests. Approved traders pay the published monthly subscription fee (after any eligible trial period) and per-order marketplace fee to list inventory and host live rooms.
+                  Browsing products and approved shops is free. One-time buyer activation verifies your shopping account for live room participation and direct purchase requests. Approved traders pay the published daily pay-as-you-go rate (after any eligible trial period) with a fixed daily live streaming hour limit set by the Head Admin, plus the per-order marketplace fee.
                 </p>
               </SectionBlock>
 

@@ -88,7 +88,7 @@ async function checkTraderCanCommunicate(userId: string): Promise<{ allowed: boo
   if (sub.isRestricted) {
     return {
       allowed: false,
-      message: sub.bannerMessage || `Monthly subscription (${settings.currencySymbol} ${sub.monthlyFee}) required to reply to customers.`,
+      message: sub.bannerMessage || `Daily pay-as-you-go pass (${settings.currencySymbol} ${sub.dailyRate}/day) required to reply to customers.`,
     };
   }
   return { allowed: true };

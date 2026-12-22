@@ -189,7 +189,7 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
                     {trader.subscriptionState.customerFacingLabel || 'Limited Availability'}
                   </strong>
                   <p className="mt-0.5 text-amber-900/85">
-                    This trader is currently not fully available to reply or accept new live orders until their monthly subscription is renewed. You can still browse their storefront and products.
+                    This trader is currently not fully available to reply or accept new live orders until their daily pay-as-you-go pass is active. You can still browse their storefront and products.
                   </p>
                 </div>
               </div>

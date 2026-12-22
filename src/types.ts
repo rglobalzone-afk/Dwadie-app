@@ -6,6 +6,8 @@ export interface PlatformSettings {
   currencySymbol: string;
   customerActivationFee: string;
   traderSubscriptionFee: string;
+  traderDailyRate?: string;
+  dailyStreamingHours?: number;
   traderTrialDays: number;
   traderOrderFee: string;
   khayaAssistanceFee?: string;
@@ -168,6 +170,11 @@ export interface TraderSubscriptionState {
   showMonthlyReminder: boolean;
   inGracePeriod: boolean;
   monthlyFee: string;
+  dailyRate?: string;
+  dailyStreamingHours?: number;
+  streamingMinutesUsedToday?: number;
+  streamingMinutesRemainingToday?: number;
+  streamingLimitReached?: boolean;
   trialDays: number;
   billingReminderDay: number;
   gracePeriodDays: number;

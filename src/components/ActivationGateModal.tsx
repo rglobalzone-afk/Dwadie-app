@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, ExternalLink, Lock, MapPin, Phone, Truck, Wallet, X, CheckCircle2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  Eye,
+  Lock,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Truck,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import {
@@ -33,6 +44,12 @@ export function ActivationGateModal({
   const { user, settings, refreshAuth } = useAuth();
   const [busy, setBusy] = useState(false);
   const [detailsBusy, setDetailsBusy] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSentTo, setOtpSentTo] = useState<string | null>(null);
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [localVerified, setLocalVerified] = useState(false);
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const [checkoutRef, setCheckoutRef] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
@@ -48,7 +65,10 @@ export function ActivationGateModal({
 
   const hasSavedLocation = Boolean(user?.customerProfile?.areaId);
   const hasSavedWhatsApp = Boolean(user?.whatsappNumber || user?.phone);
-  const readyForPayment = detailsConfirmed || (hasSavedLocation && hasSavedWhatsApp && !editingDetails);
+  const isWhatsAppVerified = localVerified;
+  const hasStep1Done = detailsConfirmed || (hasSavedLocation && hasSavedWhatsApp && !editingDetails);
+  const readyForPayment = hasStep1Done && isWhatsAppVerified && !editingDetails;
+  const activeCustomerStep: 1 | 2 | 3 = !hasStep1Done || editingDetails ? 1 : !isWhatsAppVerified ? 2 : 3;
 
   useEffect(() => {
     if (!open || !user) return;
@@ -61,11 +81,23 @@ export function ActivationGateModal({
         ? `${user.defaultDeliveryPoint.name} (${user.defaultDeliveryPoint.deliveryCode})`
         : '',
     );
+    setLocalVerified(Boolean(user.whatsappVerified));
     setDetailsConfirmed(false);
     setEditingDetails(!(user.customerProfile?.areaId && (user.whatsappNumber || user.phone)));
+    setOtpCode('');
+    setOtpSentTo(null);
     setError('');
     setFeedback('');
-  }, [open, user?.userId, user?.whatsappNumber, user?.phone, user?.customerProfile?.areaId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user?.userId]);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [otpCooldown]);
 
   if (!open) return null;
 
@@ -74,6 +106,33 @@ export function ActivationGateModal({
   const balanceNum = Number(user?.customerProfile?.walletBalance ?? '0.00');
   const isCustomer = user?.role === 'CUSTOMER';
   const canPayFromBalance = isCustomer && balanceNum >= feeNum;
+
+  const sendWhatsAppOtp = async (targetNumber: string) => {
+    setOtpSending(true);
+    try {
+      const res = await apiFetch('/api/auth/whatsapp/send-code', {
+        method: 'POST',
+        body: JSON.stringify({ whatsappNumber: targetNumber }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        whatsappNumber?: string;
+        retryAfterSeconds?: number;
+      };
+      if (!res.ok) {
+        if (data.retryAfterSeconds) setOtpCooldown(data.retryAfterSeconds);
+        setError(data.error || 'Could not send the WhatsApp verification code.');
+        return false;
+      }
+      setOtpSentTo(data.whatsappNumber || targetNumber);
+      setOtpCooldown(data.retryAfterSeconds ?? 60);
+      setFeedback(data.message || `A 6-digit verification code was sent to ${data.whatsappNumber || targetNumber}.`);
+      return true;
+    } finally {
+      setOtpSending(false);
+    }
+  };
 
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,6 +158,8 @@ export function ActivationGateModal({
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
+        whatsappNumber?: string;
+        whatsappVerified?: boolean;
         specialDeliveryNotice?: string | null;
         location?: { area: string; city: string; covered: boolean; deliveryPoint?: { name: string; deliveryCode: string } | null };
       };
@@ -106,20 +167,63 @@ export function ActivationGateModal({
         setError(data.error || 'Could not save your location and WhatsApp number.');
         return;
       }
-      await refreshAuth();
+      const savedNumber = data.whatsappNumber || whatsappNumber.trim();
+      setWhatsappNumber(savedNumber);
+      setLocalVerified(Boolean(data.whatsappVerified));
       setDetailsConfirmed(true);
       setEditingDetails(false);
-      if (data.specialDeliveryNotice) {
-        setFeedback(data.specialDeliveryNotice);
-      } else if (data.location?.deliveryPoint) {
-        setFeedback(
-          `Details saved! Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}). Complete activation below.`,
-        );
+      await refreshAuth();
+
+      if (data.whatsappVerified) {
+        if (data.specialDeliveryNotice) {
+          setFeedback(data.specialDeliveryNotice);
+        } else if (data.location?.deliveryPoint) {
+          setFeedback(
+            `Details saved! Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}). Complete activation below.`,
+          );
+        } else {
+          setFeedback('Location and verified WhatsApp number saved. Complete activation below.');
+        }
       } else {
-        setFeedback('Location and WhatsApp number saved. Complete activation below.');
+        // Automatically send the 6-digit WhatsApp verification code right away
+        await sendWhatsAppOtp(savedNumber);
       }
     } finally {
       setDetailsBusy(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setFeedback('');
+    const trimmed = otpCode.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      setError('Enter the 6-digit code sent to your WhatsApp.');
+      return;
+    }
+    setOtpVerifying(true);
+    try {
+      const res = await apiFetch('/api/auth/whatsapp/verify-code', {
+        method: 'POST',
+        body: JSON.stringify({ code: trimmed }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        verified?: boolean;
+        whatsappNumber?: string;
+      };
+      if (!res.ok || !data.verified) {
+        setError(data.error || 'Incorrect or expired verification code.');
+        return;
+      }
+      setLocalVerified(true);
+      setOtpCode('');
+      setOtpSentTo(null);
+      setFeedback(`WhatsApp number ${data.whatsappNumber || whatsappNumber} verified! Complete your one-time activation fee below.`);
+      await refreshAuth();
+    } finally {
+      setOtpVerifying(false);
     }
   };
 
@@ -129,8 +233,14 @@ export function ActivationGateModal({
     setBusy(true);
     try {
       const res = await apiFetch('/api/wallet/pay-activation', { method: 'POST' });
-      const data = (await res.json()) as { error?: string; balance?: string };
+      const data = (await res.json()) as { error?: string; code?: string; balance?: string };
       if (!res.ok) {
+        if (data.code === 'ACTIVATION_DETAILS_REQUIRED') {
+          setEditingDetails(true);
+          setDetailsConfirmed(false);
+        } else if (data.code === 'WHATSAPP_VERIFICATION_REQUIRED') {
+          setLocalVerified(false);
+        }
         setError(data.error || 'Could not activate from balance.');
         return;
       }
@@ -190,6 +300,8 @@ export function ActivationGateModal({
         if (data.code === 'ACTIVATION_DETAILS_REQUIRED') {
           setEditingDetails(true);
           setDetailsConfirmed(false);
+        } else if (data.code === 'WHATSAPP_VERIFICATION_REQUIRED') {
+          setLocalVerified(false);
         }
         setError(data.error || 'Could not start online activation payment.');
         return;
@@ -256,31 +368,53 @@ export function ActivationGateModal({
         </h2>
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
           {!user
-            ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: first register, then complete account activation with your location and WhatsApp number.'
-            : 'Complete account activation by confirming your delivery location and WhatsApp number, then paying the one-time activation fee.'}
+            ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, verify your WhatsApp number with a 6-digit code, then complete activation.'
+            : 'Complete activation in 3 quick steps: confirm your location & WhatsApp number, verify the 6-digit WhatsApp code, then pay the one-time activation fee.'}
         </p>
 
-        {/* Two-step clarity indicator */}
-        <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
-          <div
-            className={`rounded-xl border px-3 py-2 font-semibold ${
-              isCustomer && !editingDetails && readyForPayment
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-[#07193f]/20 bg-[#eef3fb] text-[#07193f]'
-            }`}
-          >
-            1. {!user ? 'Register Account' : 'Location & WhatsApp'}
+        {/* Step clarity indicator */}
+        {!user ? (
+          <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded-xl border border-[#07193f]/20 bg-[#eef3fb] px-3 py-2 font-semibold text-[#07193f]">
+              1. Register Account
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-500">
+              2. Verify &amp; Activate ({sym} {feeNum.toFixed(2)})
+            </div>
           </div>
-          <div
-            className={`rounded-xl border px-3 py-2 font-semibold ${
-              isCustomer && readyForPayment
-                ? 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
-                : 'border-slate-200 bg-slate-50 text-slate-500'
-            }`}
-          >
-            2. Activate ({sym} {feeNum.toFixed(2)} once)
+        ) : (
+          <div className="mt-4 grid grid-cols-3 gap-2 text-[11px]">
+            <div
+              className={`rounded-xl border px-2.5 py-2 font-semibold ${
+                activeCustomerStep > 1
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
+              }`}
+            >
+              1. Location &amp; Number
+            </div>
+            <div
+              className={`rounded-xl border px-2.5 py-2 font-semibold ${
+                activeCustomerStep > 2
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : activeCustomerStep === 2
+                    ? 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
+                    : 'border-slate-200 bg-slate-50 text-slate-500'
+              }`}
+            >
+              2. Verify WhatsApp
+            </div>
+            <div
+              className={`rounded-xl border px-2.5 py-2 font-semibold ${
+                readyForPayment
+                  ? 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
+                  : 'border-slate-200 bg-slate-50 text-slate-500'
+              }`}
+            >
+              3. Pay ({sym} {feeNum.toFixed(2)})
+            </div>
           </div>
-        </div>
+        )}
 
         {error && (
           <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
@@ -332,7 +466,7 @@ export function ActivationGateModal({
         ) : (
           <div className="mt-5 space-y-4">
             {/* Step 1: Location & WhatsApp Number */}
-            {isCustomer && (!readyForPayment || editingDetails) ? (
+            {isCustomer && activeCustomerStep === 1 && (
               <form onSubmit={handleSaveDetails} className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
                 <p className="text-xs font-bold text-[#07193f] flex items-center gap-1.5">
                   <MapPin className="h-4 w-4 text-[#07193f]" />
@@ -352,7 +486,7 @@ export function ActivationGateModal({
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    Used by Delivery Managers to call or alert you on WhatsApp when your order is ready.
+                    We&apos;ll send a 6-digit verification code to this WhatsApp number before payment.
                   </p>
                 </div>
 
@@ -395,23 +529,100 @@ export function ActivationGateModal({
 
                 <button
                   type="submit"
-                  disabled={detailsBusy}
+                  disabled={detailsBusy || otpSending}
                   className="w-full rounded-xl bg-[#07193f] py-2.5 text-xs font-bold text-white hover:bg-[#12337d] disabled:opacity-60 transition-colors"
                 >
-                  {detailsBusy ? 'Saving...' : 'Save Location & WhatsApp to Continue'}
+                  {detailsBusy || otpSending ? 'Saving & Sending Code...' : 'Save & Send WhatsApp Verification Code'}
                 </button>
               </form>
-            ) : (
+            )}
+
+            {/* Step 2: Mandatory WhatsApp 6-Digit Code Verification */}
+            {isCustomer && activeCustomerStep === 2 && (
+              <div className="space-y-3 rounded-2xl border border-emerald-200/90 bg-emerald-50/50 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#07193f] flex items-center gap-1.5">
+                      <MessageCircle className="h-4 w-4 text-[#066e5e]" />
+                      Step 2 — Verify Your WhatsApp Number
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
+                      Enter the 6-digit activation code sent to{' '}
+                      <strong className="font-mono text-[#07193f]">{otpSentTo || user.whatsappNumber || user.phone || whatsappNumber}</strong>{' '}
+                      before paying the one-time activation fee.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingDetails(true)}
+                    className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Change
+                  </button>
+                </div>
+
+                <form onSubmit={handleVerifyOtp} className="space-y-2.5">
+                  <div>
+                    <label htmlFor="activation-whatsapp-otp" className="mb-1 block text-xs font-semibold text-slate-700">
+                      6-Digit WhatsApp Code
+                    </label>
+                    <input
+                      id="activation-whatsapp-otp"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      placeholder="123456"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center font-mono text-lg font-bold tracking-[0.35em] text-[#07193f] focus:border-[#066e5e] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={otpVerifying || otpCode.length !== 6}
+                    className="w-full rounded-xl bg-[#066e5e] py-2.5 text-xs font-bold text-white hover:bg-[#05584b] disabled:opacity-55 transition-colors"
+                  >
+                    {otpVerifying ? 'Verifying...' : 'Verify WhatsApp Code'}
+                  </button>
+                </form>
+
+                <div className="flex items-center justify-between pt-1 text-[11px]">
+                  <span className="text-slate-500">Didn&apos;t receive the code?</span>
+                  <button
+                    type="button"
+                    disabled={otpSending || otpCooldown > 0}
+                    onClick={() => {
+                      setError('');
+                      setFeedback('');
+                      void sendWhatsAppOtp(user.whatsappNumber || user.phone || whatsappNumber);
+                    }}
+                    className="font-semibold text-[#07193f] underline underline-offset-2 hover:text-[#12337d] disabled:opacity-50"
+                  >
+                    {otpSending
+                      ? 'Sending...'
+                      : otpCooldown > 0
+                        ? `Resend in ${otpCooldown}s`
+                        : otpSentTo
+                          ? 'Resend WhatsApp Code'
+                          : 'Send WhatsApp Code'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Step 3: Payment (only after Location saved AND WhatsApp verified) */}
+            {(!isCustomer || activeCustomerStep === 3) && (
               <>
                 {isCustomer && (
                   <div className="flex items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
                     <div className="space-y-0.5 min-w-0">
                       <p className="font-bold flex items-center gap-1.5">
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                        Activation Details Confirmed
+                        Location &amp; WhatsApp Verified
                       </p>
                       <p className="truncate text-[11px] text-emerald-900">
-                        WhatsApp: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong>
+                        WhatsApp: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong> (Verified)
                       </p>
                       <p className="truncate text-[11px] text-emerald-900">
                         Delivery:{' '}
