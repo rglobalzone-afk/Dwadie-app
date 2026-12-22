@@ -396,6 +396,9 @@ export const parentOrders = pgTable('parent_orders', {
   pricingRuleSnapshot: jsonb('pricing_rule_snapshot').$type<Record<string, unknown>>(),
   status: text('status').notNull().default('AWAITING_PAYMENT'),
   paymentStatus: text('payment_status').notNull().default('UNPAID'), // UNPAID | PROCESSING | CONFIRMED | AWAITING_PROVIDER_CONFIG | FAILED | REFUNDED
+  specialDeliveryRequired: boolean('special_delivery_required').notNull().default(false),
+  specialDeliveryNote: text('special_delivery_note'),
+  deliveryOtpConfirmedAt: timestamp('delivery_otp_confirmed_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -419,6 +422,16 @@ export const traderSubOrders = pgTable('trader_sub_orders', {
   // Earnings lifecycle: SALE_RECORDED | AWAITING_TRADER_DELIVERY | AWAITING_INSPECTION | INSPECTION_PASSED | DISCREPANCY_UNDER_REVIEW | VERIFIED_EARNINGS | SETTLEMENT_PENDING | PAID
   earningsStatus: text('earnings_status').notNull().default('SALE_RECORDED'),
   status: text('status').notNull().default('AWAITING_PAYMENT'),
+  traderHandoverConfirmed: boolean('trader_handover_confirmed').notNull().default(false),
+  traderHandoverConfirmedAt: timestamp('trader_handover_confirmed_at'),
+  traderPaymentConfirmed: boolean('trader_payment_confirmed').notNull().default(false),
+  traderPaymentConfirmedAt: timestamp('trader_payment_confirmed_at'),
+  traderConfirmationNote: text('trader_confirmation_note'),
+  collectionStatus: text('collection_status').notNull().default('PENDING'), // PENDING | COLLECTED | NOT_COLLECTED
+  collectionConfirmedAt: timestamp('collection_confirmed_at'),
+  collectionEvidenceUrl: text('collection_evidence_url'),
+  collectionNotes: text('collection_notes'),
+  collectionConfirmedByUserId: uuid('collection_confirmed_by_user_id'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 }, (t) => [index('trader_sub_orders_parent_idx').on(t.parentOrderId), index('trader_sub_orders_trader_idx').on(t.traderId)]);

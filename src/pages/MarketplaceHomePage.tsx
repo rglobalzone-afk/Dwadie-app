@@ -571,7 +571,7 @@ export function MarketplaceHomePage() {
                 <div>
                   <p className="text-sm font-bold text-[#07193f]">No traders are broadcasting live right now</p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    When verified traders start a live market session, they appear here automatically with live video and group chat.
+                    When verified traders start a live market session, visitors can watch and hear the live market right away — even before registering.
                   </p>
                 </div>
               </div>
@@ -615,9 +615,10 @@ export function MarketplaceHomePage() {
                       </div>
                       <div className="absolute bottom-3 left-3 right-3 text-white">
                         <p className="truncate text-sm font-extrabold">{sess.title}</p>
-                        <p className="truncate text-[11px] text-white/80">
-                          {sess.trader?.businessName} · {traderLoc}
-                        </p>
+                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-white/85">
+                          <span className="truncate">{sess.trader?.businessName} · {traderLoc}</span>
+                          <span className="shrink-0 font-bold text-[#f5c418]">Watch Free →</span>
+                        </div>
                       </div>
                     </div>
                   </button>

@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { detectRestrictedContactInfo } from './src/lib/contactGuard.ts';
 
 import { db } from './src/db/index.ts';
 import {
@@ -1197,7 +1198,56 @@ app.post('/api/auth/ops/login', async (req, res) => {
   }
 });
 
-// Customer & Trader Marketplace Login (/login)
+// Helper to locate a user by email or Ghanaian/international WhatsApp/phone number
+async function findUserByPhoneOrWhatsApp(rawPhone: string) {
+  const trimmed = rawPhone.trim();
+  const normalized = normalizeWhatsAppNumber(trimmed);
+  const candidates = new Set<string>([trimmed]);
+  if (normalized) {
+    candidates.add(normalized);
+    candidates.add(normalized.slice(1)); // digits without '+'
+    if (normalized.startsWith('+233') && normalized.length === 13) {
+      candidates.add(`0${normalized.slice(4)}`);
+    }
+  }
+  const list = [...candidates].filter(Boolean);
+  if (list.length === 0) return undefined;
+  const [found] = await db
+    .select()
+    .from(users)
+    .where(or(inArray(users.whatsappNumber, list), inArray(users.phone, list)))
+    .limit(1);
+  return found;
+}
+
+function buildSyntheticWhatsAppEmail(normalizedPhone: string): string {
+  const digits = normalizedPhone.replace(/\D/g, '');
+  return `wa.${digits}@whatsapp.dwadie.local`;
+}
+
+function validateSafeEvidenceUrl(input: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (input === undefined || input === null || input === '') return { ok: true, value: null };
+  if (typeof input !== 'string') return { ok: false, error: 'Invalid evidence format.' };
+  const trimmed = input.trim();
+  if (trimmed.startsWith('data:image/')) {
+    const check = validateSafeAvatarDataUrl(trimmed);
+    if (!check.ok) {
+      return { ok: false, error: 'Evidence photo must be a JPG, PNG, or WebP image (max 500 KB).' };
+    }
+    return { ok: true, value: check.value };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return { ok: false, error: 'Evidence link must start with https:// or http://.' };
+    }
+    return { ok: true, value: parsed.toString() };
+  } catch {
+    return { ok: false, error: 'Provide a valid evidence photo or https:// link.' };
+  }
+}
+
+// Customer & Trader Marketplace Login (/login) — accepts Email OR WhatsApp/Phone number
 app.post('/api/auth/login', async (req, res) => {
   try {
     const schema = z.object({
@@ -1207,12 +1257,13 @@ app.post('/api/auth/login', async (req, res) => {
     const body = schema.parse(req.body);
     const id = body.identifier.trim().toLowerCase();
 
-    let [user] = await db.select().from(users).where(eq(users.email, id)).limit(1);
+    let user: typeof users.$inferSelect | undefined;
+    [user] = await db.select().from(users).where(eq(users.email, id)).limit(1);
     if (!user) {
-      [user] = await db.select().from(users).where(eq(users.phone, body.identifier.trim())).limit(1);
+      user = await findUserByPhoneOrWhatsApp(body.identifier.trim());
     }
     if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
-      res.status(401).json({ error: 'Invalid email/phone or password.' });
+      res.status(401).json({ error: 'Invalid email, WhatsApp number, or password.' });
       return;
     }
     if (user.role === 'MAIN_HEAD_ADMIN') {
@@ -1229,6 +1280,260 @@ app.post('/api/auth/login', async (req, res) => {
     res.json({ user: actor, sessionToken: token });
   } catch (err) {
     handleRouteError(res, err, 'Sign-in failed.');
+  }
+});
+
+// Passwordless WhatsApp OTP Sign-In for Customers & Traders (no email required)
+app.post('/api/auth/whatsapp/login-send', async (req, res) => {
+  try {
+    const schema = z.object({
+      whatsappNumber: z.string().min(6).max(30),
+      countryCode: z.string().regex(/^\+?\d{1,3}$/).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international WhatsApp number.' });
+      return;
+    }
+    const normalized = normalizeWhatsAppNumber(parsed.data.whatsappNumber, parsed.data.countryCode);
+    if (!normalized) {
+      res.status(400).json({
+        error: 'Enter a valid WhatsApp number (e.g. 0241234567, +233241234567, or an international +countrycode number).',
+      });
+      return;
+    }
+
+    const providerStatus = getWhatsAppOtpProviderStatus();
+    if (!providerStatus.configured) {
+      res.status(503).json({
+        error: 'WhatsApp OTP sign-in is not active right now. Sign in with your WhatsApp number and password instead.',
+        configured: false,
+      });
+      return;
+    }
+
+    await ensureDbReady();
+    const user = await findUserByPhoneOrWhatsApp(normalized);
+    if (!user) {
+      res.status(404).json({
+        error: 'No customer or trader account is registered with this WhatsApp number yet. Please create an account first.',
+      });
+      return;
+    }
+    if (user.role !== 'CUSTOMER' && user.role !== 'TRADER') {
+      res.status(403).json({
+        error: 'Staff and Admin accounts must sign in through their dedicated portal.',
+      });
+      return;
+    }
+
+    const [latest] = await db
+      .select({ createdAt: verificationCodes.createdAt })
+      .from(verificationCodes)
+      .where(
+        and(
+          eq(verificationCodes.userId, user.id),
+          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+        ),
+      )
+      .orderBy(desc(verificationCodes.createdAt))
+      .limit(1);
+
+    if (latest) {
+      const elapsedMs = Date.now() - new Date(latest.createdAt).getTime();
+      if (elapsedMs < 60_000) {
+        const retryAfterSeconds = Math.ceil((60_000 - elapsedMs) / 1000);
+        res.status(429).json({
+          error: `Please wait ${retryAfterSeconds}s before requesting another login code.`,
+          retryAfterSeconds,
+        });
+        return;
+      }
+    }
+
+    const expiresInMinutes = 10;
+    const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
+
+    await db
+      .update(verificationCodes)
+      .set({ usedAt: new Date() })
+      .where(
+        and(
+          eq(verificationCodes.userId, user.id),
+          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+          isNull(verificationCodes.usedAt),
+        ),
+      );
+
+    if (providerStatus.provider === 'MESSAGE_CENTRAL') {
+      const delivery = await sendWhatsAppOtpViaMessageCentral({
+        whatsappNumber: normalized,
+        countryCode: parsed.data.countryCode,
+        otpLength: 6,
+      });
+      if (!delivery.sent || !delivery.verificationId) {
+        res.status(delivery.configured ? 502 : 503).json({
+          error: delivery.message || 'Could not deliver the WhatsApp login code. You can also sign in with your WhatsApp number and password.',
+        });
+        return;
+      }
+      await db.insert(verificationCodes).values({
+        userId: user.id,
+        channel: 'WHATSAPP_LOGIN_MC',
+        targetPhone: normalized,
+        targetEmail: user.email,
+        codeHash: `mc:${delivery.verificationId}`,
+        expiresAt,
+      });
+    } else {
+      const otpCode = crypto.randomInt(100000, 1000000).toString();
+      const codeHash = await hashPassword(otpCode);
+      const [created] = await db
+        .insert(verificationCodes)
+        .values({
+          userId: user.id,
+          channel: 'WHATSAPP_LOGIN_NOVU',
+          targetPhone: normalized,
+          targetEmail: user.email,
+          codeHash,
+          expiresAt,
+        })
+        .returning({ id: verificationCodes.id });
+      const delivery = await sendWhatsAppOtpViaNovu({
+        subscriberId: user.id,
+        whatsappNumber: normalized,
+        email: user.email,
+        fullName: user.fullName,
+        otpCode,
+        expiresInMinutes,
+      });
+      if (!delivery.sent) {
+        await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
+        res.status(delivery.configured ? 502 : 503).json({
+          error: delivery.message || 'Could not deliver the WhatsApp login code right now.',
+        });
+        return;
+      }
+    }
+
+    res.json({
+      ok: true,
+      whatsappNumber: normalized,
+      expiresInMinutes,
+      retryAfterSeconds: 60,
+      message: `A 6-digit sign-in code has been sent to your WhatsApp (${normalized}).`,
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not send WhatsApp sign-in code.');
+  }
+});
+
+app.post('/api/auth/whatsapp/login-verify', async (req, res) => {
+  try {
+    const schema = z.object({
+      whatsappNumber: z.string().min(6).max(30),
+      countryCode: z.string().regex(/^\+?\d{1,3}$/).optional(),
+      code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code sent to your WhatsApp.'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Enter a valid phone number and 6-digit code.' });
+      return;
+    }
+    const normalized = normalizeWhatsAppNumber(parsed.data.whatsappNumber, parsed.data.countryCode);
+    if (!normalized) {
+      res.status(400).json({ error: 'Invalid WhatsApp phone number.' });
+      return;
+    }
+
+    const user = await findUserByPhoneOrWhatsApp(normalized);
+    if (!user || (user.role !== 'CUSTOMER' && user.role !== 'TRADER')) {
+      res.status(401).json({ error: 'Invalid sign-in code or account.' });
+      return;
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const [record] = await tx
+        .select()
+        .from(verificationCodes)
+        .where(
+          and(
+            eq(verificationCodes.userId, user.id),
+            inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+            isNull(verificationCodes.usedAt),
+            gt(verificationCodes.expiresAt, new Date()),
+          ),
+        )
+        .orderBy(desc(verificationCodes.createdAt))
+        .limit(1)
+        .for('update');
+
+      if (!record) {
+        return { ok: false as const, status: 400, error: 'No active login code found or it has expired. Request a new code.' };
+      }
+      if (record.attempts >= 5) {
+        await tx.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, record.id));
+        return { ok: false as const, status: 429, error: 'Too many incorrect attempts. Request a new code.' };
+      }
+
+      const isMc = record.channel === 'WHATSAPP_LOGIN_MC' || record.codeHash.startsWith('mc:');
+      let matched = false;
+      let providerErr: string | undefined;
+      let invalidateNow = false;
+      if (isMc) {
+        const check = await verifyWhatsAppOtpViaMessageCentral({
+          verificationId: record.codeHash.replace(/^mc:/, ''),
+          code: parsed.data.code,
+        });
+        matched = check.verified;
+        if (!check.verified) {
+          providerErr = check.message;
+          if (check.reason === 'EXPIRED' || check.reason === 'ALREADY_USED') invalidateNow = true;
+          if (check.reason === 'PROVIDER_ERROR') {
+            return { ok: false as const, status: 502, error: check.message || 'Unable to verify code right now.' };
+          }
+        }
+      } else {
+        matched = await verifyPassword(parsed.data.code, record.codeHash);
+      }
+
+      if (!matched) {
+        const nextAttempts = record.attempts + 1;
+        await tx
+          .update(verificationCodes)
+          .set({ attempts: nextAttempts, ...(invalidateNow || nextAttempts >= 5 ? { usedAt: new Date() } : {}) })
+          .where(eq(verificationCodes.id, record.id));
+        const left = Math.max(0, 5 - nextAttempts);
+        return {
+          ok: false as const,
+          status: nextAttempts >= 5 ? 429 : 400,
+          error: invalidateNow
+            ? providerErr || 'Code expired. Request a new code.'
+            : left > 0
+              ? `${providerErr || 'Incorrect code.'} ${left} attempt${left === 1 ? '' : 's'} remaining.`
+              : 'Too many incorrect attempts. Request a new code.',
+        };
+      }
+
+      const now = new Date();
+      await tx.update(verificationCodes).set({ usedAt: now }).where(eq(verificationCodes.id, record.id));
+      await tx
+        .update(users)
+        .set({ whatsappNumber: normalized, whatsappVerified: true, whatsappVerifiedAt: now, updatedAt: now })
+        .where(eq(users.id, user.id));
+      return { ok: true as const };
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    const token = signSessionToken({ userId: user.id, role: user.role });
+    setSessionCookie(res, token, req);
+    res.json({ user: await loadActorByUserId(user.id), sessionToken: token });
+  } catch (err) {
+    handleRouteError(res, err, 'WhatsApp sign-in failed.');
   }
 });
 
@@ -1379,12 +1684,12 @@ function validateSafeAvatarDataUrl(input: unknown): { ok: true; value: string | 
   return { ok: true, value: input.trim() };
 }
 
-// Customer Registration with dynamic location + permanent Market ID
+// Customer Registration with dynamic location + permanent Market ID (email optional when using WhatsApp)
 app.post('/api/auth/register/customer', async (req, res) => {
   try {
     const schema = z.object({
       fullName: z.string().min(2).max(120),
-      email: z.string().email(),
+      email: z.string().email().optional().or(z.literal('')),
       phone: z.string().min(7).max(25),
       password: z.string().min(6).max(128),
       areaId: z.string().uuid(),
@@ -1398,12 +1703,29 @@ app.post('/api/auth/register/customer', async (req, res) => {
       res.status(400).json({ error: avatarCheck.error });
       return;
     }
-    const email = body.email.toLowerCase().trim();
+    const normalizedPhone = normalizeWhatsAppNumber(body.phone);
+    if (!normalizedPhone) {
+      res.status(400).json({
+        error: 'Enter a valid Ghanaian (+233) or international WhatsApp phone number.',
+      });
+      return;
+    }
+    const rawEmail = (body.email || '').toLowerCase().trim();
+    const email = rawEmail || buildSyntheticWhatsAppEmail(normalizedPhone);
     await ensureDbReady();
 
     const exists = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
     if (exists.length > 0) {
-      res.status(409).json({ error: 'An account with this email already exists.' });
+      res.status(409).json({
+        error: rawEmail
+          ? 'An account with this email already exists.'
+          : 'An account with this WhatsApp number already exists.',
+      });
+      return;
+    }
+    const existingPhone = await findUserByPhoneOrWhatsApp(normalizedPhone);
+    if (existingPhone) {
+      res.status(409).json({ error: 'An account with this WhatsApp/phone number already exists.' });
       return;
     }
 
@@ -1434,7 +1756,8 @@ app.post('/api/auth/register/customer', async (req, res) => {
         .insert(users)
         .values({
           email,
-          phone: body.phone.trim(),
+          phone: normalizedPhone,
+          whatsappNumber: normalizedPhone,
           fullName: body.fullName.trim(),
           avatarUrl: avatarCheck.value,
           role: 'CUSTOMER',
@@ -1472,7 +1795,7 @@ app.post('/api/auth/register/customer', async (req, res) => {
         title: 'Welcome to the marketplace',
         message: assignedDp
           ? `Your permanent Market ID is ${marketId}. Default delivery point assigned: ${assignedDp.name} (${assignedDp.deliveryCode}).`
-          : `Your permanent Market ID is ${marketId}. Your selected area does not yet have an active delivery point.`,
+          : `Your permanent Market ID is ${marketId}. Your area does not yet have a registered delivery point — orders will kindly use Special Delivery while our office works to open a Delivery Point near you soon. You can update your location anytime in your account.`,
         linkPath: '/account',
       });
 
@@ -1485,18 +1808,21 @@ app.post('/api/auth/register/customer', async (req, res) => {
       user: await loadActorByUserId(createdUser.id),
       sessionToken: token,
       assignedDeliveryPoint: assignedDp,
+      specialDeliveryNotice: assignedDp
+        ? null
+        : 'Your selected area does not yet have a registered delivery point. Orders will kindly use Special Delivery while our office works to provide a Delivery Point soon. You can update your location anytime.',
     });
   } catch (err) {
     handleRouteError(res, err, 'Customer registration failed.');
   }
 });
 
-// Trader Registration (Enters PENDING_VERIFICATION)
+// Trader Registration (Enters PENDING_VERIFICATION; email optional when using WhatsApp)
 app.post('/api/auth/register/trader', async (req, res) => {
   try {
     const schema = z.object({
       fullName: z.string().min(2).max(120),
-      email: z.string().email(),
+      email: z.string().email().optional().or(z.literal('')),
       phone: z.string().min(7).max(25),
       password: z.string().min(6).max(128),
       businessName: z.string().min(2).max(140),
@@ -1517,12 +1843,29 @@ app.post('/api/auth/register/trader', async (req, res) => {
       res.status(400).json({ error: avatarCheck.error });
       return;
     }
-    const email = body.email.toLowerCase().trim();
+    const normalizedPhone = normalizeWhatsAppNumber(body.phone);
+    if (!normalizedPhone) {
+      res.status(400).json({
+        error: 'Enter a valid Ghanaian (+233) or international WhatsApp phone number.',
+      });
+      return;
+    }
+    const rawEmail = (body.email || '').toLowerCase().trim();
+    const email = rawEmail || buildSyntheticWhatsAppEmail(normalizedPhone);
     await ensureDbReady();
 
     const exists = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
     if (exists.length > 0) {
-      res.status(409).json({ error: 'An account with this email already exists.' });
+      res.status(409).json({
+        error: rawEmail
+          ? 'An account with this email already exists.'
+          : 'An account with this WhatsApp number already exists.',
+      });
+      return;
+    }
+    const existingPhone = await findUserByPhoneOrWhatsApp(normalizedPhone);
+    if (existingPhone) {
+      res.status(409).json({ error: 'An account with this WhatsApp/phone number already exists.' });
       return;
     }
 
@@ -1555,7 +1898,8 @@ app.post('/api/auth/register/trader', async (req, res) => {
         .insert(users)
         .values({
           email,
-          phone: body.phone.trim(),
+          phone: normalizedPhone,
+          whatsappNumber: normalizedPhone,
           fullName: body.fullName.trim(),
           avatarUrl: avatarCheck.value,
           role: 'TRADER',
@@ -2675,6 +3019,102 @@ app.post('/api/customer/location', requireRoles('CUSTOMER'), async (req: AuthReq
   }
 });
 
+// Customer Account Activation Step 1: Save/Confirm Location & WhatsApp Number before activation payment
+app.post('/api/customer/activation-details', requireRoles('CUSTOMER'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      areaId: z.string().uuid(),
+      streetAddress: z.string().max(240).optional(),
+      whatsappNumber: z.string().min(6).max(30),
+      countryCode: z.string().regex(/^\+?\d{1,3}$/).optional(),
+    });
+    const body = schema.parse(req.body);
+    const actor = req.actor!;
+    const customer = actor.customerProfile!;
+
+    const normalizedPhone = normalizeWhatsAppNumber(body.whatsappNumber, body.countryCode);
+    if (!normalizedPhone) {
+      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international WhatsApp number.' });
+      return;
+    }
+
+    const existingOwner = await findUserByPhoneOrWhatsApp(normalizedPhone);
+    if (existingOwner && existingOwner.id !== actor.userId) {
+      res.status(409).json({ error: 'This WhatsApp number is already linked to another Dwadie account.' });
+      return;
+    }
+
+    const loc = await resolveLocationSnapshotNames(body.areaId);
+    if (!loc || !loc.area.active) {
+      res.status(400).json({ error: 'Selected location is not active in our service database.' });
+      return;
+    }
+
+    const assignedDp = await assignBestDeliveryPoint(loc.area.id);
+    const now = new Date();
+
+    await db
+      .update(users)
+      .set({
+        phone: normalizedPhone,
+        whatsappNumber: normalizedPhone,
+        updatedAt: now,
+      })
+      .where(eq(users.id, actor.userId));
+
+    await db
+      .update(customerProfiles)
+      .set({
+        countryId: loc.country.id,
+        regionId: loc.region.id,
+        cityId: loc.city.id,
+        areaId: loc.area.id,
+        streetAddress: (body.streetAddress ?? customer.streetAddress ?? '').trim(),
+        defaultDeliveryPointId: assignedDp?.id ?? null,
+        locationCovered: Boolean(assignedDp),
+        updatedAt: now,
+      })
+      .where(eq(customerProfiles.id, customer.id));
+
+    await logAuditEvent({
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: 'CUSTOMER',
+      action: 'CUSTOMER_ACTIVATION_DETAILS_SAVED',
+      entityType: 'customer_profiles',
+      entityId: customer.marketId,
+      newValue: {
+        area: loc.area.name,
+        city: loc.city.name,
+        covered: Boolean(assignedDp),
+        deliveryCode: assignedDp?.deliveryCode ?? null,
+        whatsappProvided: true,
+      },
+      reason: 'Customer confirmed location and WhatsApp number for account activation',
+    });
+
+    const specialDeliveryNotice = assignedDp
+      ? null
+      : `Your area (${loc.area.name}, ${loc.city.name}) does not yet have a registered Delivery Point, so orders will kindly use Special Delivery. Our office will soon provide a Delivery Point and you can update your location anytime.`;
+
+    res.json({
+      ok: true,
+      whatsappNumber: normalizedPhone,
+      location: {
+        country: loc.country.name,
+        region: loc.region.name,
+        city: loc.city.name,
+        area: loc.area.name,
+        covered: Boolean(assignedDp),
+        deliveryPoint: assignedDp,
+      },
+      specialDeliveryNotice,
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to save activation details.');
+  }
+});
+
 app.get('/api/customer/orders', requireRoles('CUSTOMER'), async (req: AuthRequest, res) => {
   try {
     const customerId = req.actor!.customerProfile!.id;
@@ -2772,6 +3212,19 @@ app.post('/api/payments/customer-activation', requireRoles('CUSTOMER'), async (r
     const customer = req.actor!.customerProfile!;
     if (customer.isActivated) {
       res.status(409).json({ error: 'Your customer account is already activated for live conversations.' });
+      return;
+    }
+    const [freshUser] = await db
+      .select({ whatsappNumber: users.whatsappNumber, phone: users.phone })
+      .from(users)
+      .where(eq(users.id, req.actor!.userId))
+      .limit(1);
+    const hasWhatsApp = Boolean(freshUser?.whatsappNumber || freshUser?.phone);
+    if (!customer.areaId || !hasWhatsApp) {
+      res.status(400).json({
+        code: 'ACTIVATION_DETAILS_REQUIRED',
+        error: 'Please provide your delivery location and WhatsApp number before completing account activation.',
+      });
       return;
     }
 
@@ -2965,6 +3418,17 @@ app.post('/api/wallet/pay-activation', requireRoles('CUSTOMER'), async (req: Aut
       if (!cp) throw Object.assign(new Error('Customer profile not found.'), { statusCode: 404 });
       if (cp.isActivated) {
         throw Object.assign(new Error('Your customer account is already activated.'), { statusCode: 409 });
+      }
+      const [freshUser] = await tx
+        .select({ whatsappNumber: users.whatsappNumber, phone: users.phone })
+        .from(users)
+        .where(eq(users.id, actor.userId))
+        .limit(1);
+      if (!cp.areaId || !(freshUser?.whatsappNumber || freshUser?.phone)) {
+        throw Object.assign(
+          new Error('Please provide your delivery location and WhatsApp number before completing account activation.'),
+          { statusCode: 400 },
+        );
       }
 
       const currentBal = await getCustomerWalletBalance(cp.id, tx);
@@ -3383,7 +3847,36 @@ app.get('/api/live/sessions/:id', async (req, res) => {
       return;
     }
     const [trader] = await db
-      .select()
+      .select({
+        id: traderProfiles.id,
+        userId: traderProfiles.userId,
+        marketId: traderProfiles.marketId,
+        businessName: traderProfiles.businessName,
+        description: traderProfiles.description,
+        logoUrl: traderProfiles.logoUrl,
+        bannerUrl: traderProfiles.bannerUrl,
+        categoryId: traderProfiles.categoryId,
+        countryId: traderProfiles.countryId,
+        regionId: traderProfiles.regionId,
+        cityId: traderProfiles.cityId,
+        areaId: traderProfiles.areaId,
+        marketLocation: traderProfiles.marketLocation,
+        marketCorner: traderProfiles.marketCorner,
+        pickupTag: traderProfiles.pickupTag,
+        businessAddress: traderProfiles.businessAddress,
+        operatingHours: traderProfiles.operatingHours,
+        verificationStatus: traderProfiles.verificationStatus,
+        subscriptionStatus: traderProfiles.subscriptionStatus,
+        trialEndsAt: traderProfiles.trialEndsAt,
+        subscriptionRenewsAt: traderProfiles.subscriptionRenewsAt,
+        ratingAvg: traderProfiles.ratingAvg,
+        completedSalesCount: traderProfiles.completedSalesCount,
+        isOnline: traderProfiles.isOnline,
+        isLive: traderProfiles.isLive,
+        referralCode: traderProfiles.referralCode,
+        createdAt: traderProfiles.createdAt,
+        updatedAt: traderProfiles.updatedAt,
+      })
       .from(traderProfiles)
       .where(eq(traderProfiles.id, session.traderId))
       .limit(1);
@@ -3392,12 +3885,21 @@ app.get('/api/live/sessions/:id', async (req, res) => {
       actor?.role === 'TRADER' ||
       actor?.role === 'MAIN_HEAD_ADMIN' ||
       Boolean(actor?.customerProfile?.isActivated);
+    const isHostOrAdmin =
+      actor?.role === 'MAIN_HEAD_ADMIN' ||
+      Boolean(actor?.role === 'TRADER' && actor.traderProfile?.id === session.traderId);
 
-    // Safe read-only public preview: unactivated customers & guests can SEE products,
-    // active public participants, non-private live conversation, and recent purchase activity,
-    // while strictly blocking participation and private bargain messages until activated.
+    // Safe read-only public preview: unregistered visitors & unactivated customers can SEE & HEAR
+    // traders and customers live, see featured products, public participants, non-private live
+    // conversation, and recent purchase activity, while strictly blocking participation and private
+    // bargain messages until registered & activated.
     const [traderProducts, participants, messages, recentSubs] = await Promise.all([
-      db.select().from(products).where(eq(products.traderId, session.traderId)),
+      isHostOrAdmin
+        ? db.select().from(products).where(eq(products.traderId, session.traderId))
+        : db
+            .select()
+            .from(products)
+            .where(and(eq(products.traderId, session.traderId), eq(products.moderationStatus, 'APPROVED'))),
       db
         .select({
           userId: liveParticipants.userId,
@@ -3500,6 +4002,18 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
       activeProductId: z.string().uuid().optional(),
     });
     const body = schema.parse(req.body);
+    const titleGuard = detectRestrictedContactInfo(body.title);
+    const annGuard = detectRestrictedContactInfo(body.announcement || '');
+    if (titleGuard.blocked || annGuard.blocked) {
+      res.status(400).json({
+        code: 'CONTACT_BLOCKED',
+        error:
+          titleGuard.reason ||
+          annGuard.reason ||
+          'Phone numbers, WhatsApp, addresses, and off-app links are not allowed in live session titles or announcements.',
+      });
+      return;
+    }
     const videoStatus = getLiveVideoProviderStatus();
     const roomName = `${trader.marketId.toLowerCase()}-${Date.now()}`;
 
@@ -3810,7 +4324,7 @@ app.post('/api/live/sessions/:id/moderate', requireRoles('TRADER'), async (req: 
 app.post('/api/live/sessions/:id/report', requireAuth, async (req: AuthRequest, res) => {
   try {
     const schema = z.object({
-      reason: z.enum(['SPAM', 'HARASSMENT', 'SCAM_FRAUD', 'COUNTERFEIT', 'INAPPROPRIATE', 'OTHER']),
+      reason: z.enum(['OFF_APP_CONTACT', 'SPAM', 'HARASSMENT', 'SCAM_FRAUD', 'COUNTERFEIT', 'INAPPROPRIATE', 'OTHER']),
       details: z.string().trim().max(500).optional(),
       messageId: z.string().uuid().optional(),
       reportedUserId: z.string().uuid().optional(),
@@ -4047,11 +4561,17 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
       ? await assignBestCollectionCentre(trader.areaId, trader.cityId)
       : null;
 
+    const specialDeliveryRequired = !dp;
+    const effectiveDeliveryMethod = specialDeliveryRequired ? 'HOME_DELIVERY' : body.deliveryMethod;
+    const specialDeliveryNote = specialDeliveryRequired
+      ? 'Your selected area does not yet have a registered delivery point. This order will kindly use Special Delivery while our office works to open a Delivery Point in your area soon. You can update your location anytime.'
+      : null;
+
     const feeCalc = await calculateDeliveryFee({
       countryId: loc.country.id,
       cityId: loc.city.id,
       areaId: loc.area.id,
-      deliveryMethod: body.deliveryMethod,
+      deliveryMethod: effectiveDeliveryMethod,
       serviceLevel: body.serviceLevel,
       weightKg: Number(pr.declaredWeightKg),
     });
@@ -4087,7 +4607,7 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
         orderRef,
         customerId: customer.id,
         customerMarketId: customer.marketId,
-        deliveryMethod: body.deliveryMethod,
+        deliveryMethod: effectiveDeliveryMethod,
         serviceLevel: body.serviceLevel,
         snapshotCountryName: loc.country.name,
         snapshotRegionName: loc.region.name,
@@ -4112,7 +4632,10 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
           khayaAssistanceFee,
           productsHandlingFee,
           serviceFeeTotal,
+          specialDeliveryRequired,
         },
+        specialDeliveryRequired,
+        specialDeliveryNote,
         status: 'AWAITING_PAYMENT',
         paymentStatus: 'UNPAID',
       })
@@ -4353,6 +4876,27 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
       platformFees: mySubOrders.reduce((acc, s) => acc + Number(s.platformOrderFee), 0),
     };
 
+    const subOrderParentIds = [...new Set(mySubOrders.map((s) => s.parentOrderId))];
+    const subOrderParents = subOrderParentIds.length
+      ? await db
+          .select({ id: parentOrders.id, orderRef: parentOrders.orderRef, paymentStatus: parentOrders.paymentStatus })
+          .from(parentOrders)
+          .where(inArray(parentOrders.id, subOrderParentIds))
+      : [];
+    const subParentMap = new Map(subOrderParents.map((p) => [p.id, p]));
+    const enrichedSubOrders = await Promise.all(
+      mySubOrders.map(async (s) => {
+        const items = await db.select().from(orderItems).where(eq(orderItems.subOrderId, s.id));
+        const parent = subParentMap.get(s.parentOrderId);
+        return {
+          ...s,
+          parentOrderRef: parent?.orderRef ?? '',
+          parentPaymentStatus: parent?.paymentStatus ?? 'UNPAID',
+          items,
+        };
+      }),
+    );
+
     res.json({
       profile: { ...profile, subscriptionState },
       subscriptionState,
@@ -4360,7 +4904,7 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
       waitingCustomers,
       collectionCentres: activeCollectionCentres,
       products: myProducts,
-      subOrders: mySubOrders,
+      subOrders: enrichedSubOrders,
       sessions: mySessions,
       purchaseRequests: myRequests,
       referrals: myRefs,
@@ -4631,6 +5175,107 @@ app.post('/api/trader/sub-orders/:id/dispatch-to-collection', requireRoles('TRAD
   }
 });
 
+// Trader confirms goods were taken by Khaya Assistant and/or payment from collection point was received
+app.post('/api/trader/sub-orders/:id/confirm-handover', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const schema = z.object({
+      goodsTaken: z.boolean().default(true),
+      paymentReceived: z.boolean().default(true),
+      note: z.string().max(400).optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+    if (!body.goodsTaken && !body.paymentReceived) {
+      res.status(400).json({ error: 'Select goods taken and/or payment received to confirm.' });
+      return;
+    }
+
+    const [sub] = await db
+      .select()
+      .from(traderSubOrders)
+      .where(and(eq(traderSubOrders.id, req.params.id), eq(traderSubOrders.traderId, trader.id)))
+      .limit(1);
+    if (!sub) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    const now = new Date();
+    const [updated] = await db
+      .update(traderSubOrders)
+      .set({
+        traderHandoverConfirmed: body.goodsTaken ? true : sub.traderHandoverConfirmed,
+        traderHandoverConfirmedAt: body.goodsTaken ? now : sub.traderHandoverConfirmedAt,
+        traderPaymentConfirmed: body.paymentReceived ? true : sub.traderPaymentConfirmed,
+        traderPaymentConfirmedAt: body.paymentReceived ? now : sub.traderPaymentConfirmedAt,
+        traderConfirmationNote: body.note?.trim() || sub.traderConfirmationNote,
+        updatedAt: now,
+      })
+      .where(eq(traderSubOrders.id, sub.id))
+      .returning();
+
+    const parts: string[] = [];
+    if (body.goodsTaken) parts.push('goods successfully handed over');
+    if (body.paymentReceived) parts.push('payment from collection point received');
+    const summary = `Trader confirmed ${parts.join(' and ')}.${body.note?.trim() ? ` Note: ${body.note.trim()}` : ''}`;
+
+    await db.insert(orderStatusEvents).values({
+      parentOrderId: sub.parentOrderId,
+      subOrderId: sub.id,
+      customerMarketId: sub.customerMarketId,
+      traderMarketId: sub.traderMarketId,
+      actingUserId: req.actor!.userId,
+      actingRole: 'TRADER',
+      previousStatus: sub.status,
+      newStatus: sub.status,
+      facilityCode: sub.snapshotCollectionCode,
+      notes: summary,
+    });
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'TRADER',
+      action: 'TRADER_HANDOVER_PAYMENT_CONFIRMED',
+      entityType: 'trader_sub_orders',
+      entityId: sub.subOrderRef,
+      facilityCode: sub.snapshotCollectionCode,
+      newValue: {
+        goodsTaken: body.goodsTaken,
+        paymentReceived: body.paymentReceived,
+        note: body.note?.trim() || null,
+      },
+    });
+
+    if (sub.assignedCollectionCentreId) {
+      const colAdmins = await db
+        .select({ userId: adminAccounts.userId })
+        .from(adminAccounts)
+        .where(
+          and(
+            eq(adminAccounts.adminRole, 'COLLECTION_POINT_ADMIN'),
+            eq(adminAccounts.assignedFacilityId, sub.assignedCollectionCentreId),
+            eq(adminAccounts.active, true),
+          ),
+        );
+      if (colAdmins.length > 0) {
+        await db.insert(notifications).values(
+          colAdmins.map((ca) => ({
+            userId: ca.userId,
+            title: `Trader confirmed ${sub.subOrderRef}`,
+            message: summary,
+            linkPath: '/ops',
+          })),
+        );
+      }
+    }
+
+    res.json({ subOrder: updated });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to confirm handover and payment.');
+  }
+});
+
 // ── Unified Ops Portal (/ops) — Strictly Facility-Scoped ────────────────────
 app.get(
   '/api/ops/overview',
@@ -4674,6 +5319,7 @@ app.get(
             ? db
                 .select({
                   id: traderProfiles.id,
+                  userId: traderProfiles.userId,
                   businessName: traderProfiles.businessName,
                   pickupTag: traderProfiles.pickupTag,
                   marketLocation: traderProfiles.marketLocation,
@@ -4686,6 +5332,20 @@ app.get(
             ? db.select({ id: parentOrders.id, orderRef: parentOrders.orderRef, paymentStatus: parentOrders.paymentStatus }).from(parentOrders).where(inArray(parentOrders.id, parentIds))
             : Promise.resolve([]),
         ]);
+        const traderUserIds = [...new Set(traderRows.map((t) => t.userId))];
+        const traderUserRows = traderUserIds.length
+          ? await db
+              .select({
+                id: users.id,
+                fullName: users.fullName,
+                phone: users.phone,
+                whatsappNumber: users.whatsappNumber,
+                whatsappVerified: users.whatsappVerified,
+              })
+              .from(users)
+              .where(inArray(users.id, traderUserIds))
+          : [];
+        const traderUserMap = new Map(traderUserRows.map((u) => [u.id, u]));
         const traderMap = new Map(traderRows.map((t) => [t.id, t]));
         const parentMap = new Map(parentRows.map((p) => [p.id, p]));
         const itemsBySub = await Promise.all(
@@ -4695,9 +5355,14 @@ app.get(
             const latestInspection = subInspections[0] ?? null;
             const parent = parentMap.get(s.parentOrderId);
             const tr = traderMap.get(s.traderId);
+            const trUser = tr ? traderUserMap.get(tr.userId) : undefined;
             return {
               ...s,
               traderBusinessName: tr?.businessName ?? s.traderMarketId,
+              traderFullName: trUser?.fullName ?? '',
+              traderPhone: trUser?.phone ?? null,
+              traderWhatsappNumber: trUser?.whatsappNumber ?? trUser?.phone ?? null,
+              traderWhatsappVerified: Boolean(trUser?.whatsappVerified),
               traderPickupTag: tr?.pickupTag ?? null,
               traderMarketLocation: tr?.marketLocation ?? '',
               traderMarketCorner: tr?.marketCorner ?? '',
@@ -4766,17 +5431,21 @@ app.get(
         .from(deliveryPoints)
         .where(eq(deliveryPoints.id, admin.assignedFacilityId))
         .limit(1);
-      const [orders, pods, creditAudits] = await Promise.all([
+      const [ordersRaw, pods, creditAudits] = await Promise.all([
         db
           .select({
             id: parentOrders.id,
             orderRef: parentOrders.orderRef,
+            customerId: parentOrders.customerId,
             customerMarketId: parentOrders.customerMarketId,
             deliveryMethod: parentOrders.deliveryMethod,
             serviceLevel: parentOrders.serviceLevel,
             snapshotDeliveryCode: parentOrders.snapshotDeliveryCode,
             snapshotDeliveryPointName: parentOrders.snapshotDeliveryPointName,
             snapshotAreaName: parentOrders.snapshotAreaName,
+            specialDeliveryRequired: parentOrders.specialDeliveryRequired,
+            specialDeliveryNote: parentOrders.specialDeliveryNote,
+            deliveryOtpConfirmedAt: parentOrders.deliveryOtpConfirmedAt,
             status: parentOrders.status,
             paymentStatus: parentOrders.paymentStatus,
             totalPayableAmount: parentOrders.totalPayableAmount,
@@ -4808,6 +5477,72 @@ app.get(
               .limit(60)
           : Promise.resolve([]),
       ]);
+
+      const custIds = [...new Set(ordersRaw.map((o) => o.customerId))];
+      const orderIds = ordersRaw.map((o) => o.id);
+      const [custRows, orderSubRows] = await Promise.all([
+        custIds.length
+          ? db
+              .select({ id: customerProfiles.id, userId: customerProfiles.userId })
+              .from(customerProfiles)
+              .where(inArray(customerProfiles.id, custIds))
+          : Promise.resolve([]),
+        orderIds.length
+          ? db
+              .select({ id: traderSubOrders.id, parentOrderId: traderSubOrders.parentOrderId, subOrderRef: traderSubOrders.subOrderRef })
+              .from(traderSubOrders)
+              .where(inArray(traderSubOrders.parentOrderId, orderIds))
+          : Promise.resolve([]),
+      ]);
+      const custUserIds = [...new Set(custRows.map((c) => c.userId))];
+      const allSubIds = orderSubRows.map((s) => s.id);
+      const [custUsers, allItems] = await Promise.all([
+        custUserIds.length
+          ? db
+              .select({
+                id: users.id,
+                fullName: users.fullName,
+                phone: users.phone,
+                whatsappNumber: users.whatsappNumber,
+                whatsappVerified: users.whatsappVerified,
+              })
+              .from(users)
+              .where(inArray(users.id, custUserIds))
+          : Promise.resolve([]),
+        allSubIds.length
+          ? db.select().from(orderItems).where(inArray(orderItems.subOrderId, allSubIds))
+          : Promise.resolve([]),
+      ]);
+      const custMap = new Map(custRows.map((c) => [c.id, c]));
+      const custUserMap = new Map(custUsers.map((u) => [u.id, u]));
+      const itemsByParent = new Map<string, typeof allItems>();
+      for (const s of orderSubRows) {
+        const subItems = allItems.filter((it) => it.subOrderId === s.id);
+        const existing = itemsByParent.get(s.parentOrderId) ?? [];
+        itemsByParent.set(s.parentOrderId, [...existing, ...subItems]);
+      }
+
+      const orders = ordersRaw.map((o) => {
+        const cp = custMap.get(o.customerId);
+        const cu = cp ? custUserMap.get(cp.userId) : undefined;
+        const items = itemsByParent.get(o.id) ?? [];
+        return {
+          ...o,
+          customerFullName: cu?.fullName ?? '',
+          customerPhone: cu?.phone ?? null,
+          customerWhatsappNumber: cu?.whatsappNumber ?? cu?.phone ?? null,
+          customerWhatsappVerified: Boolean(cu?.whatsappVerified),
+          items: items.map((it) => ({
+            id: it.id,
+            productName: it.productName,
+            quantity: it.quantity,
+            unit: it.unit,
+            declaredWeightKg: it.declaredWeightKg,
+            verifiedWeightKg: it.verifiedWeightKg,
+          })),
+        };
+      });
+
       const creditRefs = creditAudits.map((a) => a.entityId).filter((id): id is string => Boolean(id));
       const paymentStatusRows = creditRefs.length
         ? await db
@@ -4972,6 +5707,129 @@ app.post(
   },
 );
 
+// Collection Manager confirms whether products were collected or NOT collected, with evidence
+app.post(
+  '/api/ops/collection/confirm-collection',
+  requireRoles('COLLECTION_POINT_ADMIN'),
+  async (req: AuthRequest, res) => {
+    try {
+      const admin = req.actor!.adminAccount!;
+      const schema = z.object({
+        subOrderId: z.string().uuid(),
+        status: z.enum(['COLLECTED', 'NOT_COLLECTED']),
+        evidenceUrl: z.string().max(750_000).nullable().optional(),
+        notes: z.string().max(600).optional(),
+      });
+      const body = schema.parse(req.body);
+
+      const evCheck = validateSafeEvidenceUrl(body.evidenceUrl);
+      if (!evCheck.ok) {
+        res.status(400).json({ error: evCheck.error });
+        return;
+      }
+      if (body.status === 'NOT_COLLECTED' && !evCheck.value && !(body.notes && body.notes.trim().length >= 5)) {
+        res.status(400).json({ error: 'Provide photo evidence or a brief note explaining why collection was not made.' });
+        return;
+      }
+
+      const [sub] = await db
+        .select()
+        .from(traderSubOrders)
+        .where(
+          and(
+            eq(traderSubOrders.id, body.subOrderId),
+            eq(traderSubOrders.assignedCollectionCentreId, admin.assignedFacilityId!),
+          ),
+        )
+        .limit(1);
+      if (!sub) {
+        res.status(404).json({ error: 'Sub-order not assigned to your collection centre.' });
+        return;
+      }
+
+      const now = new Date();
+      const [updated] = await db
+        .update(traderSubOrders)
+        .set({
+          collectionStatus: body.status,
+          collectionConfirmedAt: now,
+          collectionEvidenceUrl: evCheck.value,
+          collectionNotes: body.notes?.trim() || null,
+          collectionConfirmedByUserId: req.actor!.userId,
+          updatedAt: now,
+        })
+        .where(eq(traderSubOrders.id, sub.id))
+        .returning();
+
+      const eventStatus = body.status === 'COLLECTED' ? 'COLLECTION_CONFIRMED_BY_MANAGER' : 'COLLECTION_NOT_MADE';
+      const noteText =
+        body.status === 'COLLECTED'
+          ? `Collection Manager confirmed products collected with evidence.${body.notes?.trim() ? ` ${body.notes.trim()}` : ''}`
+          : `Collection Manager reported collection NOT made.${body.notes?.trim() ? ` Reason: ${body.notes.trim()}` : ''}`;
+
+      await db.insert(orderStatusEvents).values({
+        parentOrderId: sub.parentOrderId,
+        subOrderId: sub.id,
+        customerMarketId: sub.customerMarketId,
+        traderMarketId: sub.traderMarketId,
+        actingUserId: req.actor!.userId,
+        actingRole: 'COLLECTION_POINT_ADMIN',
+        previousStatus: sub.status,
+        newStatus: eventStatus,
+        facilityCode: sub.snapshotCollectionCode,
+        notes: noteText,
+        evidenceUrl: evCheck.value,
+      });
+
+      await logAuditEvent({
+        actorUserId: req.actor!.userId,
+        actorEmail: req.actor!.email,
+        actorRole: 'COLLECTION_POINT_ADMIN',
+        action: body.status === 'COLLECTED' ? 'COLLECTION_MADE_CONFIRMED' : 'COLLECTION_NOT_MADE_REPORTED',
+        entityType: 'trader_sub_orders',
+        entityId: sub.subOrderRef,
+        facilityCode: sub.snapshotCollectionCode,
+        newValue: {
+          collectionStatus: body.status,
+          hasEvidence: Boolean(evCheck.value),
+          notes: body.notes?.trim() || null,
+        },
+      });
+
+      // Notify trader
+      const [tr] = await db.select({ userId: traderProfiles.userId }).from(traderProfiles).where(eq(traderProfiles.id, sub.traderId)).limit(1);
+      if (tr) {
+        await db.insert(notifications).values({
+          userId: tr.userId,
+          title: body.status === 'COLLECTED' ? `Collection confirmed: ${sub.subOrderRef}` : `Collection issue: ${sub.subOrderRef}`,
+          message: noteText,
+          linkPath: '/trader',
+        });
+      }
+
+      // Notify customer if collection was not made
+      if (body.status === 'NOT_COLLECTED') {
+        const [parent] = await db.select({ customerId: parentOrders.customerId }).from(parentOrders).where(eq(parentOrders.id, sub.parentOrderId)).limit(1);
+        if (parent) {
+          const [cp] = await db.select({ userId: customerProfiles.userId }).from(customerProfiles).where(eq(customerProfiles.id, parent.customerId)).limit(1);
+          if (cp) {
+            await db.insert(notifications).values({
+              userId: cp.userId,
+              title: `Update on order ${sub.subOrderRef}`,
+              message: noteText,
+              linkPath: '/orders',
+            });
+          }
+        }
+      }
+
+      res.json({ subOrder: updated });
+    } catch (err) {
+      handleRouteError(res, err, 'Failed to record collection confirmation.');
+    }
+  },
+);
+
 app.post(
   '/api/ops/delivery/confirm-arrival',
   requireRoles('DELIVERY_POINT_ADMIN'),
@@ -5066,15 +5924,21 @@ app.post(
         })
         .returning();
 
+      const now = new Date();
       await db
         .update(parentOrders)
-        .set({ status: 'DELIVERY_COMPLETED', updatedAt: new Date() })
+        .set({ status: 'DELIVERY_COMPLETED', deliveryOtpConfirmedAt: now, updatedAt: now })
         .where(eq(parentOrders.id, ord.id));
 
       await db
         .update(traderSubOrders)
-        .set({ status: 'DELIVERY_COMPLETED', updatedAt: new Date() })
+        .set({ status: 'DELIVERY_COMPLETED', updatedAt: now })
         .where(eq(traderSubOrders.parentOrderId, ord.id));
+
+      const subs = await db.select({ id: traderSubOrders.id }).from(traderSubOrders).where(eq(traderSubOrders.parentOrderId, ord.id));
+      const releasedItems = subs.length
+        ? await db.select().from(orderItems).where(inArray(orderItems.subOrderId, subs.map((s) => s.id)))
+        : [];
 
       await db.insert(orderStatusEvents).values({
         parentOrderId: ord.id,
@@ -5084,7 +5948,7 @@ app.post(
         previousStatus: ord.status,
         newStatus: 'DELIVERY_COMPLETED',
         facilityCode: ord.snapshotDeliveryCode,
-        notes: `Pickup PIN verified. Released to ${body.recipientName.trim()}.`,
+        notes: `Customer confirmation OTP verified. Released to ${body.recipientName.trim()}.`,
       });
 
       await logAuditEvent({
@@ -5098,7 +5962,19 @@ app.post(
         newValue: { recipientName: body.recipientName.trim(), pinVerified: true },
       });
 
-      res.status(201).json({ proofOfDelivery: pod, status: 'DELIVERY_COMPLETED' });
+      res.status(201).json({
+        proofOfDelivery: pod,
+        status: 'DELIVERY_COMPLETED',
+        deliveryOtpConfirmedAt: now.toISOString(),
+        items: releasedItems.map((it) => ({
+          id: it.id,
+          productName: it.productName,
+          quantity: it.quantity,
+          unit: it.unit,
+          declaredWeightKg: it.declaredWeightKg,
+          verifiedWeightKg: it.verifiedWeightKg,
+        })),
+      });
     } catch (err) {
       handleRouteError(res, err, 'Failed to release parcel.');
     }

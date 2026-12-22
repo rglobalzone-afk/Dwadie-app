@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Eye, ExternalLink, Lock, Wallet, X, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Eye, ExternalLink, Lock, MapPin, Phone, Truck, Wallet, X, CheckCircle2 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import {
@@ -8,6 +8,7 @@ import {
   verifyPaystackReference,
   type PaystackInitInfo,
 } from '../lib/paystack.ts';
+import { DynamicLocationSelect } from './DynamicLocationSelect.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 
 interface ActivationGateModalProps {
@@ -31,10 +32,40 @@ export function ActivationGateModal({
 }: ActivationGateModalProps) {
   const { user, settings, refreshAuth } = useAuth();
   const [busy, setBusy] = useState(false);
+  const [detailsBusy, setDetailsBusy] = useState(false);
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const [checkoutRef, setCheckoutRef] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
+
+  const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [areaId, setAreaId] = useState('');
+  const [streetAddress, setStreetAddress] = useState('');
+  const [areaCovered, setAreaCovered] = useState(true);
+  const [dpPreview, setDpPreview] = useState('');
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [detailsConfirmed, setDetailsConfirmed] = useState(false);
+
+  const hasSavedLocation = Boolean(user?.customerProfile?.areaId);
+  const hasSavedWhatsApp = Boolean(user?.whatsappNumber || user?.phone);
+  const readyForPayment = detailsConfirmed || (hasSavedLocation && hasSavedWhatsApp && !editingDetails);
+
+  useEffect(() => {
+    if (!open || !user) return;
+    setWhatsappNumber(user.whatsappNumber || user.phone || '');
+    setAreaId(user.customerProfile?.areaId || '');
+    setStreetAddress(user.customerProfile?.streetAddress || '');
+    setAreaCovered(user.customerProfile?.locationCovered ?? true);
+    setDpPreview(
+      user.defaultDeliveryPoint
+        ? `${user.defaultDeliveryPoint.name} (${user.defaultDeliveryPoint.deliveryCode})`
+        : '',
+    );
+    setDetailsConfirmed(false);
+    setEditingDetails(!(user.customerProfile?.areaId && (user.whatsappNumber || user.phone)));
+    setError('');
+    setFeedback('');
+  }, [open, user?.userId, user?.whatsappNumber, user?.phone, user?.customerProfile?.areaId]);
 
   if (!open) return null;
 
@@ -43,6 +74,54 @@ export function ActivationGateModal({
   const balanceNum = Number(user?.customerProfile?.walletBalance ?? '0.00');
   const isCustomer = user?.role === 'CUSTOMER';
   const canPayFromBalance = isCustomer && balanceNum >= feeNum;
+
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setFeedback('');
+    if (!whatsappNumber.trim()) {
+      setError('Please enter your WhatsApp phone number.');
+      return;
+    }
+    if (!areaId) {
+      setError('Please select your Country, Region, City, and Area.');
+      return;
+    }
+    setDetailsBusy(true);
+    try {
+      const res = await apiFetch('/api/customer/activation-details', {
+        method: 'POST',
+        body: JSON.stringify({
+          whatsappNumber: whatsappNumber.trim(),
+          areaId,
+          streetAddress: streetAddress.trim() || undefined,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        specialDeliveryNotice?: string | null;
+        location?: { area: string; city: string; covered: boolean; deliveryPoint?: { name: string; deliveryCode: string } | null };
+      };
+      if (!res.ok) {
+        setError(data.error || 'Could not save your location and WhatsApp number.');
+        return;
+      }
+      await refreshAuth();
+      setDetailsConfirmed(true);
+      setEditingDetails(false);
+      if (data.specialDeliveryNotice) {
+        setFeedback(data.specialDeliveryNotice);
+      } else if (data.location?.deliveryPoint) {
+        setFeedback(
+          `Details saved! Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}). Complete activation below.`,
+        );
+      } else {
+        setFeedback('Location and WhatsApp number saved. Complete activation below.');
+      }
+    } finally {
+      setDetailsBusy(false);
+    }
+  };
 
   const handleActivateFromBalance = async () => {
     setError('');
@@ -103,10 +182,15 @@ export function ActivationGateModal({
       });
       const data = (await res.json()) as {
         error?: string;
+        code?: string;
         payment?: { paymentRef: string; status: string };
         paymentInit?: PaystackInitInfo;
       };
       if (!res.ok) {
+        if (data.code === 'ACTIVATION_DETAILS_REQUIRED') {
+          setEditingDetails(true);
+          setDetailsConfirmed(false);
+        }
         setError(data.error || 'Could not start online activation payment.');
         return;
       }
@@ -147,8 +231,8 @@ export function ActivationGateModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-md rounded-3xl border border-violet-200/20 bg-white p-6 text-slate-900 shadow-2xl sm:p-7">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm overflow-y-auto">
+      <div className="relative my-auto w-full max-w-lg rounded-3xl border border-violet-200/20 bg-white p-6 text-slate-900 shadow-2xl sm:p-7 max-h-[92vh] overflow-y-auto">
         <button
           onClick={onClose}
           aria-label="Close"
@@ -157,39 +241,46 @@ export function ActivationGateModal({
           <X className="h-5 w-5" />
         </button>
 
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-100 text-violet-900">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#07193f] text-[#f5c418]">
           <Lock className="h-6 w-6" />
         </div>
 
-        <h2 className="mt-4 font-display text-xl font-extrabold tracking-tight text-slate-900">
-          {contextLabel ? `Activate to Join ${contextLabel}` : 'One-Time Account Activation'}
+        <h2 className="mt-4 font-display text-xl font-extrabold tracking-tight text-[#07193f]">
+          {!user
+            ? contextLabel
+              ? `Join ${contextLabel}`
+              : 'Register to Join Live Markets'
+            : contextLabel
+              ? `Activate Account to Join ${contextLabel}`
+              : 'Account Activation'}
         </h2>
-        <p className="mt-2 text-xs leading-relaxed text-slate-600">
-          You can freely browse products and watch live market activity in preview mode. To join the live conversation, talk to traders, bargain, and place orders, complete the one-time activation fee set by Head Admin.
+        <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+          {!user
+            ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: first register, then complete account activation with your location and WhatsApp number.'
+            : 'Complete account activation by confirming your delivery location and WhatsApp number, then paying the one-time activation fee.'}
         </p>
 
-        <div className="mt-5 flex items-center justify-between rounded-2xl border border-violet-100 bg-violet-50/70 px-4 py-3.5">
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-wide text-violet-800">One-Time Fee</p>
-            <p className="font-mono text-2xl font-extrabold text-violet-950 tabular-nums">
-              {sym} {feeNum.toFixed(2)}
-            </p>
+        {/* Two-step clarity indicator */}
+        <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
+          <div
+            className={`rounded-xl border px-3 py-2 font-semibold ${
+              isCustomer && !editingDetails && readyForPayment
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-[#07193f]/20 bg-[#eef3fb] text-[#07193f]'
+            }`}
+          >
+            1. {!user ? 'Register Account' : 'Location & WhatsApp'}
           </div>
-          {isCustomer && (
-            <div className="text-right">
-              <p className="text-[11px] font-medium text-slate-500">Your Balance</p>
-              <p className={`font-mono text-base font-bold tabular-nums ${canPayFromBalance ? 'text-emerald-700' : 'text-slate-800'}`}>
-                {sym} {balanceNum.toFixed(2)}
-              </p>
-            </div>
-          )}
+          <div
+            className={`rounded-xl border px-3 py-2 font-semibold ${
+              isCustomer && readyForPayment
+                ? 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
+                : 'border-slate-200 bg-slate-50 text-slate-500'
+            }`}
+          >
+            2. Activate ({sym} {feeNum.toFixed(2)} once)
+          </div>
         </div>
-
-        <ul className="mt-4 space-y-1.5 text-xs text-slate-600">
-          <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Join every verified trader&apos;s live room</li>
-          <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Chat, raise hand, speak &amp; bargain directly</li>
-          <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Confirm purchase requests &amp; place orders</li>
-        </ul>
 
         {error && (
           <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
@@ -202,81 +293,231 @@ export function ActivationGateModal({
           </div>
         )}
 
-        <div className="mt-5 space-y-2.5">
-          {!user ? (
+        {!user ? (
+          <div className="mt-5 space-y-2.5">
+            <ul className="mb-3 space-y-1.5 text-xs text-slate-600">
+              <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Join every verified trader&apos;s live room</li>
+              <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Chat, raise hand, speak &amp; bargain directly</li>
+              <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Get Delivery Point or Special Delivery updates on WhatsApp</li>
+            </ul>
+            <button
+              onClick={() => {
+                onClose();
+                navigate('/login?mode=register-customer&reason=join-live');
+              }}
+              className="w-full rounded-xl bg-[#f5c418] py-3 text-xs font-extrabold text-[#07193f] hover:bg-amber-300 transition-colors"
+            >
+              Register to Join Free
+            </button>
             <button
               onClick={() => {
                 onClose();
                 navigate('/login');
               }}
-              className="w-full rounded-xl bg-violet-950 py-3 text-xs font-semibold text-white hover:bg-violet-800 transition-colors"
+              className="w-full rounded-xl bg-[#07193f] py-2.5 text-xs font-semibold text-white hover:bg-[#12337d] transition-colors"
             >
-              Sign In / Create Customer Account
+              Already Registered? Sign In
             </button>
-          ) : canPayFromBalance ? (
-            <button
-              onClick={() => void handleActivateFromBalance()}
-              disabled={busy}
-              className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors"
-            >
-              {busy ? 'Activating...' : `Activate Now from Balance (${sym} ${feeNum.toFixed(2)})`}
-            </button>
-          ) : (
             <button
               onClick={() => {
+                if (onPreviewInstead) onPreviewInstead();
                 onClose();
-                navigate('/wallet');
               }}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
             >
-              <Wallet className="h-4 w-4" />
-              Fund Balance to Activate ({sym} {Math.max(0, feeNum - balanceNum).toFixed(2)} more needed)
+              <Eye className="h-3.5 w-3.5" />
+              {previewButtonLabel}
             </button>
-          )}
+          </div>
+        ) : (
+          <div className="mt-5 space-y-4">
+            {/* Step 1: Location & WhatsApp Number */}
+            {isCustomer && (!readyForPayment || editingDetails) ? (
+              <form onSubmit={handleSaveDetails} className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-xs font-bold text-[#07193f] flex items-center gap-1.5">
+                  <MapPin className="h-4 w-4 text-[#07193f]" />
+                  Step 1 — Your Delivery Location &amp; WhatsApp Number
+                </p>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">WhatsApp Number</label>
+                  <div className="relative">
+                    <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="tel"
+                      required
+                      value={whatsappNumber}
+                      onChange={(e) => setWhatsappNumber(e.target.value)}
+                      placeholder="+233 24 000 0000"
+                      className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm focus:border-[#07193f] focus:outline-none"
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Used by Delivery Managers to call or alert you on WhatsApp when your order is ready.
+                  </p>
+                </div>
 
-          {isCustomer && !canPayFromBalance && (
-            <button
-              onClick={() => void handlePayOnline()}
-              disabled={busy}
-              className="w-full rounded-xl border border-violet-200 bg-violet-50 py-2.5 text-xs font-semibold text-violet-950 hover:bg-violet-100 disabled:opacity-60 transition-colors"
-            >
-              {busy ? 'Opening Paystack...' : `Pay ${sym} ${feeNum.toFixed(2)} via MoMo / Card (Paystack)`}
-            </button>
-          )}
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Your Location</label>
+                  <DynamicLocationSelect
+                    valueAreaId={areaId}
+                    onChangeArea={(id, covered, dpName, dpCode) => {
+                      setAreaId(id);
+                      setAreaCovered(covered);
+                      setDpPreview(dpName && dpCode ? `${dpName} (${dpCode})` : '');
+                    }}
+                  />
+                  {areaId && (
+                    areaCovered ? (
+                      <p className="mt-1.5 text-[11px] font-medium text-emerald-700">
+                        Assigned Delivery Point: {dpPreview}
+                      </p>
+                    ) : (
+                      <div className="mt-2 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-900">
+                        <Truck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                        <span>
+                          <strong>Special Delivery Notice:</strong> Your area does not yet have a registered Delivery Point, so orders will kindly use Special Delivery. Our office will soon provide a Delivery Point and you can update your location anytime.
+                        </span>
+                      </div>
+                    )
+                  )}
+                </div>
 
-          {checkoutUrl && (
-            <div className="flex flex-wrap gap-2">
-              <a
-                href={checkoutUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-violet-950 py-2.5 text-xs font-semibold text-white hover:bg-violet-800"
-              >
-                Open Paystack <ExternalLink className="h-3 w-3" />
-              </a>
-              {checkoutRef && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Street / Residential Address (optional)</label>
+                  <input
+                    type="text"
+                    value={streetAddress}
+                    onChange={(e) => setStreetAddress(e.target.value)}
+                    placeholder="House 8, Ring Road Lane"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-[#07193f] focus:outline-none"
+                  />
+                </div>
+
                 <button
-                  onClick={() => void verifyActivationRef(checkoutRef)}
-                  disabled={busy}
-                  className="rounded-xl border border-violet-300 bg-white px-4 py-2.5 text-xs font-semibold text-violet-900 hover:bg-violet-50"
+                  type="submit"
+                  disabled={detailsBusy}
+                  className="w-full rounded-xl bg-[#07193f] py-2.5 text-xs font-bold text-white hover:bg-[#12337d] disabled:opacity-60 transition-colors"
                 >
-                  Verify
+                  {detailsBusy ? 'Saving...' : 'Save Location & WhatsApp to Continue'}
                 </button>
-              )}
-            </div>
-          )}
+              </form>
+            ) : (
+              <>
+                {isCustomer && (
+                  <div className="flex items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="font-bold flex items-center gap-1.5">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                        Activation Details Confirmed
+                      </p>
+                      <p className="truncate text-[11px] text-emerald-900">
+                        WhatsApp: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong>
+                      </p>
+                      <p className="truncate text-[11px] text-emerald-900">
+                        Delivery:{' '}
+                        <strong>
+                          {user.defaultDeliveryPoint?.name
+                            ? `${user.defaultDeliveryPoint.name} (${user.defaultDeliveryPoint.deliveryCode})`
+                            : 'Special Delivery (area not yet covered)'}
+                        </strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingDetails(true)}
+                      className="shrink-0 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                )}
 
-          <button
-            onClick={() => {
-              if (onPreviewInstead) onPreviewInstead();
-              onClose();
-            }}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            {previewButtonLabel}
-          </button>
-        </div>
+                <div className="flex items-center justify-between rounded-2xl border border-violet-100 bg-violet-50/70 px-4 py-3.5">
+                  <div>
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-violet-800">One-Time Fee</p>
+                    <p className="font-mono text-2xl font-extrabold text-violet-950 tabular-nums">
+                      {sym} {feeNum.toFixed(2)}
+                    </p>
+                  </div>
+                  {isCustomer && (
+                    <div className="text-right">
+                      <p className="text-[11px] font-medium text-slate-500">Your Balance</p>
+                      <p className={`font-mono text-base font-bold tabular-nums ${canPayFromBalance ? 'text-emerald-700' : 'text-slate-800'}`}>
+                        {sym} {balanceNum.toFixed(2)}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  {canPayFromBalance ? (
+                    <button
+                      onClick={() => void handleActivateFromBalance()}
+                      disabled={busy}
+                      className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors"
+                    >
+                      {busy ? 'Activating...' : `Activate Now from Balance (${sym} ${feeNum.toFixed(2)})`}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        onClose();
+                        navigate('/wallet');
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                    >
+                      <Wallet className="h-4 w-4" />
+                      Fund Balance to Activate ({sym} {Math.max(0, feeNum - balanceNum).toFixed(2)} more needed)
+                    </button>
+                  )}
+
+                  {isCustomer && !canPayFromBalance && (
+                    <button
+                      onClick={() => void handlePayOnline()}
+                      disabled={busy}
+                      className="w-full rounded-xl border border-violet-200 bg-violet-50 py-2.5 text-xs font-semibold text-violet-950 hover:bg-violet-100 disabled:opacity-60 transition-colors"
+                    >
+                      {busy ? 'Opening Paystack...' : `Pay ${sym} ${feeNum.toFixed(2)} via MoMo / Card (Paystack)`}
+                    </button>
+                  )}
+
+                  {checkoutUrl && (
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        href={checkoutUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-violet-950 py-2.5 text-xs font-semibold text-white hover:bg-violet-800"
+                      >
+                        Open Paystack <ExternalLink className="h-3 w-3" />
+                      </a>
+                      {checkoutRef && (
+                        <button
+                          onClick={() => void verifyActivationRef(checkoutRef)}
+                          disabled={busy}
+                          className="rounded-xl border border-violet-300 bg-white px-4 py-2.5 text-xs font-semibold text-violet-900 hover:bg-violet-50"
+                        >
+                          Verify
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            <button
+              onClick={() => {
+                if (onPreviewInstead) onPreviewInstead();
+                onClose();
+              }}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              {previewButtonLabel}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

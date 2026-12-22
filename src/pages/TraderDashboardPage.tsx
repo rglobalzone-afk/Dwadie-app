@@ -39,6 +39,7 @@ import { WhatsAppVerificationCard } from '../components/WhatsAppVerificationCard
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
+import { isSafeEvidenceUrl } from '../lib/whatsapp.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import {
   isSafePaystackUrl,
@@ -83,6 +84,8 @@ interface TraderDashboardData {
   subOrders: Array<{
     id: string;
     subOrderRef: string;
+    parentOrderRef?: string;
+    parentPaymentStatus?: string;
     customerMarketId: string;
     snapshotCollectionCode: string | null;
     snapshotCollectionName: string | null;
@@ -92,6 +95,16 @@ interface TraderDashboardData {
     earningsStatus: string;
     status: string;
     needsAdminIntervention: boolean;
+    traderHandoverConfirmed?: boolean;
+    traderHandoverConfirmedAt?: string | null;
+    traderPaymentConfirmed?: boolean;
+    traderPaymentConfirmedAt?: string | null;
+    traderConfirmationNote?: string | null;
+    collectionStatus?: string;
+    collectionConfirmedAt?: string | null;
+    collectionEvidenceUrl?: string | null;
+    collectionNotes?: string | null;
+    items?: Array<{ id: string; productName: string; quantity: number; unit: string; declaredWeightKg: string }>;
   }>;
   sessions: LiveSessionRecord[];
   purchaseRequests: Array<{ id: string; requestRef: string; customerMarketId: string; productName: string; quantity: number; agreedUnitPrice: string; status: string }>;
@@ -158,6 +171,13 @@ export function TraderDashboardPage() {
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [stallTagOpen, setStallTagOpen] = useState(false);
   const [tagCopied, setTagCopied] = useState(false);
+
+  // Trader handover & payment confirmation state
+  const [confirmSubId, setConfirmSubId] = useState<string | null>(null);
+  const [confirmGoodsTaken, setConfirmGoodsTaken] = useState(true);
+  const [confirmPaymentReceived, setConfirmPaymentReceived] = useState(true);
+  const [confirmNote, setConfirmNote] = useState('');
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const load = async () => {
     const res = await apiFetch('/api/trader/dashboard');
@@ -336,6 +356,39 @@ export function TraderDashboardPage() {
     if (res.ok) {
       setNotice('Order marked en route to assigned Collection Centre.');
       await load();
+    }
+  };
+
+  const submitTraderConfirmation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirmSubId) return;
+    if (!confirmGoodsTaken && !confirmPaymentReceived) {
+      setError('Check at least one confirmation box (goods taken and/or payment received).');
+      return;
+    }
+    setError('');
+    setNotice('');
+    setConfirmBusy(true);
+    try {
+      const res = await apiFetch(`/api/trader/sub-orders/${confirmSubId}/confirm-handover`, {
+        method: 'POST',
+        body: JSON.stringify({
+          goodsTaken: confirmGoodsTaken,
+          paymentReceived: confirmPaymentReceived,
+          note: confirmNote.trim(),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(json.error || 'Could not record your confirmation.');
+        return;
+      }
+      setNotice('Confirmation saved! Both handover and payment status have been updated for the Collection Manager.');
+      setConfirmSubId(null);
+      setConfirmNote('');
+      await load();
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
@@ -1064,6 +1117,9 @@ export function TraderDashboardPage() {
                       </div>
                     ) : (
                       <form onSubmit={startLive} className="mt-4 space-y-3">
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950">
+                          <strong>Safe Streaming Rule:</strong> Do not put or share phone numbers, WhatsApp, emails, home/shop addresses, or direct MoMo/bank details in your stream title, announcement, chat, audio, or video. Off-app contact attempts are automatically blocked and logged for Head Admin review.
+                        </div>
                         <input
                           type="text"
                           value={liveTitle}
@@ -1466,49 +1522,157 @@ export function TraderDashboardPage() {
             {/* ORDERS TAB */}
             {tab === 'ORDERS' && (
               <div className="space-y-4">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
+                  <strong>WhatsApp Pickup Notice:</strong> When a customer pays for an order, the Collection Manager will contact you on WhatsApp to let you know the Khaya Assistant is coming to collect your products. After pickup &amp; payment at the collection point, click <strong>Confirm Goods Taken &amp; Payment Received</strong> below.
+                </div>
                 {filteredOrders.length === 0 ? (
                   <div className="rounded-2xl bg-white p-10 text-center text-sm text-slate-500 shadow-sm border border-slate-200/70">
                     No trader sub-orders yet.
                   </div>
                 ) : (
-                  filteredOrders.map((s) => (
+                  filteredOrders.map((s) => {
+                    const safeEv = isSafeEvidenceUrl(s.collectionEvidenceUrl);
+                    const bothConfirmed = Boolean(s.traderHandoverConfirmed && s.traderPaymentConfirmed);
+                    return (
                     <div
                       key={s.id}
-                      className="rounded-2xl bg-white p-5 shadow-sm border border-slate-200/70 flex flex-wrap items-center justify-between gap-4"
+                      className="rounded-2xl bg-white p-5 shadow-sm border border-slate-200/70 space-y-3"
                     >
-                      <div>
-                        <p className="font-mono text-xs text-blue-700 font-semibold">
-                          {s.subOrderRef} · Customer {s.customerMarketId}
-                        </p>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusPillClasses(s.status)}`}>
-                            {s.status.replace(/_/g, ' ')}
-                          </span>
-                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusPillClasses(s.earningsStatus)}`}>
-                            Earnings: {s.earningsStatus.replace(/_/g, ' ')}
-                          </span>
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <p className="font-mono text-xs text-blue-700 font-semibold">
+                            {s.subOrderRef} · Customer {s.customerMarketId}
+                            {s.parentPaymentStatus && (
+                              <span className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                s.parentPaymentStatus === 'CONFIRMED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                Customer Payment: {s.parentPaymentStatus}
+                              </span>
+                            )}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusPillClasses(s.status)}`}>
+                              {s.status.replace(/_/g, ' ')}
+                            </span>
+                            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusPillClasses(s.earningsStatus)}`}>
+                              Earnings: {s.earningsStatus.replace(/_/g, ' ')}
+                            </span>
+                            {s.collectionStatus === 'COLLECTED' && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                                Manager Confirmed Collected
+                              </span>
+                            )}
+                            {s.collectionStatus === 'NOT_COLLECTED' && (
+                              <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                                Manager: Not Collected
+                              </span>
+                            )}
+                          </div>
+                          {s.items && s.items.length > 0 && (
+                            <p className="text-xs font-medium text-slate-700">
+                              Items: {s.items.map((it) => `${it.quantity}× ${it.productName} (${it.unit}, ${it.declaredWeightKg} kg)`).join(' · ')}
+                            </p>
+                          )}
+                          <p className="text-xs text-slate-600">
+                            Assigned Collection Centre:{' '}
+                            <strong className="text-[#07193f]">
+                              {s.snapshotCollectionName ? `${s.snapshotCollectionName} (${s.snapshotCollectionCode})` : 'Pending Admin Assignment'}
+                            </strong>
+                          </p>
+                          <p className="font-mono text-xs text-slate-500 tabular-nums">
+                            Gross {sym} {s.grossAmount} · Platform fee {sym} {s.platformOrderFee} · Net {sym} {s.netTraderEarnings}
+                          </p>
+                          {(s.collectionNotes || safeEv) && (
+                            <p className="text-[11px] text-slate-600">
+                              {s.collectionNotes && <span>Collection note: {s.collectionNotes} </span>}
+                              {safeEv && (
+                                <a href={safeEv} target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-700 underline">
+                                  View Evidence
+                                </a>
+                              )}
+                            </p>
+                          )}
                         </div>
-                        <p className="mt-2 text-xs text-slate-600">
-                          Assigned Collection Centre:{' '}
-                          <strong className="text-[#07193f]">
-                            {s.snapshotCollectionName ? `${s.snapshotCollectionName} (${s.snapshotCollectionCode})` : 'Pending Admin Assignment'}
-                          </strong>
-                        </p>
-                        <p className="mt-1 font-mono text-xs text-slate-500 tabular-nums">
-                          Gross {sym} {s.grossAmount} · Platform fee {sym} {s.platformOrderFee} · Net {sym} {s.netTraderEarnings}
-                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {(s.status === 'AWAITING_PAYMENT' || s.status === 'AWAITING_TRADER_DELIVERY') && (
+                            <button
+                              onClick={() => void dispatchSubOrder(s.id)}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#07193f] px-4 py-2 text-xs font-bold text-white hover:bg-[#102a63]"
+                            >
+                              <Truck className="h-3.5 w-3.5 text-[#f5c418]" />
+                              Send to Collection Centre
+                            </button>
+                          )}
+                          {bothConfirmed ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800">
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                              Handover &amp; Payment Confirmed
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmSubId(confirmSubId === s.id ? null : s.id);
+                                setConfirmGoodsTaken(!s.traderHandoverConfirmed);
+                                setConfirmPaymentReceived(!s.traderPaymentConfirmed);
+                                setConfirmNote(s.traderConfirmationNote || '');
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Confirm Goods Taken &amp; Payment Received
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      {s.status === 'AWAITING_PAYMENT' || s.status === 'AWAITING_TRADER_DELIVERY' ? (
-                        <button
-                          onClick={() => void dispatchSubOrder(s.id)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#07193f] px-4 py-2 text-xs font-bold text-white hover:bg-[#102a63]"
-                        >
-                          <Truck className="h-3.5 w-3.5 text-[#f5c418]" />
-                          Send to Collection Centre
-                        </button>
-                      ) : null}
+
+                      {confirmSubId === s.id && (
+                        <form onSubmit={submitTraderConfirmation} className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs">
+                          <p className="font-bold text-emerald-950">Confirm Handover &amp; Collection Point Payment</p>
+                          <div className="flex flex-wrap gap-4">
+                            <label className="inline-flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={confirmGoodsTaken}
+                                onChange={(e) => setConfirmGoodsTaken(e.target.checked)}
+                                className="h-4 w-4 accent-emerald-600"
+                              />
+                              Goods/products successfully taken by Khaya Assistant
+                            </label>
+                            <label className="inline-flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={confirmPaymentReceived}
+                                onChange={(e) => setConfirmPaymentReceived(e.target.checked)}
+                                className="h-4 w-4 accent-emerald-600"
+                              />
+                              Payment from collection point received
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={confirmNote}
+                              onChange={(e) => setConfirmNote(e.target.value)}
+                              placeholder="Optional note or receipt reference..."
+                              className="flex-1 min-w-[200px] rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs"
+                            />
+                            <button
+                              type="submit"
+                              disabled={confirmBusy}
+                              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                            >
+                              {confirmBusy ? 'Saving...' : 'Submit Confirmation'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
                     </div>
-                  ))
+                  );
+                  })
                 )}
               </div>
             )}

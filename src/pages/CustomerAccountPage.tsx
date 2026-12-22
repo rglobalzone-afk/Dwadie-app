@@ -33,6 +33,7 @@ import { DynamicLocationSelect } from '../components/DynamicLocationSelect.tsx';
 import { DeleteAccountSection } from '../components/DeleteAccountSection.tsx';
 import { WhatsAppVerificationCard } from '../components/WhatsAppVerificationCard.tsx';
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
+import { ActivationGateModal } from '../components/ActivationGateModal.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -79,10 +80,17 @@ export function CustomerAccountPage() {
   const [previewDp, setPreviewDp] = useState('');
   const [busy, setBusy] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
-  const [actBusy, setActBusy] = useState(false);
   const [activateOpen, setActivateOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user || user.role !== 'CUSTOMER') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('activate') === '1' && !user.customerProfile?.isActivated) {
+      setActivateOpen(true);
+    }
+  }, [user?.userId, user?.role, user?.customerProfile?.isActivated]);
 
   const handleAvatarChange = async (dataUrl: string | null) => {
     setAvatarBusy(true);
@@ -140,29 +148,6 @@ export function CustomerAccountPage() {
     );
   }
 
-  const handleActivateFromBalance = async () => {
-    setError('');
-    setMessage('');
-    setActBusy(true);
-    try {
-      const res = await apiFetch('/api/wallet/pay-activation', {
-        method: 'POST',
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; balanceAfter?: string };
-      if (!res.ok) {
-        setError(data.error || 'Could not complete activation from your Shopping Balance.');
-        return;
-      }
-      setActivateOpen(false);
-      setMessage(
-        `Live access activated! Your remaining Shopping Balance is ${sym} ${data.balanceAfter || '0.00'}. You can now join live market rooms and talk directly with traders.`,
-      );
-      await refreshAuth();
-    } finally {
-      setActBusy(false);
-    }
-  };
-
   const handleActivateRequest = () => {
     setError('');
     setMessage('');
@@ -194,7 +179,7 @@ export function CustomerAccountPage() {
       setMessage(
         data.location?.covered && data.location.deliveryPoint
           ? `Location updated to ${data.location.area}, ${data.location.city}. Future orders will use ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).`
-          : `Location updated to ${data.location?.area}, ${data.location?.city}. This area is not yet covered by a delivery point.`,
+          : `Location updated to ${data.location?.area}, ${data.location?.city}. Orders will kindly use Special Delivery while our office works to provide a Delivery Point in your area soon.`,
       );
       setEditingLocation(false);
       await refreshAuth();
@@ -427,6 +412,26 @@ export function CustomerAccountPage() {
 
             {nav === 'DASHBOARD' && (
               <>
+                {!user.customerProfile?.isActivated && (
+                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-xs text-amber-950 shadow-xs">
+                    <div className="space-y-0.5 max-w-2xl">
+                      <p className="font-display text-sm font-extrabold text-[#07193f]">
+                        Complete Your Account Activation
+                      </p>
+                      <p className="leading-relaxed text-amber-900">
+                        Confirm your <strong>delivery location</strong> and <strong>WhatsApp number</strong>, then pay the one-time activation fee ({sym} {fee}) to join live conversations, bargain, and place orders.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleActivateRequest}
+                      className="shrink-0 rounded-xl bg-[#07193f] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#12337d] transition-colors"
+                    >
+                      Activate Account
+                    </button>
+                  </section>
+                )}
+
                 {/* Profile Card + Wallet Balance Card */}
                 <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                   <div className="lg:col-span-7 flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
@@ -457,11 +462,10 @@ export function CustomerAccountPage() {
                         ) : (
                           <button
                             onClick={handleActivateRequest}
-                            disabled={actBusy}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-[#fef3c7] border border-[#f5c418] px-3 py-1 text-xs font-bold text-[#07193f] hover:bg-[#fde68a]"
                           >
                             <Lock className="h-3.5 w-3.5" />
-                            {actBusy ? 'Activating...' : `Activate Live Access (${sym} ${fee} once)`}
+                            Complete Activation (Location, WhatsApp &amp; {sym} {fee})
                           </button>
                         )}
                         <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-600">
@@ -767,11 +771,15 @@ export function CustomerAccountPage() {
                   <p className="font-bold text-[#07193f]">
                     {user.defaultDeliveryPoint
                       ? `${user.defaultDeliveryPoint.name} (${user.defaultDeliveryPoint.deliveryCode})`
-                      : 'No active delivery point assigned to your current area'}
+                      : 'Special Delivery Area — No Delivery Point Registered Yet'}
                   </p>
-                  {user.defaultDeliveryPoint && (
+                  {user.defaultDeliveryPoint ? (
                     <p className="mt-1 text-xs text-slate-600">
                       {user.defaultDeliveryPoint.streetAddress} · Hours: {user.defaultDeliveryPoint.operatingHours}
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 text-xs leading-relaxed text-amber-900">
+                      Your orders will kindly use <strong>Special Delivery</strong> for now. Rest assured, our office will soon provide a Delivery Point in your area — and you can update your location anytime here.
                     </p>
                   )}
                 </div>
@@ -787,11 +795,15 @@ export function CustomerAccountPage() {
                       }}
                     />
                     {areaId && (
-                      <p className={`text-xs ${covered ? 'text-emerald-700' : 'text-amber-700'}`}>
-                        {covered
-                          ? `New default delivery point: ${previewDp}`
-                          : 'Notice: This area is not yet served by an active delivery point.'}
-                      </p>
+                      covered ? (
+                        <p className="text-xs font-medium text-emerald-700">
+                          New default delivery point: {previewDp}
+                        </p>
+                      ) : (
+                        <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
+                          <strong>Special Delivery Notice:</strong> This area does not yet have a registered Delivery Point. Orders will kindly use Special Delivery while our office works to open a Delivery Point soon. You can update your location again anytime.
+                        </p>
+                      )
                     )}
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700">Street / Residential Address</label>
@@ -822,75 +834,15 @@ export function CustomerAccountPage() {
         </div>
       </div>
 
-      {activateOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 pb-safe">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 text-slate-900 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-display text-lg font-extrabold text-[#07193f]">
-                  Activate Live Access ({sym} {fee} once)
-                </h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  Unlocks live video market rooms, chat, and direct purchase requests with verified traders.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActivateOpen(false)}
-                aria-label="Close activation dialog"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 rounded-xl bg-[#eef3fb] p-4 text-xs">
-              <p className="text-slate-600">Current Shopping Balance</p>
-              <p className="mt-1 font-display text-2xl font-extrabold text-[#07193f] tabular-nums">
-                {sym} {walletBalance.toFixed(2)}
-              </p>
-            </div>
-
-            {walletBalance >= Number(fee) ? (
-              <div className="mt-4 space-y-3">
-                <p className="text-xs leading-relaxed text-emerald-800">
-                  You have enough Dwadie Store Credit to activate immediately. {sym} {fee} will be deducted once from your balance.
-                </p>
-                <button
-                  type="button"
-                  disabled={actBusy}
-                  onClick={() => void handleActivateFromBalance()}
-                  className="w-full rounded-xl bg-[#07193f] py-3 text-xs font-bold text-white hover:bg-[#12337d] disabled:opacity-50 min-h-[44px]"
-                >
-                  {actBusy ? 'Activating...' : `Pay ${sym} ${fee} from Shopping Balance`}
-                </button>
-              </div>
-            ) : (
-              <div className="mt-4 space-y-3 text-xs text-slate-700">
-                <p className="font-semibold text-[#07193f]">Fund your Dwadie Shopping Balance using either source:</p>
-                <ol className="space-y-2 list-decimal pl-4">
-                  <li>
-                    <strong>Delivery Point Cash Deposit:</strong> Bring cash and your ID (<span className="font-mono font-bold">{user.customerProfile?.marketId}</span>) to any verified Delivery Point. Once the Head Admin approves the deposit, your balance updates automatically.
-                  </li>
-                  <li>
-                    <strong>Online Mobile Money (Paystack):</strong> Available directly inside your Shopping Balance page once online payment keys are turned on.
-                  </li>
-                </ol>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActivateOpen(false);
-                    navigate('/wallet');
-                  }}
-                  className="mt-2 w-full rounded-xl bg-[#07193f] py-3 text-xs font-bold text-white hover:bg-[#12337d] min-h-[44px]"
-                >
-                  Open Shopping Balance
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <ActivationGateModal
+        open={activateOpen}
+        onClose={() => setActivateOpen(false)}
+        activationFee={fee}
+        previewButtonLabel="Close for Now"
+        onActivated={() => {
+          setMessage('Account activated! Your location and WhatsApp number are saved — you can now join live market rooms.');
+        }}
+      />
     </div>
   );
 }

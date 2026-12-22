@@ -2,8 +2,18 @@ import type { Server as HttpServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { liveSessions, liveParticipants, liveMessages, users, customerProfiles, traderProfiles, platformSettings } from '../db/schema.ts';
+import {
+  liveSessions,
+  liveParticipants,
+  liveMessages,
+  users,
+  customerProfiles,
+  traderProfiles,
+  platformSettings,
+  auditEvents,
+} from '../db/schema.ts';
 import { computeTraderSubscriptionState } from './subscriptions.ts';
+import { detectRestrictedContactInfo } from '../lib/contactGuard.ts';
 
 interface RoomClient {
   ws: WebSocket;
@@ -14,6 +24,7 @@ interface RoomClient {
 }
 
 const rooms = new Map<string, Set<RoomClient>>();
+const contactViolationCounts = new Map<string, number>();
 
 export function broadcastToRoom(sessionId: string, event: string, payload: unknown): void {
   const clients = rooms.get(sessionId);
@@ -242,6 +253,50 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
 
         if (msg.type === 'room:chat' && msg.body && msg.body.trim()) {
           const cleanBody = msg.body.trim().slice(0, 500);
+          const guard = detectRestrictedContactInfo(cleanBody);
+          if (guard.blocked) {
+            const key = `${joinedSessionId}:${clientMeta.userId}`;
+            const count = (contactViolationCounts.get(key) || 0) + 1;
+            contactViolationCounts.set(key, count);
+
+            const warningSuffix =
+              count >= 2
+                ? ' Repeated attempts are logged for Head Admin review and may suspend your account.'
+                : ' This attempt has been logged for safety review.';
+
+            ws.send(
+              JSON.stringify({
+                event: 'room:error',
+                payload: {
+                  code: 'CONTACT_BLOCKED',
+                  category: guard.category,
+                  attempts: count,
+                  message: `${guard.reason}${warningSuffix}`,
+                },
+              }),
+            );
+
+            try {
+              await db.insert(auditEvents).values({
+                actorUserId: clientMeta.userId,
+                actorRole: clientMeta.role === 'HOST' ? 'TRADER' : 'CUSTOMER',
+                action: 'LIVE_CONTACT_BYPASS_BLOCKED',
+                entityType: 'live_sessions',
+                entityId: joinedSessionId,
+                newValue: {
+                  category: guard.category,
+                  attemptNumber: count,
+                  kind: msg.kind || 'CHAT',
+                  marketId: clientMeta.marketId,
+                },
+                reason: `Blocked off-app contact sharing attempt (${guard.category})`,
+              });
+            } catch {
+              // do not fail socket loop if audit insert fails
+            }
+            return;
+          }
+
           const isPrivateToHost = msg.kind === 'BARGAIN_OFFER';
           const [saved] = await db
             .insert(liveMessages)

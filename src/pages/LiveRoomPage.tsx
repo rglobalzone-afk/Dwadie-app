@@ -17,9 +17,11 @@ import {
   UserX,
   Flag,
   X,
+  ShieldAlert,
 } from 'lucide-react';
 import { ActivationGateModal } from '../components/ActivationGateModal.tsx';
 import { LiveKitStage } from '../components/LiveKitStage.tsx';
+import { detectRestrictedContactInfo, LIVE_SAFETY_RULES } from '../lib/contactGuard.ts';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -84,13 +86,14 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const [bargainMode, setBargainMode] = useState(false);
   const [incomingRequest, setIncomingRequest] = useState<{ requestRef: string; productName: string; quantity: number; agreedUnitPrice: string } | null>(null);
   const [notice, setNotice] = useState('');
+  const [safetyAlert, setSafetyAlert] = useState('');
   const [gateOpen, setGateOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<{
     messageId?: string;
     reportedDisplayName?: string;
     messageSnippet?: string;
   } | null>(null);
-  const [reportReason, setReportReason] = useState<'SPAM' | 'HARASSMENT' | 'SCAM_FRAUD' | 'COUNTERFEIT' | 'INAPPROPRIATE' | 'OTHER'>('INAPPROPRIATE');
+  const [reportReason, setReportReason] = useState<'OFF_APP_CONTACT' | 'SPAM' | 'HARASSMENT' | 'SCAM_FRAUD' | 'COUNTERFEIT' | 'INAPPROPRIATE' | 'OTHER'>('OFF_APP_CONTACT');
   const [reportDetails, setReportDetails] = useState('');
   const [reportBusy, setReportBusy] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
@@ -154,7 +157,16 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
         if (msg.event === 'room:error') {
           const errPayload = msg.payload as { code?: string; message?: string };
           if (errPayload.code === 'ACTIVATION_REQUIRED') {
-            setGateOpen(true);
+            if (!user) {
+              redirectToRegister();
+            } else {
+              setGateOpen(true);
+            }
+          } else if (errPayload.code === 'CONTACT_BLOCKED') {
+            setSafetyAlert(
+              errPayload.message ||
+                'Blocked: phone numbers, emails, addresses, and off-app contact details cannot be shared in live rooms.',
+            );
           } else if (errPayload.code === 'TRADER_SUBSCRIPTION_REQUIRED') {
             setNotice(errPayload.message || 'Trader subscription renewal required before sending messages or responding to customers.');
           } else if (errPayload.message) {
@@ -188,7 +200,15 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
     };
   }, [sessionId, user?.userId, canConverse]);
 
+  const redirectToRegister = () => {
+    navigate('/login?mode=register-customer&reason=join-live');
+  };
+
   const requireActivationOrRun = (fn: () => void) => {
+    if (!user) {
+      redirectToRegister();
+      return;
+    }
     if (!canConverse) {
       setGateOpen(true);
       return;
@@ -211,12 +231,26 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      redirectToRegister();
+      return;
+    }
     if (!canConverse) {
       setGateOpen(true);
       return;
     }
-    if (!chatText.trim()) return;
-    sendAction('room:chat', chatText.trim(), bargainMode ? 'BARGAIN_OFFER' : 'CHAT');
+    const trimmed = chatText.trim();
+    if (!trimmed) return;
+    const guard = detectRestrictedContactInfo(trimmed);
+    if (guard.blocked) {
+      setSafetyAlert(
+        guard.reason ||
+          'Blocked: contact details, phone numbers, and addresses cannot be shared in live rooms.',
+      );
+      return;
+    }
+    setSafetyAlert('');
+    sendAction('room:chat', trimmed, bargainMode ? 'BARGAIN_OFFER' : 'CHAT');
     setChatText('');
     setBargainMode(false);
   };
@@ -240,10 +274,10 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
 
   const openReportModal = (target?: { messageId?: string; reportedDisplayName?: string; messageSnippet?: string }) => {
     if (!user) {
-      navigate('/login');
+      redirectToRegister();
       return;
     }
-    setReportReason('INAPPROPRIATE');
+    setReportReason('OFF_APP_CONTACT');
     setReportDetails('');
     setReportTarget(target || { reportedDisplayName: data?.trader?.businessName || 'Live Room' });
   };
@@ -323,11 +357,11 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
           <div className="flex items-center gap-3 shrink-0 text-xs">
             {!canConverse && (
               <button
-                onClick={() => setGateOpen(true)}
+                onClick={() => (!user ? redirectToRegister() : setGateOpen(true))}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500"
               >
                 <Lock className="h-3.5 w-3.5" />
-                Activate ({sym} {Number(activationFee).toFixed(2)})
+                {!user ? 'Register to Join' : `Activate (${sym} ${Number(activationFee).toFixed(2)})`}
               </button>
             )}
             <button
@@ -434,6 +468,53 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
                 </button>
               </div>
             )}
+          </div>
+
+          {safetyAlert && (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-rose-400/50 bg-rose-950/75 px-4 py-3 text-xs text-rose-100">
+              <span className="inline-flex items-start gap-2 leading-relaxed">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+                <span>
+                  <strong className="text-rose-200">Security Filter:</strong> {safetyAlert}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSafetyAlert('')}
+                aria-label="Dismiss security alert"
+                className="text-rose-300 hover:text-white shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Always-Visible Security & Anti-Bypass Safe Guide */}
+          <div className="rounded-2xl border border-emerald-400/25 bg-emerald-950/35 px-4 py-3.5 text-xs text-emerald-50">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="inline-flex items-center gap-2 font-bold text-emerald-200">
+                <Shield className="h-4 w-4 shrink-0 text-emerald-400" />
+                Dwadie Security Safe Guide — Keep All Contact Inside the App
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  openReportModal({ reportedDisplayName: data.trader?.businessName || 'Live Room' })
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+              >
+                <Flag className="h-3 w-3" />
+                Report Off-App Contact
+              </button>
+            </div>
+            <ul className="mt-2 space-y-1 text-[11px] leading-relaxed text-emerald-100/90 list-disc pl-5">
+              {LIVE_SAFETY_RULES.map((rule) => (
+                <li key={rule}>{rule}</li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[11px] text-amber-200/90">
+              Chat attempts to share phone numbers, WhatsApp, emails, addresses, or direct payment info are automatically blocked and logged. Report immediately if anyone asks for off-app contact on live audio or video.
+            </p>
           </div>
 
           {notice && (
@@ -591,7 +672,7 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <MessageSquare className="h-4 w-4 text-violet-400" />
-              {canConverse ? 'Live Conversation' : 'Live Activity Preview'}
+              {canConverse ? 'Live Conversation' : !user ? 'Live Conversation (Watch Only)' : 'Live Activity Preview'}
             </div>
             <span className="text-xs text-slate-400 tabular-nums">{messages.length} msgs</span>
           </div>
@@ -599,13 +680,21 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
           {!canConverse && (
             <div className="border-b border-amber-400/25 bg-amber-950/40 px-4 py-3 flex items-center justify-between gap-3">
               <div className="text-[11px] leading-snug text-amber-100">
-                <strong className="text-amber-300">Read-only preview.</strong> Activate once ({sym} {Number(activationFee).toFixed(2)}) to chat &amp; order.
+                {!user ? (
+                  <>
+                    <strong className="text-amber-300">Watching live free.</strong> Register to join, then activate with your location &amp; WhatsApp to chat, speak &amp; buy.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-amber-300">Account activation required.</strong> Confirm your location, WhatsApp &amp; {sym} {Number(activationFee).toFixed(2)} once to join.
+                  </>
+                )}
               </div>
               <button
-                onClick={() => setGateOpen(true)}
+                onClick={() => (!user ? redirectToRegister() : setGateOpen(true))}
                 className="rounded-lg bg-violet-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-500 whitespace-nowrap shrink-0"
               >
-                Activate
+                {!user ? 'Join Free' : 'Activate'}
               </button>
             </div>
           )}
@@ -669,7 +758,14 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
                 value={chatText}
                 onChange={(e) => setChatText(e.target.value)}
                 onFocus={() => {
-                  if (!canConverse) setGateOpen(true);
+                  if (!user) {
+                    redirectToRegister();
+                  } else if (!canConverse) {
+                    setGateOpen(true);
+                  }
+                }}
+                onClick={() => {
+                  if (!user) redirectToRegister();
                 }}
                 readOnly={!canConverse}
                 placeholder={
@@ -677,7 +773,9 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
                     ? bargainMode
                       ? 'Enter price offer...'
                       : 'Talk to the trader...'
-                    : `Activate (${sym} ${Number(activationFee).toFixed(2)} once) to join chat`
+                    : !user
+                      ? 'Register first to join this live conversation'
+                      : `Activate (${sym} ${Number(activationFee).toFixed(2)} once) to join chat`
                 }
                 className="flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-xs text-white placeholder-slate-400 focus:border-violet-500 focus:outline-none"
               />
@@ -738,9 +836,10 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
                   onChange={(e) => setReportReason(e.target.value as typeof reportReason)}
                   className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-xs text-white focus:border-violet-400 focus:outline-none min-h-[44px]"
                 >
+                  <option value="OFF_APP_CONTACT">Trying to share/ask for phone, WhatsApp, address, or off-app payment</option>
+                  <option value="SCAM_FRAUD">Scam, fake payment, or off-platform fraud</option>
                   <option value="INAPPROPRIATE">Inappropriate or abusive behavior</option>
                   <option value="HARASSMENT">Harassment or threats</option>
-                  <option value="SCAM_FRAUD">Scam, fake payment, or off-platform fraud</option>
                   <option value="COUNTERFEIT">Counterfeit or misleading product</option>
                   <option value="SPAM">Spam or unwanted links</option>
                   <option value="OTHER">Other safety concern</option>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, Lock, Mail, Phone, ShoppingBag, Store, User } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Lock, Mail, Phone, ShoppingBag, Store, Truck, User } from 'lucide-react';
 import { saveSessionToken, signInWithGoogle } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -18,13 +18,22 @@ function readModeFromQuery(): Mode {
   return 'LOGIN';
 }
 
+function readReasonFromQuery(): string {
+  if (typeof window === 'undefined') return '';
+  return new URLSearchParams(window.location.search).get('reason') || '';
+}
+
 export function MarketplaceLoginPage() {
   const { settings, refreshAuth } = useAuth();
   const [mode, setMode] = useState<Mode>(() => readModeFromQuery());
+  const [reason, setReason] = useState<string>(() => readReasonFromQuery());
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
 
   useEffect(() => {
-    const sync = () => setMode(readModeFromQuery());
+    const sync = () => {
+      setMode(readModeFromQuery());
+      setReason(readReasonFromQuery());
+    };
     window.addEventListener('popstate', sync);
     return () => window.removeEventListener('popstate', sync);
   }, []);
@@ -53,7 +62,6 @@ export function MarketplaceLoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -90,7 +98,6 @@ export function MarketplaceLoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setNotice('');
     setBusy(true);
     try {
       let res: Response;
@@ -164,7 +171,7 @@ export function MarketplaceLoginPage() {
       };
       if (!res.ok) {
         if (res.status === 409 && mode !== 'LOGIN') {
-          setError(`${data.error || 'An account with this email already exists.'} Switch to Sign In to access your account.`);
+          setError(`${data.error || 'An account with these details already exists.'} Switch to Sign In to access your account.`);
         } else {
           setError(data.error || 'Request failed.');
         }
@@ -177,7 +184,7 @@ export function MarketplaceLoginPage() {
       if (mode === 'REGISTER_TRADER' || data.user?.role === 'TRADER') {
         navigate('/trader', true);
       } else if (mode === 'REGISTER_CUSTOMER') {
-        navigate('/account', true);
+        navigate('/account?activate=1', true);
       } else {
         navigate('/', true);
       }
@@ -276,21 +283,23 @@ export function MarketplaceLoginPage() {
             </button>
           </div>
 
+          {reason === 'join-live' && (
+            <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950">
+              <strong className="font-bold">2 quick steps to join the live conversation:</strong>{' '}
+              (1) Register below as a <strong>Customer</strong> or choose <strong>Sell as Trader</strong>, then (2) complete{' '}
+              <strong>Account Activation</strong> by confirming your delivery location and WhatsApp number.
+            </div>
+          )}
+
           {error && (
             <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
               {error}
             </div>
           )}
-          {notice && (
-            <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-700">
-              {notice}
-            </div>
-          )}
-
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === 'LOGIN' ? (
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Phone Number or Email</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Email / WhatsApp</label>
                 <div className="relative">
                   <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
@@ -298,10 +307,11 @@ export function MarketplaceLoginPage() {
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="you@example.com or +233..."
+                    placeholder="you@example.com or +233 24 000 0000"
                     className="w-full rounded-lg border border-slate-200 pl-10 pr-3 py-2.5 text-sm focus:border-violet-600 focus:outline-none"
                   />
                 </div>
+                <p className="mt-1 text-[11px] text-slate-500">Enter your email address or WhatsApp number with your password below.</p>
               </div>
             ) : (
               <>
@@ -340,7 +350,7 @@ export function MarketplaceLoginPage() {
                     </div>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">Phone Number</label>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">WhatsApp / Phone Number</label>
                     <div className="relative">
                       <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                       <input
@@ -357,13 +367,14 @@ export function MarketplaceLoginPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Email Address</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Email Address <span className="font-normal text-slate-400">(optional — leave blank to use WhatsApp only)</span>
+                  </label>
                   <input
                     type="email"
-                    required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
+                    placeholder="you@example.com (optional)"
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
                   />
                 </div>
@@ -475,11 +486,22 @@ export function MarketplaceLoginPage() {
                     }}
                   />
                   {areaId && mode === 'REGISTER_CUSTOMER' && (
-                    <p className={`mt-2 text-xs ${areaCovered ? 'text-emerald-700' : 'text-amber-700'}`}>
-                      {areaCovered
-                        ? `Auto-assigned default delivery point: ${assignedDpPreview}`
-                        : 'No active delivery point in this area yet — you can still register and update later.'}
-                    </p>
+                    areaCovered ? (
+                      <p className="mt-2 text-xs font-medium text-emerald-700">
+                        Auto-assigned default delivery point: {assignedDpPreview}
+                      </p>
+                    ) : (
+                      <div className="mt-2.5 flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+                        <Truck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                        <div>
+                          <p className="font-bold">Special Delivery Notice</p>
+                          <p className="mt-0.5">
+                            Your selected area does not yet have a registered Delivery Point, so orders will kindly be arranged as{' '}
+                            <strong>Special Delivery</strong>. You can still register now and update your location anytime later — our office is working to open a Delivery Point in your area soon!
+                          </p>
+                        </div>
+                      </div>
+                    )
                   )}
                   {areaId && mode === 'REGISTER_TRADER' && (
                     <p className={`mt-2 text-xs ${areaCovered ? 'text-emerald-700' : 'text-amber-700'}`}>

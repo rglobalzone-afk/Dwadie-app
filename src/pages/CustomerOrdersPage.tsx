@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, CreditCard, ExternalLink, PackageCheck, XCircle, AlertTriangle, Wallet } from 'lucide-react';
+import { CheckCircle2, Clock, CreditCard, ExternalLink, PackageCheck, Truck, XCircle, AlertTriangle, Wallet } from 'lucide-react';
 import { CustomerHeader, MarketplaceFooter } from '../components/CustomerHeader.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
+import { isSafeEvidenceUrl } from '../lib/whatsapp.ts';
 import {
   isSafePaystackUrl,
   openPaystackInlineCheckout,
@@ -46,6 +47,9 @@ interface OrderRecord {
   serviceFeeTotal?: string;
   activationFeeAmount: string;
   totalPayableAmount: string;
+  specialDeliveryRequired?: boolean;
+  specialDeliveryNote?: string | null;
+  deliveryOtpConfirmedAt?: string | null;
   status: string;
   paymentStatus: string;
   createdAt: string;
@@ -56,7 +60,20 @@ interface OrderRecord {
     snapshotCollectionCode: string | null;
     status: string;
     earningsStatus: string;
-    items: Array<{ id: string; productName: string; quantity: number; unit: string; lineTotal: string }>;
+    traderHandoverConfirmed?: boolean;
+    traderPaymentConfirmed?: boolean;
+    collectionStatus?: string;
+    collectionEvidenceUrl?: string | null;
+    collectionNotes?: string | null;
+    items: Array<{
+      id: string;
+      productName: string;
+      quantity: number;
+      unit: string;
+      declaredWeightKg?: string;
+      verifiedWeightKg?: string | null;
+      lineTotal: string;
+    }>;
   }>;
   statusEvents: Array<{ id: string; newStatus: string; notes: string; createdAt: string; actingRole: string; facilityCode: string | null }>;
 }
@@ -262,6 +279,20 @@ export function CustomerOrdersPage() {
         {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">{error}</div>}
         {feedback && <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-xs text-violet-900">{feedback}</div>}
 
+        {user.customerProfile && !user.customerProfile.locationCovered && (
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900">
+            <Truck className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-bold text-sm">Special Delivery Active for Your Area</p>
+              <p className="mt-0.5">
+                Your registered area does not yet have a Delivery Point, so orders are kindly arranged through{' '}
+                <strong>Special Delivery</strong>. Our office is working to provide a Delivery Point near you soon, and you can update your location anytime in your{' '}
+                <button type="button" onClick={() => navigate('/account')} className="font-bold underline">Account Settings</button>.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Purchase Requests */}
         <section>
           <h2 className="font-display text-xl font-bold text-slate-900">Trader Purchase Requests</h2>
@@ -364,10 +395,13 @@ export function CustomerOrdersPage() {
                       <p className="font-mono text-lg font-bold text-violet-800 tabular-nums">
                         {sym} {ord.totalPayableAmount}
                       </p>
-                      <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-violet-50 px-2.5 py-1 font-mono text-xs font-semibold text-violet-900">
-                        <PackageCheck className="h-3.5 w-3.5" />
-                        Pickup PIN: {ord.pickupPinPreview}
-                      </p>
+                      <div className="mt-1.5 inline-flex flex-col items-end gap-0.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-right">
+                        <p className="inline-flex items-center gap-1 font-mono text-xs font-extrabold text-violet-950">
+                          <PackageCheck className="h-3.5 w-3.5 text-violet-700" />
+                          Delivery OTP Code: {ord.pickupPinPreview}
+                        </p>
+                        <p className="text-[10px] text-violet-700">Give this code to confirm delivery received</p>
+                      </div>
                       {ord.paymentStatus !== 'CONFIRMED' && (
                         <div className="mt-2 flex flex-col items-end gap-2">
                           <div className="flex flex-wrap justify-end gap-2">
@@ -419,6 +453,40 @@ export function CustomerOrdersPage() {
                     </div>
                   </div>
 
+                  {ord.specialDeliveryRequired && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                      <Truck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                      <p>
+                        <strong>Special Delivery:</strong>{' '}
+                        {ord.specialDeliveryNote || 'Your area does not yet have a registered delivery point. Our office will soon open a Delivery Point in your area.'}
+                      </p>
+                    </div>
+                  )}
+
+                  {(ord.deliveryOtpConfirmedAt || ord.status === 'DELIVERY_COMPLETED') && (
+                    <div className="rounded-xl border-2 border-emerald-400 bg-emerald-50 p-4 text-xs text-emerald-950">
+                      <div className="flex items-center gap-2 font-bold text-emerald-800">
+                        <span className="h-3 w-3 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]" />
+                        Delivery Confirmed via OTP Code
+                        {ord.deliveryOtpConfirmedAt && (
+                          <span className="ml-auto text-[11px] font-normal text-emerald-700">
+                            {new Date(ord.deliveryOtpConfirmedAt).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                      <ul className="mt-2 space-y-1">
+                        {ord.subOrders.flatMap((s) => s.items).map((it) => (
+                          <li key={it.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 px-3 py-1.5 font-medium">
+                            <span>{it.productName}</span>
+                            <span className="font-mono text-[11px] text-emerald-800">
+                              Qty: {it.quantity} {it.unit} · Weight: {it.verifiedWeightKg || it.declaredWeightKg || '—'} kg
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {/* Immutable Snapshot Info */}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs text-slate-600">
                     <div>
@@ -427,9 +495,55 @@ export function CustomerOrdersPage() {
                     </div>
                     <div>
                       <p className="font-semibold text-slate-800">Assigned Delivery Point</p>
-                      <p>{ord.snapshotDeliveryPointName || 'Pending'} ({ord.snapshotDeliveryCode || 'N/A'})</p>
+                      <p>
+                        {ord.snapshotDeliveryPointName
+                          ? `${ord.snapshotDeliveryPointName} (${ord.snapshotDeliveryCode || 'N/A'})`
+                          : 'Special Delivery (Delivery Point coming soon)'}
+                      </p>
                     </div>
                   </div>
+
+                  {/* Collection & Trader Confirmation Badges */}
+                  {ord.subOrders.length > 0 && (
+                    <div className="space-y-2 border-t border-slate-100 pt-3">
+                      {ord.subOrders.map((sub) => {
+                        const safeEv = isSafeEvidenceUrl(sub.collectionEvidenceUrl);
+                        return (
+                          <div key={sub.id} className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="font-mono font-semibold text-slate-500">{sub.subOrderRef}:</span>
+                            {sub.collectionStatus === 'COLLECTED' && (
+                              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-semibold text-emerald-800">
+                                Collection Confirmed
+                              </span>
+                            )}
+                            {sub.collectionStatus === 'NOT_COLLECTED' && (
+                              <span className="rounded-full bg-rose-100 px-2.5 py-0.5 font-semibold text-rose-800">
+                                Collection Not Made
+                              </span>
+                            )}
+                            {sub.traderHandoverConfirmed && (
+                              <span className="rounded-full bg-blue-100 px-2.5 py-0.5 font-semibold text-blue-800">
+                                Trader Confirmed Handover
+                              </span>
+                            )}
+                            {safeEv && (
+                              <a
+                                href={safeEv}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-violet-700 underline"
+                              >
+                                View Evidence <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                            {sub.collectionNotes && (
+                              <span className="text-slate-500">({sub.collectionNotes})</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   <div className="border-t border-slate-100 pt-3">
                     <p className="text-xs font-semibold text-slate-800 mb-2">Timeline</p>

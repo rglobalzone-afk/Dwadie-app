@@ -18,6 +18,7 @@ import {
   Volume2,
   Eye,
   AlertCircle,
+  ShieldAlert,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 
@@ -312,7 +313,9 @@ export function LiveKitStage({
       await room.localParticipant.setMicrophoneEnabled(next);
       setMicOn(next);
       rebuildTiles(room);
-      if (next) onNotice?.('Your microphone is live.');
+      if (next) {
+        onNotice?.('Your microphone is live. Safety reminder: do not share phone numbers, WhatsApp, MoMo, or personal addresses on audio.');
+      }
     } catch (err) {
       onNotice?.(err instanceof Error ? `Microphone error: ${err.message}` : 'Allow microphone access in your browser.');
     } finally {
@@ -329,7 +332,9 @@ export function LiveKitStage({
       await room.localParticipant.setCameraEnabled(next, next ? { facingMode } : undefined);
       setCamOn(next);
       rebuildTiles(room);
-      if (next) onNotice?.('Your camera is now broadcasting live.');
+      if (next) {
+        onNotice?.('Your camera is live. Safety reminder: do not show phone numbers, WhatsApp, bank/MoMo details, or addresses on camera.');
+      }
     } catch (err) {
       onNotice?.(err instanceof Error ? `Camera error: ${err.message}` : 'Allow camera access in your browser.');
     } finally {
@@ -425,7 +430,7 @@ export function LiveKitStage({
             {isObserver && (
               <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 backdrop-blur-sm">
                 <Eye className="h-3.5 w-3.5" />
-                Preview Mode
+                Watching Live · Read Only
               </span>
             )}
           </div>
@@ -433,10 +438,10 @@ export function LiveKitStage({
           {audioBlocked && status === 'CONNECTED' && (
             <button
               onClick={() => void enableAudio()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white shadow-lg hover:bg-emerald-400 animate-pulse"
             >
-              <Volume2 className="h-3.5 w-3.5" />
-              Tap to Enable Audio
+              <Volume2 className="h-4 w-4" />
+              Tap to Hear Live Audio
             </button>
           )}
         </div>
@@ -552,6 +557,15 @@ export function LiveKitStage({
           ))}
         </div>
       )}
+      {/* Always-visible Audio & Video Safe Stream Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-950/45 px-3.5 py-2 text-[11px] text-amber-100">
+        <span className="inline-flex items-center gap-2">
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          <span>
+            <strong className="text-amber-200">Safe Stream Guard:</strong> Never say or show phone numbers, WhatsApp, MoMo, bank details, or home/shop addresses on live audio, video, or chat.
+          </span>
+        </span>
+      </div>
     </div>
   );
 }
