@@ -15,10 +15,12 @@ interface VoiceUsageResponse {
     estimatedCloudflareUsd: string;
   };
   currencySymbol: string;
+  needsReceiptEmail?: boolean;
 }
 
 export function PremiumLiveTraderCard() {
   const [data, setData] = useState<VoiceUsageResponse | null>(null);
+  const [receiptEmail, setReceiptEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -39,17 +41,25 @@ export function PremiumLiveTraderCard() {
   }, []);
 
   const handleUpgrade = async () => {
+    const trimmedEmail = receiptEmail.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) {
+      setErr('Please enter a valid receipt email address or leave it blank.');
+      return;
+    }
     setBusy(true);
     setMsg('');
     setErr('');
     try {
       const r = await apiFetch('/api/trader/premium-live/subscribe', {
         method: 'POST',
-        body: JSON.stringify({ channels: ['mobile_money', 'card'] }),
+        body: JSON.stringify({
+          channels: ['mobile_money', 'card'],
+          ...(trimmedEmail ? { receiptEmail: trimmedEmail } : {}),
+        }),
       });
       const json = (await r.json().catch(() => ({}))) as {
         error?: string;
-        paymentInit?: { authorizationUrl?: string; note?: string; mode?: string };
+        paymentInit?: { authorizationUrl?: string; note?: string; mode?: string; status?: string };
       };
       if (!r.ok) {
         setErr(json.error || 'Could not initiate Premium Trader Live payment.');
@@ -59,10 +69,14 @@ export function PremiumLiveTraderCard() {
         window.location.href = json.paymentInit.authorizationUrl;
         return;
       }
-      setMsg(
+      const note =
         json.paymentInit?.note ||
-          'Payment record created. Complete Paystack configuration or await payment confirmation to unlock Premium Trader Live.',
-      );
+        'Could not open Paystack checkout right now. Please try again.';
+      if (json.paymentInit?.status === 'AWAITING_PROVIDER_CONFIG') {
+        setErr(note);
+      } else {
+        setMsg(note);
+      }
       await load();
     } finally {
       setBusy(false);
@@ -75,6 +89,14 @@ export function PremiumLiveTraderCard() {
   const used = Number(usage.totalMinutes || 0);
   const allowance = entitlement.monthlyVoiceMinuteAllowance;
   const pct = Math.min(100, Math.round((used / Math.max(1, allowance)) * 100));
+  const premHours = entitlement.premiumStreamingHours ?? 6;
+  const stdHours = entitlement.standardStreamingHours ?? 4;
+  const effHours = entitlement.effectiveDailyStreamingHours ?? (entitlement.premiumEligible ? premHours : stdHours);
+  const validityDays = entitlement.premiumSubscriptionDays;
+  const upgradeLabel =
+    validityDays === 1
+      ? `Upgrade (${currencySymbol} ${entitlement.premiumDailyRate} · ${premHours} hrs streaming / 1 day)`
+      : `Upgrade (${currencySymbol} ${entitlement.premiumDailyRate} · ${premHours} hrs/day for ${validityDays} days)`;
 
   return (
     <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-[#04301c] to-[#064327] p-5 text-white shadow-sm">
@@ -97,31 +119,50 @@ export function PremiumLiveTraderCard() {
           </div>
           <p className="text-xs text-emerald-100/85">
             {entitlement.premiumEligible
-              ? `Expanded capacity unlocked until ${
+              ? `Up to ${effHours} hrs/day live streaming & expanded voice guests unlocked until ${
                   entitlement.premiumExpiresAt
                     ? new Date(entitlement.premiumExpiresAt).toLocaleDateString()
                     : 'admin-managed'
                 }.`
               : entitlement.premiumSuspended
                 ? 'Premium Trader Live is currently suspended by administration.'
-                : 'Upgrade for multi-guest voice shopping with individual trader-controlled microphones.'}
+                : validityDays === 1
+                  ? `Upgrade to get ${premHours} hours of live streaming (single-day pass) plus multi-guest voice shopping.`
+                  : `Upgrade for ${currencySymbol} ${entitlement.premiumDailyRate} (valid for ${validityDays} days) — includes up to ${premHours} hrs/day live streaming and multi-guest voice shopping.`}
           </p>
         </div>
 
         {!entitlement.premiumEligible && !entitlement.premiumSuspended && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleUpgrade}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#facc15] px-4 py-2 text-xs font-extrabold text-[#052917] shadow hover:bg-yellow-300 disabled:opacity-60"
-          >
-            <Crown className="h-4 w-4" />
-            {busy ? 'Starting…' : `Upgrade (${currencySymbol} ${entitlement.premiumDailyRate} / ${entitlement.premiumSubscriptionDays}d)`}
-          </button>
+          <div className="flex flex-col items-stretch gap-2 sm:items-end">
+            {data.needsReceiptEmail && (
+              <input
+                type="email"
+                value={receiptEmail}
+                onChange={(e) => setReceiptEmail(e.target.value)}
+                placeholder="Email for payment receipt (optional)"
+                className="w-full rounded-xl border border-emerald-300/40 bg-black/25 px-3 py-1.5 text-xs text-white placeholder:text-emerald-200/60 focus:border-[#facc15] focus:outline-none sm:w-64"
+              />
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleUpgrade}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#facc15] px-4 py-2 text-xs font-extrabold text-[#052917] shadow hover:bg-yellow-300 disabled:opacity-60"
+            >
+              <Crown className="h-4 w-4" />
+              {busy ? 'Starting…' : upgradeLabel}
+            </button>
+          </div>
         )}
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+        <div className="rounded-xl bg-black/25 p-3">
+          <div className="flex items-center gap-1.5 text-emerald-200/80">
+            <Crown className="h-3.5 w-3.5 text-[#facc15]" /> Streaming Time
+          </div>
+          <p className="mt-1 text-lg font-black">{effHours} hrs/day</p>
+        </div>
         <div className="rounded-xl bg-black/25 p-3">
           <div className="flex items-center gap-1.5 text-emerald-200/80">
             <Users className="h-3.5 w-3.5 text-[#facc15]" /> Max Voice Guests

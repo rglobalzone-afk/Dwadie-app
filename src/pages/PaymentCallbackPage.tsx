@@ -49,18 +49,24 @@ export function PaymentCallbackPage() {
   }, [authLoading, user?.userId, reference]);
 
   const sym = settings?.currencySymbol || 'GH₵';
+  const isTraderStreamingPayment =
+    result?.purpose === 'TRADER_SUBSCRIPTION' || result?.purpose === 'PREMIUM_LIVE_SUBSCRIPTION';
   const destinationPath =
     result?.purpose === 'WALLET_TOPUP'
       ? '/wallet'
       : result?.purpose === 'ORDER_PAYMENT'
         ? '/orders'
-        : '/';
+        : isTraderStreamingPayment
+          ? '/trader?tab=live'
+          : '/';
   const destinationLabel =
     result?.purpose === 'WALLET_TOPUP'
       ? 'View Funding Balance'
       : result?.purpose === 'ORDER_PAYMENT'
         ? 'View Orders'
-        : 'Back to Live Market';
+        : isTraderStreamingPayment
+          ? 'Go to Live Room & Stream'
+          : 'Back to Live Market';
 
   return (
     <div className="min-h-screen bg-[#f6f5fa] text-slate-900">
@@ -117,6 +123,13 @@ export function PaymentCallbackPage() {
                   </div>
                 )}
               </div>
+              {isTraderStreamingPayment && (
+                <p className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+                  {user?.traderProfile?.verificationStatus === 'APPROVED'
+                    ? 'Your streaming access is now unlocked. Open the Live Room to start broadcasting.'
+                    : 'Your payment is confirmed and streaming access is ready—live broadcasting will unlock as soon as Head Admin approves your store verification.'}
+                </p>
+              )}
               <button
                 onClick={() => navigate(destinationPath)}
                 className="mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-950 py-3 text-xs font-semibold text-white hover:bg-violet-800"
@@ -159,10 +172,10 @@ export function PaymentCallbackPage() {
                   Re-check Payment
                 </button>
                 <button
-                  onClick={() => navigate('/wallet')}
+                  onClick={() => navigate(isTraderStreamingPayment || user?.role === 'TRADER' ? '/trader?tab=subscription' : '/wallet')}
                   className="rounded-xl border border-slate-200 px-5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  Go to Balance
+                  {isTraderStreamingPayment || user?.role === 'TRADER' ? 'Back to Daily Pass' : 'Go to Balance'}
                 </button>
               </div>
             </>

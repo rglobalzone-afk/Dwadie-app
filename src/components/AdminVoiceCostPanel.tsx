@@ -53,10 +53,13 @@ interface OverviewResponse {
     marketId: string;
     businessName: string;
     verificationStatus: string;
+    subscriptionStatus?: string;
+    subscriptionRenewsAt?: string | null;
     premiumLiveEnabled: boolean;
     premiumLiveSuspended: boolean;
     premiumLiveExpiresAt: string | null;
     premiumVoiceCapacityOverride: number | null;
+    customStreamingHoursOverride?: number | null;
     entitlement: TraderVoiceEntitlement;
   }>;
   currencySymbol: string;
@@ -66,7 +69,10 @@ export function AdminVoiceCostPanel() {
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [settingsForm, setSettingsForm] = useState({
     premiumLiveEnabled: true,
+    traderDailyRate: '5.00',
+    dailyStreamingHours: '4',
     premiumTraderDailyRate: '15.00',
+    premiumStreamingHours: '6',
     premiumSubscriptionDays: '30',
     standardVoiceMaxParticipants: '1',
     premiumVoiceMaxParticipants: '5',
@@ -83,6 +89,19 @@ export function AdminVoiceCostPanel() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [actualTarget, setActualTarget] = useState<{ traderId: string; businessName: string; monthKey: string; lk: string; cf: string } | null>(null);
+  const [grantForm, setGrantForm] = useState<{
+    traderId: string;
+    tier: 'STANDARD' | 'PREMIUM';
+    days: string;
+    streamingHoursOverride: string;
+    note: string;
+  }>({
+    traderId: '',
+    tier: 'PREMIUM',
+    days: '1',
+    streamingHoursOverride: '',
+    note: '',
+  });
 
   const load = async () => {
     try {
@@ -98,7 +117,10 @@ export function AdminVoiceCostPanel() {
         const s = sJson.settings || {};
         setSettingsForm({
           premiumLiveEnabled: Boolean(s.premiumLiveEnabled ?? true),
+          traderDailyRate: String(s.traderDailyRate ?? '5.00'),
+          dailyStreamingHours: String(s.dailyStreamingHours ?? '4'),
           premiumTraderDailyRate: String(s.premiumTraderDailyRate ?? '15.00'),
+          premiumStreamingHours: String(s.premiumStreamingHours ?? '6'),
           premiumSubscriptionDays: String(s.premiumSubscriptionDays ?? '30'),
           standardVoiceMaxParticipants: String(s.standardVoiceMaxParticipants ?? '1'),
           premiumVoiceMaxParticipants: String(s.premiumVoiceMaxParticipants ?? '5'),
@@ -131,7 +153,10 @@ export function AdminVoiceCostPanel() {
         method: 'PUT',
         body: JSON.stringify({
           premiumLiveEnabled: settingsForm.premiumLiveEnabled,
+          traderDailyRate: Number(settingsForm.traderDailyRate),
+          dailyStreamingHours: Number(settingsForm.dailyStreamingHours),
           premiumTraderDailyRate: Number(settingsForm.premiumTraderDailyRate),
+          premiumStreamingHours: Number(settingsForm.premiumStreamingHours),
           premiumSubscriptionDays: Number(settingsForm.premiumSubscriptionDays),
           standardVoiceMaxParticipants: Number(settingsForm.standardVoiceMaxParticipants),
           premiumVoiceMaxParticipants: Number(settingsForm.premiumVoiceMaxParticipants),
@@ -150,7 +175,42 @@ export function AdminVoiceCostPanel() {
         setError(j.error || 'Could not save streaming settings.');
         return;
       }
-      setNotice('Streaming, voice limits, and Premium Trader Live pricing saved.');
+      setNotice('Streaming prices, durations, voice limits, and cost rates saved.');
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGrantStreaming = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!grantForm.traderId) {
+      setError('Select a trader to grant streaming access.');
+      return;
+    }
+    setBusy(true);
+    setNotice('');
+    setError('');
+    try {
+      const hoursRaw = grantForm.streamingHoursOverride.trim();
+      const res = await apiFetch(`/api/admin/traders/${grantForm.traderId}/grant-streaming`, {
+        method: 'POST',
+        body: JSON.stringify({
+          tier: grantForm.tier,
+          days: Math.max(1, Number(grantForm.days) || 1),
+          streamingHoursOverride: hoursRaw === '' ? undefined : Number(hoursRaw),
+          note: grantForm.note.trim() || undefined,
+        }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { error?: string; trader?: { businessName?: string }; entitlement?: TraderVoiceEntitlement };
+      if (!res.ok) {
+        setError(j.error || 'Could not grant streaming access.');
+        return;
+      }
+      setNotice(
+        `Granted ${grantForm.tier} streaming access to ${j.trader?.businessName || 'trader'} for ${grantForm.days} ${Number(grantForm.days) === 1 ? 'day' : 'days'} (${j.entitlement?.effectiveDailyStreamingHours ?? '?'} hrs/day).`,
+      );
+      setGrantForm((prev) => ({ ...prev, note: '', streamingHoursOverride: '' }));
       await load();
     } finally {
       setBusy(false);
@@ -424,11 +484,99 @@ export function AdminVoiceCostPanel() {
         </form>
       )}
 
-      {/* Premium Trader Live Entitlement Controls */}
-      <div className="space-y-2">
+      {/* Head Admin Direct Streaming Grant + Premium Trader Live Controls */}
+      <div className="space-y-3">
         <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-          <Crown className="h-4 w-4 text-amber-500" /> Premium Trader Live Access
+          <Crown className="h-4 w-4 text-amber-500" /> Grant Streaming Access &amp; Trader Entitlements
         </h3>
+
+        <form
+          onSubmit={handleGrantStreaming}
+          className="grid grid-cols-1 gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs sm:grid-cols-2 lg:grid-cols-5"
+        >
+          <label className="space-y-1 lg:col-span-2">
+            <span className="block text-[10px] font-bold uppercase text-emerald-900">Select Trader</span>
+            <select
+              value={grantForm.traderId}
+              onChange={(e) => setGrantForm((prev) => ({ ...prev, traderId: e.target.value }))}
+              className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+            >
+              <option value="">Choose a trader…</option>
+              {data.traders.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.businessName} ({t.marketId}) — {t.verificationStatus}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1">
+            <span className="block text-[10px] font-bold uppercase text-emerald-900">Access Tier</span>
+            <select
+              value={grantForm.tier}
+              onChange={(e) => setGrantForm((prev) => ({ ...prev, tier: e.target.value as 'STANDARD' | 'PREMIUM' }))}
+              className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+            >
+              <option value="STANDARD">Standard Live</option>
+              <option value="PREMIUM">Premium Live</option>
+            </select>
+          </label>
+
+          <label className="space-y-1">
+            <span className="block text-[10px] font-bold uppercase text-emerald-900">Days Valid</span>
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={grantForm.days}
+              onChange={(e) => setGrantForm((prev) => ({ ...prev, days: e.target.value }))}
+              className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <span className="block text-[10px] font-bold uppercase text-emerald-900">Custom Hrs/Day</span>
+            <input
+              type="number"
+              min={1}
+              max={24}
+              placeholder={`Default (${grantForm.tier === 'PREMIUM' ? settingsForm.premiumStreamingHours : settingsForm.dailyStreamingHours}h)`}
+              value={grantForm.streamingHoursOverride}
+              onChange={(e) => setGrantForm((prev) => ({ ...prev, streamingHoursOverride: e.target.value }))}
+              className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-5">
+            <input
+              type="text"
+              placeholder="Optional note sent to trader (e.g., Complimentary 6h showcase pass)"
+              value={grantForm.note}
+              onChange={(e) => setGrantForm((prev) => ({ ...prev, note: e.target.value }))}
+              className="min-w-[200px] flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            />
+            <div className="flex items-center gap-1">
+              {['1', '7', '30'].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setGrantForm((prev) => ({ ...prev, days: d }))}
+                  className="rounded-lg border border-emerald-300 bg-white px-2 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100"
+                >
+                  {d}d
+                </button>
+              ))}
+            </div>
+            <button
+              type="submit"
+              disabled={busy || !grantForm.traderId}
+              className="rounded-xl bg-emerald-700 px-4 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-800 disabled:opacity-50"
+            >
+              Grant Streaming Access
+            </button>
+          </div>
+        </form>
+
         <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
           {data.traders.map((t) => (
             <div
@@ -439,8 +587,13 @@ export function AdminVoiceCostPanel() {
                 <span className="font-bold text-slate-900">{t.businessName}</span>{' '}
                 <span className="font-mono text-[10px] text-slate-500">{t.marketId}</span>
                 <span className="ml-2 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                  {t.entitlement.tier} · max {t.entitlement.maxVoiceParticipants}
+                  {t.entitlement.tier} · {t.entitlement.effectiveDailyStreamingHours ?? settingsForm.dailyStreamingHours}h/day · max {t.entitlement.maxVoiceParticipants} guests
                 </span>
+                {t.subscriptionStatus === 'ACTIVE' && (
+                  <span className="ml-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                    Active Pass
+                  </span>
+                )}
                 {t.premiumLiveSuspended && (
                   <span className="ml-1.5 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
                     Suspended
@@ -451,6 +604,22 @@ export function AdminVoiceCostPanel() {
                 <button
                   type="button"
                   disabled={busy}
+                  onClick={() =>
+                    setGrantForm({
+                      traderId: t.id,
+                      tier: t.premiumLiveEnabled ? 'PREMIUM' : 'STANDARD',
+                      days: '1',
+                      streamingHoursOverride: t.customStreamingHoursOverride ? String(t.customStreamingHoursOverride) : '',
+                      note: '',
+                    })
+                  }
+                  className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-900 hover:bg-emerald-100"
+                >
+                  Grant Access
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
                   onClick={() => updateTraderPremium(t.id, { premiumLiveEnabled: !t.premiumLiveEnabled, premiumLiveSuspended: false })}
                   className={`rounded-lg px-2.5 py-1 text-[10px] font-bold ${
                     t.premiumLiveEnabled
@@ -458,7 +627,7 @@ export function AdminVoiceCostPanel() {
                       : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
                   }`}
                 >
-                  {t.premiumLiveEnabled ? 'Enabled' : 'Enable Premium'}
+                  {t.premiumLiveEnabled ? 'Premium On' : 'Enable Premium'}
                 </button>
                 <button
                   type="button"
@@ -466,7 +635,7 @@ export function AdminVoiceCostPanel() {
                   onClick={() => updateTraderPremium(t.id, { extendDays: 30, premiumLiveEnabled: true })}
                   className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-900 hover:bg-amber-100"
                 >
-                  +30d
+                  +30 days
                 </button>
                 <button
                   type="button"
@@ -484,9 +653,9 @@ export function AdminVoiceCostPanel() {
 
       {/* Configurable Streaming, Limits & Cost Rate Settings */}
       <form onSubmit={saveSettings} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-            <Settings className="h-4 w-4 text-emerald-700" /> Configurable Limits, Pricing &amp; Cost Rates
+            <Settings className="h-4 w-4 text-emerald-700" /> Configurable Streaming Prices, Durations &amp; Limits
           </h3>
           <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
             <input
@@ -499,10 +668,23 @@ export function AdminVoiceCostPanel() {
           </label>
         </div>
 
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-900">
+          Preview: <strong>Standard</strong> = {currencySymbol} {Number(settingsForm.traderDailyRate || 0).toFixed(2)}/day for{' '}
+          <strong>{settingsForm.dailyStreamingHours || 4} hrs/day</strong>
+          {' · '}
+          <strong>Premium</strong> = {currencySymbol} {Number(settingsForm.premiumTraderDailyRate || 0).toFixed(2)}{' '}
+          {Number(settingsForm.premiumSubscriptionDays || 30) === 1
+            ? `for ${settingsForm.premiumStreamingHours || 6} hrs streaming (1 day pass)`
+            : `for ${settingsForm.premiumSubscriptionDays || 30} days (${settingsForm.premiumStreamingHours || 6} hrs/day)`}
+        </p>
+
         <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-4">
           {[
-            ['premiumTraderDailyRate', `Premium Rate (${currencySymbol})`],
-            ['premiumSubscriptionDays', 'Premium Cycle (days)'],
+            ['traderDailyRate', `Standard Rate (${currencySymbol}/day)`],
+            ['dailyStreamingHours', 'Standard Hrs / Day (1-24)'],
+            ['premiumTraderDailyRate', `Premium Price (${currencySymbol})`],
+            ['premiumStreamingHours', 'Premium Hrs / Day (1-24)'],
+            ['premiumSubscriptionDays', 'Premium Validity (days, 1=single day)'],
             ['standardVoiceMaxParticipants', 'Standard Max Guests'],
             ['premiumVoiceMaxParticipants', 'Premium Max Guests'],
             ['premiumMaxConcurrentSpeakers', 'Premium Active Mics'],

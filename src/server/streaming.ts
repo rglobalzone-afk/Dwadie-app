@@ -473,14 +473,41 @@ export interface TraderVoiceEntitlement {
   maxConcurrentSpeakers: number;
   monthlyVoiceMinuteAllowance: number;
   premiumDailyRate: string;
+  premiumStreamingHours: number;
   premiumSubscriptionDays: number;
+  standardDailyRate: string;
+  standardStreamingHours: number;
+  effectiveDailyStreamingHours: number;
+  customStreamingHoursOverride: number | null;
   voiceIdleGraceSeconds: number;
+}
+
+export function getEffectiveTraderStreamingHours(
+  trader: Pick<
+    typeof traderProfiles.$inferSelect,
+    'premiumLiveEnabled' | 'premiumLiveSuspended' | 'premiumLiveExpiresAt' | 'customStreamingHoursOverride'
+  > | null | undefined,
+  settings: typeof platformSettings.$inferSelect,
+  now: Date = new Date(),
+): number {
+  if (trader?.customStreamingHoursOverride && trader.customStreamingHoursOverride > 0) {
+    return Math.min(24, Math.max(1, Math.round(Number(trader.customStreamingHoursOverride))));
+  }
+  const stdHours = Math.min(24, Math.max(1, Math.round(Number(settings.dailyStreamingHours ?? 4))));
+  if (!trader) return stdHours;
+  const globalPremiumOn = Boolean(settings.premiumLiveEnabled ?? true);
+  const notSuspended = !trader.premiumLiveSuspended;
+  const notExpired = !trader.premiumLiveExpiresAt || new Date(trader.premiumLiveExpiresAt).getTime() > now.getTime();
+  if (globalPremiumOn && trader.premiumLiveEnabled && notSuspended && notExpired) {
+    return Math.min(24, Math.max(1, Math.round(Number(settings.premiumStreamingHours ?? 6))));
+  }
+  return stdHours;
 }
 
 export function computeTraderVoiceEntitlement(
   trader: Pick<
     typeof traderProfiles.$inferSelect,
-    'premiumLiveEnabled' | 'premiumLiveSuspended' | 'premiumLiveExpiresAt' | 'premiumVoiceCapacityOverride'
+    'premiumLiveEnabled' | 'premiumLiveSuspended' | 'premiumLiveExpiresAt' | 'premiumVoiceCapacityOverride' | 'customStreamingHoursOverride'
   >,
   settings: typeof platformSettings.$inferSelect,
   now: Date = new Date(),
@@ -493,6 +520,12 @@ export function computeTraderVoiceEntitlement(
   const stdMax = Math.max(1, Number(settings.standardVoiceMaxParticipants ?? 1));
   const premMax = Math.max(stdMax, Number(trader.premiumVoiceCapacityOverride ?? settings.premiumVoiceMaxParticipants ?? 5));
   const premSpeakers = Math.max(1, Math.min(premMax, Number(settings.premiumMaxConcurrentSpeakers ?? 3)));
+  const standardStreamingHours = Math.min(24, Math.max(1, Math.round(Number(settings.dailyStreamingHours ?? 4))));
+  const premiumStreamingHours = Math.min(24, Math.max(1, Math.round(Number(settings.premiumStreamingHours ?? 6))));
+  const overrideHours =
+    trader.customStreamingHoursOverride && trader.customStreamingHoursOverride > 0
+      ? Math.min(24, Math.max(1, Math.round(Number(trader.customStreamingHoursOverride))))
+      : null;
 
   return {
     tier: premiumEligible ? 'PREMIUM' : 'STANDARD',
@@ -505,7 +538,12 @@ export function computeTraderVoiceEntitlement(
       ? Math.max(30, Number(settings.premiumVoiceMonthlyMinutes ?? 600))
       : Math.max(15, Number(settings.standardVoiceMonthlyMinutes ?? 120)),
     premiumDailyRate: Number(settings.premiumTraderDailyRate ?? '15.00').toFixed(2),
+    premiumStreamingHours,
     premiumSubscriptionDays: Math.max(1, Number(settings.premiumSubscriptionDays ?? 30)),
+    standardDailyRate: Number(settings.traderDailyRate ?? '5.00').toFixed(2),
+    standardStreamingHours,
+    effectiveDailyStreamingHours: overrideHours ?? (premiumEligible ? premiumStreamingHours : standardStreamingHours),
+    customStreamingHoursOverride: overrideHours,
     voiceIdleGraceSeconds: Math.max(30, Number(settings.voiceIdleGraceSeconds ?? 90)),
   };
 }

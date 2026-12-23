@@ -77,6 +77,7 @@ import {
 } from './src/server/security.ts';
 import {
   initiatePaymentWithProvider,
+  isValidPublicEmail,
   verifyTransactionWithPaystack,
   verifyPaystackWebhookSignature,
   getPaystackStatus,
@@ -98,6 +99,7 @@ import {
 } from './src/server/providers.ts';
 import { attachLiveWebSocketServer, broadcastToRoom, sendToUserInRoom } from './src/server/ws.ts';
 import { seedStarterMarketplaceData } from './src/server/seed.ts';
+import { ensureRuntimeSchema } from './src/db/ensureSchema.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
   computeTraderSubscriptionState,
@@ -124,6 +126,7 @@ import {
   startLiveKitEgressToCloudflare,
   stopLiveKitEgress,
   computeTraderVoiceEntitlement,
+  getEffectiveTraderStreamingHours,
   recomputeVoiceQueue,
   getMonthKey,
   finalizeVoiceSessionRecord,
@@ -161,6 +164,15 @@ function handleRouteError(res: express.Response, err: unknown, fallback = 'Reque
   }
   if (code === '22P02') {
     res.status(400).json({ error: 'Invalid input format. Please check your entries and try again.' });
+    return;
+  }
+  if (code === '42703') {
+    const causeMsg = (err as { cause?: { message?: string }; message?: string })?.cause?.message
+      || (err as { message?: string })?.message
+      || '';
+    console.error('Database column mismatch (42703) — triggering runtime schema sync:', causeMsg);
+    void ensureRuntimeSchema({ force: true });
+    res.status(503).json({ error: `${fallback} Database schema update is running — please wait a few seconds and try again. (42703)` });
     return;
   }
   res.status(500).json({ error: `${fallback} (${code})` });
@@ -544,25 +556,43 @@ async function confirmVerifiedPayment(params: {
         .limit(1);
       if (tp) {
         const subDays = Math.max(1, Number(settings.premiumSubscriptionDays ?? 30));
-        const base =
-          tp.premiumLiveExpiresAt && new Date(tp.premiumLiveExpiresAt).getTime() > Date.now()
+        const premHours = Math.max(1, Number(settings.premiumStreamingHours ?? 6));
+        const now = new Date();
+        const premBase =
+          tp.premiumLiveExpiresAt && new Date(tp.premiumLiveExpiresAt).getTime() > now.getTime()
             ? new Date(tp.premiumLiveExpiresAt)
-            : new Date();
-        const nextExpiry = new Date(base.getTime() + subDays * 86_400_000);
+            : now;
+        const nextExpiry = new Date(premBase.getTime() + subDays * 86_400_000);
+        const currentSubExpiry = tp.subscriptionRenewsAt ? new Date(tp.subscriptionRenewsAt) : null;
+        const nextSubExpiry =
+          currentSubExpiry && currentSubExpiry.getTime() > nextExpiry.getTime()
+            ? currentSubExpiry
+            : nextExpiry;
         await tx
           .update(traderProfiles)
           .set({
+            subscriptionStatus: 'ACTIVE',
+            subscriptionRenewsAt: nextSubExpiry,
             premiumLiveEnabled: true,
             premiumLiveSuspended: false,
             premiumLiveExpiresAt: nextExpiry,
-            updatedAt: new Date(),
+            updatedAt: now,
           })
           .where(eq(traderProfiles.id, tp.id));
+        await tx.insert(ledgerEntries).values({
+          entryRef: await generateRef('LDG'),
+          category: 'PLATFORM_FEE',
+          direction: 'CREDIT',
+          amount: Number(pay.amount).toFixed(2),
+          currencyCode: settings.currencyCode,
+          traderId: tp.id,
+          description: `Premium Trader Live (${subDays} day${subDays === 1 ? '' : 's'}, ${premHours}h/day streaming, PAYSTACK_${channelLabel.replace(/\s+/g, '_')}) — ${pay.paymentRef}. Active through ${nextExpiry.toLocaleString()}.`,
+        });
         await tx.insert(notifications).values({
           userId: pay.userId,
-          title: 'Premium Trader Live Activated',
-          message: `Your Premium Trader Live plan is active until ${nextExpiry.toLocaleDateString()} with expanded voice capacity.`,
-          linkPath: '/trader',
+          title: 'Premium Trader Live & Streaming Active',
+          message: `Your Premium Trader Live plan is active until ${nextExpiry.toLocaleDateString()} with up to ${premHours} hrs/day live streaming and expanded voice capacity.`,
+          linkPath: '/trader?tab=live',
         });
       }
     }
@@ -622,7 +652,11 @@ async function confirmVerifiedPayment(params: {
           ? 'WALLET_TOPUP_CONFIRMED'
           : txResult.purpose === 'CUSTOMER_ACTIVATION'
             ? 'CUSTOMER_ACTIVATED_PAYSTACK'
-            : 'ORDER_PAID_PAYSTACK',
+            : txResult.purpose === 'TRADER_SUBSCRIPTION'
+              ? 'TRADER_DAILY_PASS_PAID_PAYSTACK'
+              : txResult.purpose === 'PREMIUM_LIVE_SUBSCRIPTION'
+                ? 'PREMIUM_LIVE_PAID_PAYSTACK'
+                : 'ORDER_PAID_PAYSTACK',
       entityType: 'payments',
       entityId: txResult.payment.paymentRef,
       newValue: {
@@ -917,7 +951,7 @@ app.get('/api/categories', async (req, res) => {
     const areaId = typeof req.query.areaId === 'string' && req.query.areaId ? req.query.areaId : null;
     const scope = req.query.scope === 'all' ? 'all' : 'location';
 
-    const [catRows, traderRows, productRows] = await Promise.all([
+    const [catRows, traderRows, productRows, liveRows] = await Promise.all([
       db.select().from(categories).where(eq(categories.active, true)).orderBy(asc(categories.sortOrder), asc(categories.name)),
       db.select({
         id: traderProfiles.id,
@@ -933,6 +967,10 @@ app.get('/api/categories', async (req, res) => {
         available: products.available,
         moderationStatus: products.moderationStatus,
       }).from(products).where(and(eq(products.available, true), eq(products.moderationStatus, 'APPROVED'))),
+      db.select({
+        traderId: liveSessions.traderId,
+        activeProductId: liveSessions.activeProductId,
+      }).from(liveSessions).where(eq(liveSessions.status, 'LIVE')),
     ]);
 
     const matchesLoc = (t: { regionId: string | null; cityId: string | null; areaId: string | null }) => {
@@ -945,19 +983,43 @@ app.get('/api/categories', async (req, res) => {
 
     const scopedTraders = traderRows.filter(matchesLoc);
     const scopedTraderIds = new Set(scopedTraders.map((t) => t.id));
+    const liveTraderIds = new Set(liveRows.map((s) => s.traderId));
+    const productCatById = new Map<string, string>();
+    for (const p of productRows) {
+      if (p.categoryId) productCatById.set(p.id, p.categoryId);
+    }
+
     const traderCountByCat = new Map<string, Set<string>>();
+    const liveTraderCountByCat = new Map<string, Set<string>>();
     const productCountByCat = new Map<string, number>();
 
     for (const t of scopedTraders) {
       if (!t.categoryId) continue;
       if (!traderCountByCat.has(t.categoryId)) traderCountByCat.set(t.categoryId, new Set());
       traderCountByCat.get(t.categoryId)!.add(t.id);
+      if (liveTraderIds.has(t.id)) {
+        if (!liveTraderCountByCat.has(t.categoryId)) liveTraderCountByCat.set(t.categoryId, new Set());
+        liveTraderCountByCat.get(t.categoryId)!.add(t.id);
+      }
     }
     for (const p of productRows) {
       if (!p.categoryId || !scopedTraderIds.has(p.traderId)) continue;
       productCountByCat.set(p.categoryId, (productCountByCat.get(p.categoryId) ?? 0) + 1);
       if (!traderCountByCat.has(p.categoryId)) traderCountByCat.set(p.categoryId, new Set());
       traderCountByCat.get(p.categoryId)!.add(p.traderId);
+      if (liveTraderIds.has(p.traderId)) {
+        if (!liveTraderCountByCat.has(p.categoryId)) liveTraderCountByCat.set(p.categoryId, new Set());
+        liveTraderCountByCat.get(p.categoryId)!.add(p.traderId);
+      }
+    }
+    for (const s of liveRows) {
+      if (!scopedTraderIds.has(s.traderId) || !s.activeProductId) continue;
+      const activeCat = productCatById.get(s.activeProductId);
+      if (!activeCat) continue;
+      if (!traderCountByCat.has(activeCat)) traderCountByCat.set(activeCat, new Set());
+      traderCountByCat.get(activeCat)!.add(s.traderId);
+      if (!liveTraderCountByCat.has(activeCat)) liveTraderCountByCat.set(activeCat, new Set());
+      liveTraderCountByCat.get(activeCat)!.add(s.traderId);
     }
 
     res.json({
@@ -965,6 +1027,7 @@ app.get('/api/categories', async (req, res) => {
         ...c,
         productCount: productCountByCat.get(c.id) ?? 0,
         traderCount: traderCountByCat.get(c.id)?.size ?? 0,
+        liveTraderCount: liveTraderCountByCat.get(c.id)?.size ?? 0,
       })),
     });
   } catch (err) {
@@ -2712,6 +2775,8 @@ app.get('/api/marketplace/home', async (req, res) => {
         ...t,
         isLive: Boolean(liveSession),
         liveSessionId: liveSession?.id ?? null,
+        liveSessionTitle: liveSession?.title ?? null,
+        liveViewerCount: liveSession?.viewerCount ?? 0,
         categoryName: t.categoryId ? categoryMap.get(t.categoryId)?.name ?? '' : '',
         regionName: t.regionId ? regionMap.get(t.regionId)?.name ?? '' : '',
         cityName: t.cityId ? cityMap.get(t.cityId)?.name ?? '' : '',
@@ -2721,6 +2786,10 @@ app.get('/api/marketplace/home', async (req, res) => {
     });
 
     const traderMap = new Map(tradersWithState.map((t) => [t.id, t]));
+    const productCatById = new Map<string, string>();
+    for (const p of allProducts) {
+      if (p.categoryId) productCatById.set(p.id, p.categoryId);
+    }
 
     const matchesLocation = (t: (typeof tradersWithState)[number] | undefined) => {
       if (!t) return false;
@@ -2734,13 +2803,18 @@ app.get('/api/marketplace/home', async (req, res) => {
     const locationTraders = tradersWithState.filter(matchesLocation);
     const locationTraderIds = new Set(locationTraders.map((t) => t.id));
 
-    // Compute location-scoped real product & trader counts for every category
+    // Compute location-scoped real product, trader & live-streaming trader counts for every category
     const productCountByCat = new Map<string, number>();
     const traderSetByCat = new Map<string, Set<string>>();
+    const liveTraderSetByCat = new Map<string, Set<string>>();
     for (const t of locationTraders) {
       if (t.categoryId) {
         if (!traderSetByCat.has(t.categoryId)) traderSetByCat.set(t.categoryId, new Set());
         traderSetByCat.get(t.categoryId)!.add(t.id);
+        if (t.isLive) {
+          if (!liveTraderSetByCat.has(t.categoryId)) liveTraderSetByCat.set(t.categoryId, new Set());
+          liveTraderSetByCat.get(t.categoryId)!.add(t.id);
+        }
       }
     }
     for (const p of allProducts) {
@@ -2748,12 +2822,28 @@ app.get('/api/marketplace/home', async (req, res) => {
       productCountByCat.set(p.categoryId, (productCountByCat.get(p.categoryId) ?? 0) + 1);
       if (!traderSetByCat.has(p.categoryId)) traderSetByCat.set(p.categoryId, new Set());
       traderSetByCat.get(p.categoryId)!.add(p.traderId);
+      const tr = traderMap.get(p.traderId);
+      if (tr?.isLive) {
+        if (!liveTraderSetByCat.has(p.categoryId)) liveTraderSetByCat.set(p.categoryId, new Set());
+        liveTraderSetByCat.get(p.categoryId)!.add(p.traderId);
+      }
+    }
+    // Also reflect a live trader under the category of their featured live product (if set)
+    for (const s of activeLives) {
+      if (!locationTraderIds.has(s.traderId) || !s.activeProductId) continue;
+      const activeCat = productCatById.get(s.activeProductId);
+      if (!activeCat) continue;
+      if (!traderSetByCat.has(activeCat)) traderSetByCat.set(activeCat, new Set());
+      traderSetByCat.get(activeCat)!.add(s.traderId);
+      if (!liveTraderSetByCat.has(activeCat)) liveTraderSetByCat.set(activeCat, new Set());
+      liveTraderSetByCat.get(activeCat)!.add(s.traderId);
     }
 
     const categoriesWithCounts = allCategories.map((c) => ({
       ...c,
       productCount: productCountByCat.get(c.id) ?? 0,
       traderCount: traderSetByCat.get(c.id)?.size ?? 0,
+      liveTraderCount: liveTraderSetByCat.get(c.id)?.size ?? 0,
     }));
 
     // Product counts per trader (for trader cards)
@@ -2836,7 +2926,9 @@ app.get('/api/marketplace/home', async (req, res) => {
         if (liveOnly && !t.isLive) return false;
         if (categoryId) {
           const hasCatProduct = allProducts.some((p) => p.traderId === t.id && p.available && p.categoryId === categoryId);
-          if (t.categoryId !== categoryId && !hasCatProduct) return false;
+          const liveSess = liveSessionByTraderId.get(t.id);
+          const hasActiveLiveCatProduct = Boolean(liveSess?.activeProductId && productCatById.get(liveSess.activeProductId) === categoryId);
+          if (t.categoryId !== categoryId && !hasCatProduct && !hasActiveLiveCatProduct) return false;
         }
         if (q) {
           const hay = [t.businessName, t.description, t.categoryName, t.regionName, t.cityName, t.areaName, t.marketLocation].filter(Boolean).join(' ').toLowerCase();
@@ -4054,6 +4146,7 @@ app.get('/api/live/sessions/:id', async (req, res) => {
         premiumLiveSuspended: traderProfiles.premiumLiveSuspended,
         premiumLiveExpiresAt: traderProfiles.premiumLiveExpiresAt,
         premiumVoiceCapacityOverride: traderProfiles.premiumVoiceCapacityOverride,
+        customStreamingHoursOverride: traderProfiles.customStreamingHoursOverride,
         referralCode: traderProfiles.referralCode,
         createdAt: traderProfiles.createdAt,
         updatedAt: traderProfiles.updatedAt,
@@ -4163,7 +4256,7 @@ app.get('/api/live/sessions/:id', async (req, res) => {
     });
 
     const activeProduct = traderProducts.find((p) => p.id === session.activeProductId) ?? traderProducts[0] ?? null;
-    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const dailyHours = getEffectiveTraderStreamingHours(trader, settings);
     const streamingUsage = trader
       ? await getTraderStreamingUsageToday(trader.id, dailyHours)
       : null;
@@ -4246,7 +4339,7 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
     }
     const settings = await getSettings();
     const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
-    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const dailyHours = getEffectiveTraderStreamingHours(freshTrader, settings);
     const streamingUsage = await getTraderStreamingUsageToday(trader.id, dailyHours);
     const subState = computeTraderSubscriptionState(
       freshTrader || { ...trader, subscriptionRenewsAt: null },
@@ -4493,7 +4586,7 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       .where(eq(traderProfiles.id, session.traderId))
       .limit(1);
     const settings = await getSettings();
-    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const dailyHours = getEffectiveTraderStreamingHours(trader, settings);
     const streamingUsage = trader ? await getTraderStreamingUsageToday(trader.id, dailyHours) : null;
     const subState = trader
       ? computeTraderSubscriptionState(trader, settings, new Date(), streamingUsage ?? undefined)
@@ -5691,6 +5784,7 @@ app.get('/api/trader/voice-usage', requireRoles('TRADER'), async (req: AuthReque
         providerReportedCloudflareUsd: null,
       },
       currencySymbol: settings.currencySymbol,
+      needsReceiptEmail: !isValidPublicEmail(req.actor!.email),
     });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load trader voice usage.');
@@ -5705,9 +5799,15 @@ app.post('/api/trader/premium-live/subscribe', requireRoles('TRADER'), async (re
       res.status(403).json({ error: 'Premium Trader Live is currently disabled by the platform administrator.' });
       return;
     }
-    const schema = z.object({ channels: PAYSTACK_CHANNELS_SCHEMA }).optional();
+    const schema = z
+      .object({
+        channels: PAYSTACK_CHANNELS_SCHEMA,
+        receiptEmail: z.string().trim().email('Please enter a valid email address for your receipt.').optional().or(z.literal('')),
+      })
+      .optional();
     const body = schema.parse(req.body ?? {});
     const channels = normalizeChannels(body?.channels);
+    const checkoutEmail = body?.receiptEmail && body.receiptEmail.length > 0 ? body.receiptEmail : req.actor!.email;
 
     const amount = Number(settings.premiumTraderDailyRate ?? '15.00');
     const days = Math.max(1, Number(settings.premiumSubscriptionDays ?? 30));
@@ -5716,7 +5816,7 @@ app.post('/api/trader/premium-live/subscribe', requireRoles('TRADER'), async (re
 
     const initResult = await initiatePaymentWithProvider({
       paymentRef,
-      email: req.actor!.email,
+      email: checkoutEmail,
       amount,
       currency: settings.currencyCode,
       purpose: 'PREMIUM_LIVE_SUBSCRIPTION',
@@ -5741,7 +5841,7 @@ app.post('/api/trader/premium-live/subscribe', requireRoles('TRADER'), async (re
         amount: amount.toFixed(2),
         currencyCode: settings.currencyCode,
         status: initResult.status,
-        rawStatusNote: `Premium Trader Live (${days} days, up to ${settings.premiumVoiceMaxParticipants} voice guests). ${initResult.note || ''}`.trim(),
+        rawStatusNote: `Premium Trader Live (${settings.currencySymbol} ${amount.toFixed(2)} for ${days === 1 ? '1 day' : `${days} days`} · ${settings.premiumStreamingHours ?? 6} hrs/day streaming, up to ${settings.premiumVoiceMaxParticipants} voice guests). ${initResult.note || ''}`.trim(),
       })
       .returning();
 
@@ -5781,10 +5881,13 @@ app.get('/api/admin/voice-cost-overview', requireRoles('MAIN_HEAD_ADMIN'), async
           marketId: traderProfiles.marketId,
           businessName: traderProfiles.businessName,
           verificationStatus: traderProfiles.verificationStatus,
+          subscriptionStatus: traderProfiles.subscriptionStatus,
+          subscriptionRenewsAt: traderProfiles.subscriptionRenewsAt,
           premiumLiveEnabled: traderProfiles.premiumLiveEnabled,
           premiumLiveSuspended: traderProfiles.premiumLiveSuspended,
           premiumLiveExpiresAt: traderProfiles.premiumLiveExpiresAt,
           premiumVoiceCapacityOverride: traderProfiles.premiumVoiceCapacityOverride,
+          customStreamingHoursOverride: traderProfiles.customStreamingHoursOverride,
         })
         .from(traderProfiles)
         .orderBy(asc(traderProfiles.businessName)),
@@ -5975,6 +6078,100 @@ app.post('/api/admin/traders/:traderId/premium-live', requireRoles('MAIN_HEAD_AD
     res.json({ ok: true, trader: updated, entitlement: computeTraderVoiceEntitlement(updated, settings) });
   } catch (err) {
     handleRouteError(res, err, 'Failed to update trader Premium Live status.');
+  }
+});
+
+// Head Admin: directly grant live streaming access (Standard or Premium, days + optional custom hours/day) to a selected trader
+app.post('/api/admin/traders/:traderId/grant-streaming', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      tier: z.enum(['STANDARD', 'PREMIUM']).default('STANDARD'),
+      days: z.number().int().min(1).max(365).default(1),
+      streamingHoursOverride: z.number().int().min(1).max(24).nullable().optional(),
+      note: z.string().max(240).optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+
+    const [trader] = await db
+      .select()
+      .from(traderProfiles)
+      .where(eq(traderProfiles.id, req.params.traderId))
+      .limit(1);
+    if (!trader) {
+      res.status(404).json({ error: 'Trader not found.' });
+      return;
+    }
+
+    const now = Date.now();
+    const baseSubExpiry =
+      trader.subscriptionRenewsAt && new Date(trader.subscriptionRenewsAt).getTime() > now
+        ? new Date(trader.subscriptionRenewsAt).getTime()
+        : now;
+    const nextSubExpiry = new Date(baseSubExpiry + body.days * 86_400_000);
+
+    const basePremExpiry =
+      trader.premiumLiveExpiresAt && new Date(trader.premiumLiveExpiresAt).getTime() > now
+        ? new Date(trader.premiumLiveExpiresAt).getTime()
+        : now;
+    const nextPremExpiry = new Date(basePremExpiry + body.days * 86_400_000);
+
+    const [updated] = await db
+      .update(traderProfiles)
+      .set({
+        subscriptionStatus: 'ACTIVE',
+        subscriptionRenewsAt: nextSubExpiry,
+        ...(body.tier === 'PREMIUM'
+          ? {
+              premiumLiveEnabled: true,
+              premiumLiveSuspended: false,
+              premiumLiveExpiresAt: nextPremExpiry,
+            }
+          : {}),
+        ...(body.streamingHoursOverride !== undefined
+          ? { customStreamingHoursOverride: body.streamingHoursOverride }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(traderProfiles.id, trader.id))
+      .returning();
+
+    const settings = await getSettings();
+    const entitlement = computeTraderVoiceEntitlement(updated, settings);
+
+    await db.insert(notifications).values({
+      userId: trader.userId,
+      title: `${body.tier === 'PREMIUM' ? 'Premium' : 'Live'} Streaming Access Granted`,
+      message: `Head Admin granted you ${body.tier === 'PREMIUM' ? 'Premium' : 'Standard'} live streaming access for ${body.days} ${body.days === 1 ? 'day' : 'days'} (${entitlement.effectiveDailyStreamingHours} hrs/day).${body.note ? ` Note: ${body.note}` : ''}`,
+      channel: 'IN_APP',
+      linkPath: '/trader',
+    });
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'TRADER_STREAMING_ACCESS_GRANTED',
+      entityType: 'trader_profiles',
+      entityId: trader.id,
+      previousValue: {
+        subscriptionStatus: trader.subscriptionStatus,
+        subscriptionRenewsAt: trader.subscriptionRenewsAt,
+        premiumLiveEnabled: trader.premiumLiveEnabled,
+        premiumLiveExpiresAt: trader.premiumLiveExpiresAt,
+        customStreamingHoursOverride: trader.customStreamingHoursOverride,
+      },
+      newValue: {
+        tier: body.tier,
+        days: body.days,
+        streamingHoursOverride: body.streamingHoursOverride ?? null,
+        effectiveDailyStreamingHours: entitlement.effectiveDailyStreamingHours,
+        note: body.note ?? '',
+      },
+    });
+
+    res.json({ ok: true, trader: updated, entitlement });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to grant streaming access to trader.');
   }
 });
 
@@ -6553,7 +6750,7 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
         .limit(20),
     ]);
 
-    const dailyHours = getEffectiveDailyStreamingHours(settings);
+    const dailyHours = getEffectiveTraderStreamingHours(profile, settings);
     const streamingUsage = await getTraderStreamingUsageToday(profile.id, dailyHours);
     const subscriptionState = computeTraderSubscriptionState(profile, settings, new Date(), streamingUsage);
     await maybeSendMonthlyTraderReminder(profile, settings, subscriptionState);
@@ -6647,6 +6844,7 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
       proration,
       settings,
       videoProvider: getLiveVideoProviderStatus(),
+      paymentProvider: getPaystackStatus(),
     });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load trader dashboard.');
@@ -9386,7 +9584,7 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       customerActivationFee: z.number().min(0).optional(),
       traderSubscriptionFee: z.number().min(0).optional(),
       traderDailyRate: z.number().min(0).max(10000).optional(),
-      dailyStreamingHours: z.number().int().min(1).max(12).optional(),
+      dailyStreamingHours: z.number().int().min(1).max(24).optional(),
       traderTrialDays: z.number().int().min(0).max(90).optional(),
       traderOrderFee: z.number().min(0).optional(),
       khayaAssistanceFee: z.number().min(0).max(500).optional(),
@@ -9402,6 +9600,7 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       weightDiscrepancyTolerancePct: z.number().min(0).max(50).optional(),
       premiumLiveEnabled: z.boolean().optional(),
       premiumTraderDailyRate: z.number().min(0).max(10000).optional(),
+      premiumStreamingHours: z.number().int().min(1).max(24).optional(),
       premiumSubscriptionDays: z.number().int().min(1).max(365).optional(),
       standardVoiceMaxParticipants: z.number().int().min(1).max(5).optional(),
       premiumVoiceMaxParticipants: z.number().int().min(1).max(20).optional(),
@@ -9441,6 +9640,7 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         ...(body.weightDiscrepancyTolerancePct !== undefined ? { weightDiscrepancyTolerancePct: body.weightDiscrepancyTolerancePct.toFixed(2) } : {}),
         ...(body.premiumLiveEnabled !== undefined ? { premiumLiveEnabled: body.premiumLiveEnabled } : {}),
         ...(body.premiumTraderDailyRate !== undefined ? { premiumTraderDailyRate: body.premiumTraderDailyRate.toFixed(2) } : {}),
+        ...(body.premiumStreamingHours !== undefined ? { premiumStreamingHours: body.premiumStreamingHours } : {}),
         ...(body.premiumSubscriptionDays !== undefined ? { premiumSubscriptionDays: body.premiumSubscriptionDays } : {}),
         ...(body.standardVoiceMaxParticipants !== undefined ? { standardVoiceMaxParticipants: body.standardVoiceMaxParticipants } : {}),
         ...(body.premiumVoiceMaxParticipants !== undefined ? { premiumVoiceMaxParticipants: body.premiumVoiceMaxParticipants } : {}),
@@ -10061,9 +10261,12 @@ async function startServer() {
       });
     };
     warmLocations(0);
-    ensureHeadAdminFromEnv().catch((err) => {
-      console.warn('Head Admin env bootstrap deferred:', extractSafeDbErrorCode(err));
-    });
+    // Ensure newly added columns/tables exist on both dev and published/shared databases
+    void ensureRuntimeSchema()
+      .then(() => ensureHeadAdminFromEnv())
+      .catch((err) => {
+        console.warn('Head Admin env bootstrap deferred:', extractSafeDbErrorCode(err));
+      });
 
     // Reap only disconnected/dropped voice sessions past the configured idle grace period
     // (never disconnects active or merely silent conversations!).

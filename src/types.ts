@@ -27,6 +27,7 @@ export interface PlatformSettings {
   premiumDispatchTargetMinutes: number;
   premiumLiveEnabled?: boolean;
   premiumTraderDailyRate?: string;
+  premiumStreamingHours?: number;
   premiumSubscriptionDays?: number;
   standardVoiceMaxParticipants?: number;
   premiumVoiceMaxParticipants?: number;
@@ -134,6 +135,7 @@ export interface CategoryRecord {
   active?: boolean;
   productCount?: number;
   traderCount?: number;
+  liveTraderCount?: number;
 }
 
 export interface ShopLocation {
@@ -177,6 +179,9 @@ export interface TraderRecord {
   completedSalesCount: number;
   isOnline: boolean;
   isLive: boolean;
+  liveSessionId?: string | null;
+  liveSessionTitle?: string | null;
+  liveViewerCount?: number;
   referralCode: string;
 }
 
@@ -353,7 +358,12 @@ export interface TraderVoiceEntitlement {
   maxConcurrentSpeakers: number;
   monthlyVoiceMinuteAllowance: number;
   premiumDailyRate: string;
+  premiumStreamingHours?: number;
   premiumSubscriptionDays: number;
+  standardDailyRate?: string;
+  standardStreamingHours?: number;
+  effectiveDailyStreamingHours?: number;
+  customStreamingHoursOverride?: number | null;
   voiceIdleGraceSeconds: number;
 }
 

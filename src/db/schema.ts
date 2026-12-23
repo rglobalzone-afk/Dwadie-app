@@ -43,6 +43,7 @@ export const platformSettings = pgTable('platform_settings', {
   // Configurable Voice, Streaming & Premium Trader Live limits & cost rates (no hardcoded prices/limits)
   premiumLiveEnabled: boolean('premium_live_enabled').notNull().default(true),
   premiumTraderDailyRate: numeric('premium_trader_daily_rate', { precision: 10, scale: 2 }).notNull().default('15.00'),
+  premiumStreamingHours: integer('premium_streaming_hours').notNull().default(6),
   premiumSubscriptionDays: integer('premium_subscription_days').notNull().default(30),
   standardVoiceMaxParticipants: integer('standard_voice_max_participants').notNull().default(1),
   premiumVoiceMaxParticipants: integer('premium_voice_max_participants').notNull().default(5),
@@ -275,6 +276,7 @@ export const traderProfiles = pgTable('trader_profiles', {
   premiumLiveSuspended: boolean('premium_live_suspended').notNull().default(false),
   premiumLiveExpiresAt: timestamp('premium_live_expires_at'),
   premiumVoiceCapacityOverride: integer('premium_voice_capacity_override'),
+  customStreamingHoursOverride: integer('custom_streaming_hours_override'),
   referralCode: text('referral_code').notNull().unique(),
   referredByTraderId: uuid('referred_by_trader_id'),
   createdAt: timestamp('created_at').defaultNow().notNull(),

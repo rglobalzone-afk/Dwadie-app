@@ -121,6 +121,7 @@ interface TraderDashboardData {
   proration: { daysInMonth: number; remainingDays: number; monthlyPrice: number; proratedAmount: number; nextBillingDate: string };
   settings: PlatformSettings;
   videoProvider: { configured: boolean; provider: string; note: string };
+  paymentProvider?: { configured: boolean; mode?: string; provider?: string; note?: string };
 }
 
 type TraderTab = 'DASHBOARD' | 'PRODUCTS' | 'ORDERS' | 'EARNINGS' | 'LIVE' | 'SUBSCRIPTION';
@@ -141,7 +142,12 @@ function statusPillClasses(status: string): string {
 export function TraderDashboardPage() {
   const { user, logout, refreshAuth } = useAuth();
   const [data, setData] = useState<TraderDashboardData | null>(null);
-  const [tab, setTab] = useState<TraderTab>('DASHBOARD');
+  const [tab, setTab] = useState<TraderTab>(() => {
+    if (typeof window === 'undefined') return 'DASHBOARD';
+    const raw = (new URLSearchParams(window.location.search).get('tab') || '').toUpperCase();
+    const allowed: TraderTab[] = ['DASHBOARD', 'PRODUCTS', 'ORDERS', 'EARNINGS', 'LIVE', 'SUBSCRIPTION'];
+    return allowed.includes(raw as TraderTab) ? (raw as TraderTab) : 'DASHBOARD';
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState('');
@@ -471,7 +477,7 @@ export function TraderDashboardPage() {
           setFallbackPayRef(ref);
           setNotice(`Checkout link ready for payment ${ref}. Complete payment and return to verify.`);
         } else {
-          setError('Paystack checkout could not be opened. Try settling at a Collection Centre.');
+          setError(init.note || 'Paystack checkout could not be opened. Try settling at a Collection Centre.');
         }
       }
       await load();
@@ -1894,15 +1900,23 @@ export function TraderDashboardPage() {
                   {/* Option 2: Paystack */}
                   <div className="lg:col-span-6 rounded-2xl bg-white p-6 shadow-sm border border-slate-200/70 space-y-4">
                     <div>
-                      <span className="inline-block rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-800 mb-2">
-                        On Hold
-                      </span>
+                      {data?.paymentProvider?.configured !== false ? (
+                        <span className="inline-block rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-700 mb-2">
+                          Active Now{data?.paymentProvider?.mode ? ` · ${data.paymentProvider.mode}` : ''}
+                        </span>
+                      ) : (
+                        <span className="inline-block rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-800 mb-2">
+                          On Hold
+                        </span>
+                      )}
                       <h2 className="font-display text-lg font-extrabold text-[#07193f] flex items-center gap-2">
                         <CreditCard className="h-5 w-5 text-blue-700" />
                         Online MoMo / Card (Paystack)
                       </h2>
                       <p className="mt-1 text-xs text-slate-600">
-                        Online gateway setup is currently paused. When enabled, Ghana Mobile Money and Card payments activate your daily pass instantly.
+                        {data?.paymentProvider?.configured !== false
+                          ? 'Pay with Ghana Mobile Money (MTN, Telecel, AirtelTigo) or Card to activate your daily pass and unlock live streaming immediately after confirmation.'
+                          : 'Online gateway setup is currently paused. When enabled, Ghana Mobile Money and Card payments activate your daily pass instantly.'}
                       </p>
                     </div>
 

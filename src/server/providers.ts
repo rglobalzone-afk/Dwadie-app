@@ -64,6 +64,49 @@ export function getPaystackStatus() {
   };
 }
 
+const RESERVED_EMAIL_TLDS = new Set(['local', 'localhost', 'invalid', 'test', 'example', 'internal']);
+const BASIC_PUBLIC_EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.([a-z]{2,})$/i;
+
+export function isValidPublicEmail(email?: string | null): boolean {
+  const cleaned = (email || '').trim().toLowerCase();
+  if (!cleaned) return false;
+  if (cleaned.endsWith('@whatsapp.dwadie.local') || cleaned.endsWith('@deleted.dwadie.local')) {
+    return false;
+  }
+  const match = cleaned.match(BASIC_PUBLIC_EMAIL_RE);
+  if (!match) return false;
+  const tld = match[1].toLowerCase();
+  return !RESERVED_EMAIL_TLDS.has(tld);
+}
+
+export function resolvePaystackEmail(rawEmail: string | undefined | null, fallbackRef: string): {
+  email: string;
+  usedFallback: boolean;
+} {
+  const cleaned = (rawEmail || '').trim().toLowerCase();
+  if (isValidPublicEmail(cleaned)) {
+    return { email: cleaned, usedFallback: false };
+  }
+  const configuredEmail = (process.env['PAYSTACK_FALLBACK_EMAIL'] || '').trim().toLowerCase();
+  if (isValidPublicEmail(configuredEmail)) {
+    return { email: configuredEmail, usedFallback: true };
+  }
+  const configuredDomain = (process.env['PAYSTACK_FALLBACK_EMAIL_DOMAIN'] || 'dwadie.com')
+    .trim()
+    .toLowerCase()
+    .replace(/^@+/, '');
+  const safeDomain = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(configuredDomain)
+    ? configuredDomain
+    : 'dwadie.com';
+  const rawLocal = cleaned.includes('@') ? cleaned.split('@')[0] : fallbackRef;
+  const safeLocal = (rawLocal || fallbackRef || 'payer')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 60) || 'payer';
+  return { email: `${safeLocal}@${safeDomain}`, usedFallback: true };
+}
+
 export async function initiatePaymentWithProvider(params: {
   paymentRef: string;
   email: string;
@@ -106,9 +149,23 @@ export async function initiatePaymentWithProvider(params: {
     };
   }
 
+  const { email: paystackEmail, usedFallback } = resolvePaystackEmail(params.email, params.paymentRef);
+
   try {
+    const customFields: Array<{ display_name: string; variable_name: string; value: string }> = [
+      { display_name: 'Payment Purpose', variable_name: 'purpose', value: params.purpose },
+      { display_name: 'Reference', variable_name: 'reference', value: params.paymentRef },
+    ];
+    if (usedFallback && params.email) {
+      customFields.push({
+        display_name: 'Account Contact',
+        variable_name: 'account_contact',
+        value: params.email,
+      });
+    }
+
     const payload: Record<string, unknown> = {
-      email: params.email,
+      email: paystackEmail,
       amount: amountSubunits,
       currency: params.currency || 'GHS',
       reference: params.paymentRef,
@@ -116,10 +173,8 @@ export async function initiatePaymentWithProvider(params: {
       metadata: {
         ...(params.metadata || {}),
         purpose: params.purpose,
-        custom_fields: [
-          { display_name: 'Payment Purpose', variable_name: 'purpose', value: params.purpose },
-          { display_name: 'Reference', variable_name: 'reference', value: params.paymentRef },
-        ],
+        ...(usedFallback && params.email ? { accountContact: params.email } : {}),
+        custom_fields: customFields,
       },
     };
     if (params.callbackUrl) {

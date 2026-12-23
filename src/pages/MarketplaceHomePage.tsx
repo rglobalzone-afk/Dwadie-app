@@ -131,6 +131,8 @@ export function MarketplaceHomePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+  const [fallbackCategories, setFallbackCategories] = useState<CategoryRecord[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
 
   // Debounce global search input
   useEffect(() => {
@@ -198,9 +200,45 @@ export function MarketplaceHomePage() {
     };
   }, [shopLocation, selectedCategory, selectedSubcategory, search, listingType, sort, availableOnly, liveOnly, reloadKey]);
 
+  // Load categories independently so Shop by Category always shows all categories even if /api/marketplace/home fails or is slow
+  useEffect(() => {
+    let active = true;
+    setCategoriesLoading(true);
+    const params = new URLSearchParams();
+    params.set('scope', shopLocation.scope);
+    if (shopLocation.scope === 'location') {
+      if (shopLocation.regionId) params.set('regionId', shopLocation.regionId);
+      if (shopLocation.cityId) params.set('cityId', shopLocation.cityId);
+    }
+    fetch(`/api/categories?${params.toString()}`)
+      .then(async (r) => {
+        if (!r.ok) return null;
+        return (await r.json().catch(() => null)) as { categories?: CategoryRecord[] } | null;
+      })
+      .then((payload) => {
+        if (active && Array.isArray(payload?.categories)) {
+          setFallbackCategories(payload.categories);
+        }
+      })
+      .catch(() => {
+        // Ignore; main /api/marketplace/home response or retry button handles display
+      })
+      .finally(() => {
+        if (active) setCategoriesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shopLocation, reloadKey]);
+
+  const displayedCategories = useMemo(
+    () => (data?.categories && data.categories.length > 0 ? data.categories : fallbackCategories),
+    [data?.categories, fallbackCategories],
+  );
+
   const activeCategoryObj = useMemo(
-    () => (selectedCategory === 'ALL' ? null : (data?.categories ?? []).find((c) => c.id === selectedCategory) ?? null),
-    [data?.categories, selectedCategory],
+    () => (selectedCategory === 'ALL' ? null : displayedCategories.find((c) => c.id === selectedCategory) ?? null),
+    [displayedCategories, selectedCategory],
   );
 
   const locationDisplayLabel =
@@ -228,7 +266,7 @@ export function MarketplaceHomePage() {
     } else {
       setSelectedCategory(catId);
       setSelectedSubcategory('');
-      setTimeout(() => scrollToId('products'), 80);
+      setTimeout(() => scrollToId('category-detail'), 80);
     }
   };
 
@@ -391,7 +429,7 @@ export function MarketplaceHomePage() {
               onClick={() => scrollToId('categories')}
               className="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap"
             >
-              Browse {(data?.categories ?? []).length || 19} Categories
+              Browse {displayedCategories.length || 19} Categories
             </button>
           </div>
         </section>
@@ -638,7 +676,7 @@ export function MarketplaceHomePage() {
                 Shop by Category
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                {(data?.categories ?? []).length} marketplace categories · Live product and trader counts for {locationDisplayLabel}
+                {displayedCategories.length} marketplace categories · Live product and trader counts for {locationDisplayLabel}
               </p>
             </div>
             {selectedCategory !== 'ALL' && (
@@ -655,10 +693,32 @@ export function MarketplaceHomePage() {
             )}
           </div>
 
+          {displayedCategories.length === 0 ? (
+            categoriesLoading || loading ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                {Array.from({ length: 10 }).map((_, idx) => (
+                  <div key={idx} className="h-44 animate-pulse rounded-2xl bg-slate-200/70" />
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-6 text-sm text-slate-600 shadow-xs">
+                <span>Could not load marketplace categories right now.</span>
+                <button
+                  type="button"
+                  onClick={() => setReloadKey((k) => k + 1)}
+                  className="rounded-xl bg-[#07193f] px-4 py-2 text-xs font-bold text-white hover:bg-[#102a63]"
+                >
+                  Retry Loading Categories
+                </button>
+              </div>
+            )
+          ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {(data?.categories ?? []).map((cat) => {
+            {displayedCategories.map((cat) => {
               const Icon = getCategoryIcon(cat.iconKey);
               const isSelected = selectedCategory === cat.id;
+              const liveCount = cat.liveTraderCount ?? 0;
+              const traderCount = cat.traderCount ?? 0;
               return (
                 <button
                   key={cat.id}
@@ -667,7 +727,9 @@ export function MarketplaceHomePage() {
                   className={`group flex flex-col overflow-hidden rounded-2xl border bg-white text-left transition duration-150 hover:-translate-y-0.5 hover:shadow-md ${
                     isSelected
                       ? 'border-[#07193f] ring-2 ring-[#f5c418]'
-                      : 'border-slate-200/80 hover:border-[#07193f]/30'
+                      : liveCount > 0
+                        ? 'border-[#dc2626]/50 ring-1 ring-[#dc2626]/20 hover:border-[#dc2626]'
+                        : 'border-slate-200/80 hover:border-[#07193f]/30'
                   }`}
                 >
                   <div className="relative aspect-[4/3] w-full overflow-hidden">
@@ -686,6 +748,12 @@ export function MarketplaceHomePage() {
                         <Icon className="h-9 w-9 transition duration-300 group-hover:scale-110" strokeWidth={1.75} />
                       </div>
                     )}
+                    {liveCount > 0 && (
+                      <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-[#dc2626] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white shadow">
+                        <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                        {liveCount} Live
+                      </span>
+                    )}
                     {isSelected && (
                       <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-[#f5c418] text-[#07193f] shadow">
                         <Check className="h-3.5 w-3.5 stroke-[3]" />
@@ -696,14 +764,173 @@ export function MarketplaceHomePage() {
                     <h3 className="text-xs font-extrabold leading-snug text-[#07193f] line-clamp-2 sm:text-[13px]">
                       {cat.name}
                     </h3>
-                    <p className="mt-1.5 text-[11px] font-medium text-slate-500 tabular-nums">
-                      {cat.productCount ?? 0} {(cat.productCount ?? 0) === 1 ? 'item' : 'items'} · {cat.traderCount ?? 0} {(cat.traderCount ?? 0) === 1 ? 'shop' : 'shops'}
-                    </p>
+                    <div className="mt-1.5 space-y-0.5 text-[11px] font-medium tabular-nums">
+                      <p className="text-slate-600">
+                        <strong className="font-bold text-[#07193f]">{traderCount}</strong> {traderCount === 1 ? 'trader' : 'traders'}
+                        {liveCount > 0 && (
+                          <span className="ml-1.5 font-extrabold text-[#dc2626]">
+                            · {liveCount} live now
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-slate-400">
+                        {cat.productCount ?? 0} {(cat.productCount ?? 0) === 1 ? 'item' : 'items'} listed
+                      </p>
+                    </div>
                   </div>
                 </button>
               );
             })}
           </div>
+          )}
+
+          {/* Selected Category: Traders & Live Streams Breakdown */}
+          {activeCategoryObj && (
+            <div
+              id="category-detail"
+              className="scroll-mt-20 rounded-2xl border border-[#07193f]/15 bg-white p-5 shadow-sm sm:p-6"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-display text-xl font-extrabold text-[#07193f]">
+                      {activeCategoryObj.name}
+                    </h3>
+                    {(data?.traders ?? []).some((t) => t.isLive) && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[#dc2626] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                        <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                        {(data?.traders ?? []).filter((t) => t.isLive).length} Live Streaming
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-600 tabular-nums sm:text-sm">
+                    <strong className="font-bold text-[#07193f]">{(data?.traders ?? []).length}</strong>{' '}
+                    {(data?.traders ?? []).length === 1 ? 'trader' : 'traders'} in {locationDisplayLabel}
+                    {' · '}
+                    <strong className="font-bold text-[#dc2626]">
+                      {(data?.traders ?? []).filter((t) => t.isLive).length}
+                    </strong>{' '}
+                    live streaming now
+                    {' · '}
+                    <strong className="font-bold text-[#07193f]">{(data?.products ?? []).length}</strong>{' '}
+                    {(data?.products ?? []).length === 1 ? 'product' : 'products'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('ALL');
+                    setSelectedSubcategory('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Clear Category
+                </button>
+              </div>
+
+              {(data?.traders ?? []).length === 0 ? (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#eef3fb]/70 px-4 py-4 text-xs text-slate-600">
+                  <span>No verified traders found under {activeCategoryObj.name} in {locationDisplayLabel} yet.</span>
+                  {shopLocation.scope !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => updateLocation({ regionId: null, regionName: null, cityId: null, cityName: null, scope: 'all' })}
+                      className="rounded-lg bg-[#07193f] px-3 py-1.5 font-bold text-white hover:bg-[#102a63]"
+                    >
+                      Check All Ghana
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {(data?.traders ?? []).map((t) => {
+                    const locText = [t.cityName, t.regionName].filter(Boolean).join(', ') || t.areaName || '';
+                    return (
+                      <div
+                        key={t.id}
+                        className={`flex flex-col justify-between gap-3 rounded-xl border p-4 transition ${
+                          t.isLive
+                            ? 'border-[#dc2626]/50 bg-rose-50/40 shadow-xs'
+                            : 'border-slate-200 bg-slate-50/60'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          {t.logoUrl ? (
+                            <img
+                              src={t.logoUrl}
+                              alt={t.businessName}
+                              referrerPolicy="no-referrer"
+                              className="h-12 w-12 shrink-0 rounded-full border border-white object-cover shadow-xs"
+                            />
+                          ) : (
+                            <TraderMonogram name={t.businessName} size="sm" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h4 className="truncate text-sm font-extrabold text-[#07193f]">
+                                {t.businessName}
+                              </h4>
+                              {t.isLive && (
+                                <span className="inline-flex items-center gap-1 rounded bg-[#dc2626] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                                  Live
+                                </span>
+                              )}
+                            </div>
+                            {t.isLive && t.liveSessionTitle && (
+                              <p className="mt-0.5 truncate text-xs font-semibold text-[#dc2626]">
+                                {t.liveSessionTitle}
+                                {typeof t.liveViewerCount === 'number' ? ` · ${t.liveViewerCount} watching` : ''}
+                              </p>
+                            )}
+                            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                              <span className="inline-flex items-center gap-0.5 tabular-nums">
+                                <Star className="h-3 w-3 fill-[#f5c418] text-[#f5c418]" />
+                                {Number(t.ratingAvg).toFixed(1)}
+                              </span>
+                              {locText && (
+                                <span className="inline-flex items-center gap-0.5 truncate">
+                                  <MapPin className="h-3 w-3" />
+                                  {locText}
+                                </span>
+                              )}
+                              <span>{t.productCount ?? 0} items</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {t.isLive && t.liveSessionId && (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/live/${t.liveSessionId}`)}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#dc2626] px-3 py-2 text-xs font-extrabold text-white hover:bg-red-700 transition-colors"
+                            >
+                              <Radio className="h-3.5 w-3.5" />
+                              Watch Live
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/trader/${t.id}`)}
+                            className={`inline-flex items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                              t.isLive && t.liveSessionId
+                                ? 'border border-slate-300 bg-white text-[#07193f] hover:bg-slate-50'
+                                : 'flex-1 bg-[#07193f] text-white hover:bg-[#102a63]'
+                            }`}
+                          >
+                            Visit Shop
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* =============================================================== */}
@@ -956,12 +1183,19 @@ export function MarketplaceHomePage() {
               {(data?.traders ?? []).map((t) => {
                 const locText = [t.cityName, t.regionName].filter(Boolean).join(', ') || t.areaName || '';
                 return (
-                  <button
+                  <div
                     key={t.id}
-                    onClick={() => navigate(`/trader/${t.id}`)}
-                    className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 text-left hover:border-[#07193f]/30 transition-colors shadow-xs"
+                    className={`flex items-center justify-between gap-4 rounded-2xl border bg-white p-5 text-left transition-colors shadow-xs ${
+                      t.isLive
+                        ? 'border-[#dc2626]/45 ring-1 ring-[#dc2626]/15'
+                        : 'border-slate-200/80 hover:border-[#07193f]/30'
+                    }`}
                   >
-                    <div className="flex items-center gap-4 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/trader/${t.id}`)}
+                      className="flex min-w-0 flex-1 items-center gap-4 text-left"
+                    >
                       {t.logoUrl ? (
                         <img
                           src={t.logoUrl}
@@ -1009,9 +1243,27 @@ export function MarketplaceHomePage() {
                           )}
                         </div>
                       </div>
-                    </div>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
-                  </button>
+                    </button>
+                    {t.isLive && t.liveSessionId ? (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/live/${t.liveSessionId}`)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#dc2626] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-red-700 transition-colors"
+                      >
+                        <Radio className="h-3.5 w-3.5" />
+                        Watch Live
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/trader/${t.id}`)}
+                        aria-label={`Visit ${t.businessName}`}
+                        className="shrink-0 p-1 text-slate-400 hover:text-[#07193f]"
+                      >
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>

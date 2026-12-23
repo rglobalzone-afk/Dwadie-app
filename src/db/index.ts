@@ -15,13 +15,27 @@ export const createPool = () => {
       database: process.env['SQL_DB_NAME'],
       max: 10,
       connectionTimeoutMillis: 15000,
-      idleTimeoutMillis: 30000,
+      idleTimeoutMillis: 10000,
       keepAlive: true,
-      keepAliveInitialDelayMillis: 10000,
+      keepAliveInitialDelayMillis: 5000,
     });
 
-    global._postgresPool.on('error', (err) => {
-      console.error('Unexpected error on idle SQL pool client:', err);
+    global._postgresPool.on('error', (err: Error & { code?: string }) => {
+      const code = err?.code || '';
+      const msg = err?.message || 'Idle connection reset';
+      if (
+        code === 'ECONNRESET' ||
+        code === 'EPIPE' ||
+        code === '57P01' ||
+        code === '57P02' ||
+        code === '57P03' ||
+        msg.includes('Connection terminated unexpectedly')
+      ) {
+        // Normal when Cloud SQL proxy / scale-to-zero closes an idle socket; pg discards and reconnects automatically.
+        console.warn(`SQL pool recycled idle client (${code || 'CLOSED'}): ${msg}`);
+        return;
+      }
+      console.warn(`SQL pool client error (${code || 'UNKNOWN'}): ${msg}`);
     });
   }
   return global._postgresPool;

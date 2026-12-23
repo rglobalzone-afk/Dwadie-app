@@ -91,7 +91,7 @@ export function getEffectiveDailyRate(settings: Pick<SettingsSubFields, 'traderD
 export function getEffectiveDailyStreamingHours(settings: Pick<SettingsSubFields, 'dailyStreamingHours'>): number {
   const raw = Number(settings.dailyStreamingHours ?? 4);
   if (!Number.isFinite(raw)) return 4;
-  return Math.min(12, Math.max(1, Math.round(raw)));
+  return Math.min(24, Math.max(1, Math.round(raw)));
 }
 
 export async function getTraderStreamingUsageToday(
@@ -99,7 +99,7 @@ export async function getTraderStreamingUsageToday(
   dailyStreamingHours: number,
   now: Date = new Date(),
 ): Promise<TraderStreamingUsage> {
-  const safeHours = Math.min(12, Math.max(1, Math.round(dailyStreamingHours || 4)));
+  const safeHours = Math.min(24, Math.max(1, Math.round(dailyStreamingHours || 4)));
   const dailyLimitMinutes = safeHours * 60;
   const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
   const resetsAtUtc = new Date(startOfUtcDay.getTime() + DAY_MS).toISOString();

@@ -161,12 +161,84 @@ export interface AuthRequest extends Request {
 }
 
 export async function loadActorByUserId(userId: string): Promise<AuthenticatedActor | null> {
-  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  const [user] = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      fullName: users.fullName,
+      phone: users.phone,
+      whatsappNumber: users.whatsappNumber,
+      whatsappVerified: users.whatsappVerified,
+      avatarUrl: users.avatarUrl,
+      role: users.role,
+      status: users.status,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
   if (!user) return null;
 
-  const [admin] = await db.select().from(adminAccounts).where(eq(adminAccounts.userId, user.id)).limit(1);
-  const [customer] = await db.select().from(customerProfiles).where(eq(customerProfiles.userId, user.id)).limit(1);
-  const [trader] = await db.select().from(traderProfiles).where(eq(traderProfiles.userId, user.id)).limit(1);
+  const isAdminRole =
+    user.role === 'MAIN_HEAD_ADMIN' ||
+    user.role === 'COLLECTION_POINT_ADMIN' ||
+    user.role === 'DELIVERY_POINT_ADMIN';
+
+  const [admin] = isAdminRole
+    ? await db
+        .select({
+          id: adminAccounts.id,
+          staffCode: adminAccounts.staffCode,
+          adminRole: adminAccounts.adminRole,
+          assignedFacilityType: adminAccounts.assignedFacilityType,
+          assignedFacilityId: adminAccounts.assignedFacilityId,
+          active: adminAccounts.active,
+        })
+        .from(adminAccounts)
+        .where(eq(adminAccounts.userId, user.id))
+        .limit(1)
+    : [undefined];
+
+  const [customer] =
+    user.role === 'CUSTOMER'
+      ? await db
+          .select({
+            id: customerProfiles.id,
+            marketId: customerProfiles.marketId,
+            countryId: customerProfiles.countryId,
+            regionId: customerProfiles.regionId,
+            cityId: customerProfiles.cityId,
+            areaId: customerProfiles.areaId,
+            streetAddress: customerProfiles.streetAddress,
+            defaultDeliveryPointId: customerProfiles.defaultDeliveryPointId,
+            locationCovered: customerProfiles.locationCovered,
+            isActivated: customerProfiles.isActivated,
+            referralCode: customerProfiles.referralCode,
+          })
+          .from(customerProfiles)
+          .where(eq(customerProfiles.userId, user.id))
+          .limit(1)
+      : [undefined];
+
+  const [trader] =
+    user.role === 'TRADER'
+      ? await db
+          .select({
+            id: traderProfiles.id,
+            marketId: traderProfiles.marketId,
+            pickupTag: traderProfiles.pickupTag,
+            marketLocation: traderProfiles.marketLocation,
+            marketCorner: traderProfiles.marketCorner,
+            businessName: traderProfiles.businessName,
+            verificationStatus: traderProfiles.verificationStatus,
+            subscriptionStatus: traderProfiles.subscriptionStatus,
+            trialEndsAt: traderProfiles.trialEndsAt,
+            referralCode: traderProfiles.referralCode,
+            isLive: traderProfiles.isLive,
+          })
+          .from(traderProfiles)
+          .where(eq(traderProfiles.userId, user.id))
+          .limit(1)
+      : [undefined];
 
   return {
     userId: user.id,
