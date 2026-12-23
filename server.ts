@@ -27,6 +27,9 @@ import {
   categories,
   products,
   liveSessions,
+  voiceRequests,
+  voiceSessions,
+  voiceUsageRecords,
   liveParticipants,
   liveMessages,
   purchaseRequests,
@@ -88,6 +91,7 @@ import {
   normalizeWhatsAppNumber,
   getWhatsAppOtpProviderStatus,
   sendWhatsAppOtpViaMessageCentral,
+  sendWhatsAppOtpViaMessageCentralNow,
   verifyWhatsAppOtpViaMessageCentral,
   sendWhatsAppOtpViaNovu,
   type PaystackChannel,
@@ -105,6 +109,26 @@ import {
   loadSponsorAds,
   isSafeHttpOrRelativeUrl,
 } from './src/server/subscriptions.ts';
+import {
+  POLITE_VOICE_REMINDER_TEXT,
+  encryptStreamSecret,
+  decryptStreamSecret,
+  getCloudflareStreamStatus,
+  createCloudflareLiveInput,
+  deleteCloudflareLiveInput,
+  buildCustomerCloudflareUrls,
+  getHybridStreamingStatus,
+  createLiveKitVoiceToken,
+  updateLiveKitVoiceParticipant,
+  enforcePrivateVoiceIsolation,
+  startLiveKitEgressToCloudflare,
+  stopLiveKitEgress,
+  computeTraderVoiceEntitlement,
+  recomputeVoiceQueue,
+  getMonthKey,
+  finalizeVoiceSessionRecord,
+  recordBroadcastCostSnapshot,
+} from './src/server/streaming.ts';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -508,6 +532,37 @@ async function confirmVerifiedPayment(params: {
           actingUserId: params.actingUserId ?? pay.userId,
           actingRole: params.actingRole ?? 'TRADER',
           skipAudit: true,
+        });
+      }
+    }
+
+    if (pay.purpose === 'PREMIUM_LIVE_SUBSCRIPTION') {
+      const [tp] = await tx
+        .select()
+        .from(traderProfiles)
+        .where(eq(traderProfiles.userId, pay.userId))
+        .limit(1);
+      if (tp) {
+        const subDays = Math.max(1, Number(settings.premiumSubscriptionDays ?? 30));
+        const base =
+          tp.premiumLiveExpiresAt && new Date(tp.premiumLiveExpiresAt).getTime() > Date.now()
+            ? new Date(tp.premiumLiveExpiresAt)
+            : new Date();
+        const nextExpiry = new Date(base.getTime() + subDays * 86_400_000);
+        await tx
+          .update(traderProfiles)
+          .set({
+            premiumLiveEnabled: true,
+            premiumLiveSuspended: false,
+            premiumLiveExpiresAt: nextExpiry,
+            updatedAt: new Date(),
+          })
+          .where(eq(traderProfiles.id, tp.id));
+        await tx.insert(notifications).values({
+          userId: pay.userId,
+          title: 'Premium Trader Live Activated',
+          message: `Your Premium Trader Live plan is active until ${nextExpiry.toLocaleDateString()} with expanded voice capacity.`,
+          linkPath: '/trader',
         });
       }
     }
@@ -1338,7 +1393,7 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
       .where(
         and(
           eq(verificationCodes.userId, user.id),
-          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
         ),
       )
       .orderBy(desc(verificationCodes.createdAt))
@@ -1365,12 +1420,38 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
       .where(
         and(
           eq(verificationCodes.userId, user.id),
-          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
           isNull(verificationCodes.usedAt),
         ),
       );
 
-    if (providerStatus.provider === 'MESSAGE_CENTRAL') {
+    if (providerStatus.provider === 'MESSAGE_CENTRAL_NOW') {
+      const otpCode = crypto.randomInt(100000, 1000000).toString();
+      const codeHash = await hashPassword(otpCode);
+      const [created] = await db
+        .insert(verificationCodes)
+        .values({
+          userId: user.id,
+          channel: 'WHATSAPP_LOGIN_WA_NOW',
+          targetPhone: normalized,
+          targetEmail: user.email,
+          codeHash,
+          expiresAt,
+        })
+        .returning({ id: verificationCodes.id });
+      const delivery = await sendWhatsAppOtpViaMessageCentralNow({
+        whatsappNumber: normalized,
+        countryCode: parsed.data.countryCode,
+        otpCode,
+      });
+      if (!delivery.sent) {
+        await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
+        res.status(delivery.configured ? 502 : 503).json({
+          error: delivery.message || 'Could not deliver the WhatsApp login code. You can also sign in with your WhatsApp number and password.',
+        });
+        return;
+      }
+    } else if (providerStatus.provider === 'MESSAGE_CENTRAL') {
       const delivery = await sendWhatsAppOtpViaMessageCentral({
         whatsappNumber: normalized,
         countryCode: parsed.data.countryCode,
@@ -1464,7 +1545,7 @@ app.post('/api/auth/whatsapp/login-verify', async (req, res) => {
         .where(
           and(
             eq(verificationCodes.userId, user.id),
-            inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+            inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
             isNull(verificationCodes.usedAt),
             gt(verificationCodes.expiresAt, new Date()),
           ),
@@ -2186,9 +2267,11 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
     const providerStatus = getWhatsAppOtpProviderStatus();
     if (!providerStatus.configured) {
       res.status(503).json({
-        error: `Message Central WhatsApp OTP is not configured yet. Add ${providerStatus.missingEnv.join(' and ')} in Settings → Secrets to deliver verification codes to Ghanaian (+233) and international numbers.`,
+        error: providerStatus.provider === 'MESSAGE_CENTRAL_NOW'
+          ? `Message Central WhatsApp Now needs these settings in Settings → Secrets before codes can be delivered: ${providerStatus.missingEnv.join(', ')}.`
+          : `Message Central WhatsApp OTP is not configured yet. Add ${providerStatus.missingEnv.join(', ')} in Settings → Secrets to deliver verification codes to Ghanaian (+233) and international numbers.`,
         configured: false,
-        provider: 'NONE',
+        provider: providerStatus.provider,
         novuConfigured: false,
         messageCentralConfigured: false,
         missingEnv: providerStatus.missingEnv,
@@ -2203,7 +2286,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
       .where(
         and(
           eq(verificationCodes.userId, actor.userId),
-          inArray(verificationCodes.channel, ['WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
+          inArray(verificationCodes.channel, ['WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
         ),
       )
       .orderBy(desc(verificationCodes.createdAt))
@@ -2231,10 +2314,72 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
       .where(
         and(
           eq(verificationCodes.userId, actor.userId),
-          inArray(verificationCodes.channel, ['WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
+          inArray(verificationCodes.channel, ['WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
           isNull(verificationCodes.usedAt),
         ),
       );
+
+    if (providerStatus.provider === 'MESSAGE_CENTRAL_NOW') {
+      const otpCode = crypto.randomInt(100000, 1000000).toString();
+      const codeHash = await hashPassword(otpCode);
+
+      const [created] = await db
+        .insert(verificationCodes)
+        .values({
+          userId: actor.userId,
+          channel: 'WHATSAPP_WA_NOW',
+          targetPhone: normalized,
+          targetEmail: actor.email,
+          codeHash,
+          expiresAt,
+        })
+        .returning({ id: verificationCodes.id });
+
+      const delivery = await sendWhatsAppOtpViaMessageCentralNow({
+        whatsappNumber: normalized,
+        countryCode: parsed.data.countryCode,
+        otpCode,
+      });
+
+      if (!delivery.sent) {
+        await db
+          .update(verificationCodes)
+          .set({ usedAt: new Date() })
+          .where(eq(verificationCodes.id, created.id));
+        res.status(delivery.configured ? 502 : 503).json({
+          error: delivery.message || 'Could not send the WhatsApp verification code via Message Central WhatsApp Now.',
+          configured: delivery.configured,
+          provider: 'MESSAGE_CENTRAL_NOW',
+          messageCentralConfigured: delivery.configured,
+        });
+        return;
+      }
+
+      await logAuditEvent({
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: 'WHATSAPP_OTP_SENT_MESSAGE_CENTRAL_NOW',
+        entityType: 'USER',
+        entityId: actor.userId,
+        newValue: {
+          whatsappNumber: normalized,
+          provider: 'MESSAGE_CENTRAL_NOW',
+          recipientCountryCode: delivery.recipientCountryCode,
+          messageId: delivery.messageId ?? null,
+        },
+      });
+
+      res.json({
+        ok: true,
+        provider: 'MESSAGE_CENTRAL_NOW',
+        whatsappNumber: normalized,
+        expiresInMinutes,
+        retryAfterSeconds: 60,
+        message: `A 6-digit verification code has been sent via WhatsApp to ${normalized}.`,
+      });
+      return;
+    }
 
     if (providerStatus.provider === 'MESSAGE_CENTRAL') {
       const delivery = await sendWhatsAppOtpViaMessageCentral({
@@ -2368,7 +2513,7 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
         .where(
           and(
             eq(verificationCodes.userId, actor.userId),
-            inArray(verificationCodes.channel, ['WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
+            inArray(verificationCodes.channel, ['WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
             isNull(verificationCodes.usedAt),
             gt(verificationCodes.expiresAt, new Date()),
           ),
@@ -3905,6 +4050,10 @@ app.get('/api/live/sessions/:id', async (req, res) => {
         completedSalesCount: traderProfiles.completedSalesCount,
         isOnline: traderProfiles.isOnline,
         isLive: traderProfiles.isLive,
+        premiumLiveEnabled: traderProfiles.premiumLiveEnabled,
+        premiumLiveSuspended: traderProfiles.premiumLiveSuspended,
+        premiumLiveExpiresAt: traderProfiles.premiumLiveExpiresAt,
+        premiumVoiceCapacityOverride: traderProfiles.premiumVoiceCapacityOverride,
         referralCode: traderProfiles.referralCode,
         createdAt: traderProfiles.createdAt,
         updatedAt: traderProfiles.updatedAt,
@@ -3917,15 +4066,13 @@ app.get('/api/live/sessions/:id', async (req, res) => {
       actor?.role === 'TRADER' ||
       actor?.role === 'MAIN_HEAD_ADMIN' ||
       Boolean(actor?.customerProfile?.isActivated);
-    const isHostOrAdmin =
-      actor?.role === 'MAIN_HEAD_ADMIN' ||
-      Boolean(actor?.role === 'TRADER' && actor.traderProfile?.id === session.traderId);
+    const isOwningHost = Boolean(actor?.role === 'TRADER' && actor.traderProfile?.id === session.traderId);
+    const isHostOrAdmin = actor?.role === 'MAIN_HEAD_ADMIN' || isOwningHost;
 
-    // Safe read-only public preview: unregistered visitors & unactivated customers can SEE & HEAR
-    // traders and customers live, see featured products, public participants, non-private live
-    // conversation, and recent purchase activity, while strictly blocking participation and private
-    // bargain messages until registered & activated.
-    const [traderProducts, participants, messages, recentSubs] = await Promise.all([
+    // Safe read-only public preview: unregistered visitors & unactivated customers can watch live
+    // broadcasts, see featured products, public participants, and non-private group chat, while
+    // strictly blocking chat/voice/orders until registered & activated.
+    const [traderProducts, participants, messages, recentSubs, queueRows, activeVoiceRows] = await Promise.all([
       isHostOrAdmin
         ? db.select().from(products).where(eq(products.traderId, session.traderId))
         : db
@@ -3944,7 +4091,7 @@ app.get('/api/live/sessions/:id', async (req, res) => {
           isMuted: liveParticipants.isMuted,
         })
         .from(liveParticipants)
-        .where(eq(liveParticipants.sessionId, session.id)),
+        .where(and(eq(liveParticipants.sessionId, session.id), isNull(liveParticipants.leftAt))),
       db
         .select({
           id: liveMessages.id,
@@ -3966,6 +4113,35 @@ app.get('/api/live/sessions/:id', async (req, res) => {
         .where(eq(traderSubOrders.traderId, session.traderId))
         .orderBy(desc(traderSubOrders.createdAt))
         .limit(10),
+      db
+        .select({
+          id: voiceRequests.id,
+          sessionId: voiceRequests.sessionId,
+          userId: voiceRequests.userId,
+          marketId: voiceRequests.marketId,
+          displayName: voiceRequests.displayName,
+          status: voiceRequests.status,
+          requestedMode: voiceRequests.requestedMode,
+          topic: voiceRequests.topic,
+          queuePosition: voiceRequests.queuePosition,
+          publicConsentConfirmedAt: voiceRequests.publicConsentConfirmedAt,
+          declineReason: voiceRequests.declineReason,
+          createdAt: voiceRequests.createdAt,
+          updatedAt: voiceRequests.updatedAt,
+        })
+        .from(voiceRequests)
+        .where(and(eq(voiceRequests.sessionId, session.id), eq(voiceRequests.status, 'WAITING')))
+        .orderBy(asc(voiceRequests.queuePosition), asc(voiceRequests.createdAt)),
+      db
+        .select()
+        .from(voiceSessions)
+        .where(
+          and(
+            eq(voiceSessions.sessionId, session.id),
+            inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
+          ),
+        )
+        .orderBy(asc(voiceSessions.startedAt)),
     ]);
 
     const subIds = recentSubs.map((s) => s.id);
@@ -3994,21 +4170,67 @@ app.get('/api/live/sessions/:id', async (req, res) => {
     const traderWithState = trader
       ? { ...trader, subscriptionState: computeTraderSubscriptionState(trader, settings, new Date(), streamingUsage ?? undefined) }
       : null;
+    const entitlement = trader ? computeTraderVoiceEntitlement(trader, settings) : null;
+
+    // Never expose encrypted stream keys or RTMPS credentials in API responses
+    const {
+      cloudflareStreamKeyEnc: _omitKey,
+      cloudflareRtmpsUrl: _omitRtmps,
+      cloudflareWhipUrl,
+      ...safeSession
+    } = session;
+
+    const myVoiceRequest = actor
+      ? queueRows.find((r) => r.userId === actor.userId) ?? null
+      : null;
+    const myVoiceSession = actor
+      ? activeVoiceRows.find((vs) => vs.customerUserId === actor.userId) ?? null
+      : null;
+
+    // Hide private guest names/identities from unrelated customers if desired; expose mode & status clearly
+    const visibleActiveVoiceSessions = isHostOrAdmin
+      ? activeVoiceRows
+      : activeVoiceRows.filter((vs) => vs.mode === 'PUBLIC' || (actor && vs.customerUserId === actor.userId));
+
+    const streamingStatus = getHybridStreamingStatus();
+    const cloudflarePlayback = buildCustomerCloudflareUrls(session);
+    const monthKey = getMonthKey();
+    const traderVoiceUsage = isHostOrAdmin && trader
+      ? (
+          await db
+            .select()
+            .from(voiceUsageRecords)
+            .where(and(eq(voiceUsageRecords.traderId, trader.id), eq(voiceUsageRecords.monthKey, monthKey)))
+            .limit(1)
+        )[0] ?? null
+      : null;
 
     res.json({
-      session,
+      session: safeSession,
       trader: traderWithState,
       products: traderProducts,
       activeProduct,
       participants,
       messages,
       recentPurchases,
+      voiceRequests: isHostOrAdmin ? queueRows : queueRows.map((q) => ({ ...q, topic: '' })),
+      activeVoiceSessions: visibleActiveVoiceSessions,
+      myVoiceRequest,
+      myVoiceSession,
+      entitlement,
+      traderVoiceUsage,
+      streamingStatus,
+      cloudflarePlayback,
+      // WHIP ingest URL is returned strictly to the owning host trader
+      cloudflareHostIngest: isOwningHost && cloudflareWhipUrl ? { whipUrl: cloudflareWhipUrl } : null,
       canJoinLive: isPrivileged,
       canParticipate: isPrivileged,
       activationRequired: Boolean(actor?.role === 'CUSTOMER' && !actor.customerProfile?.isActivated),
       activationFee: settings.customerActivationFee,
       streamingUsage,
       providerStatus: getLiveVideoProviderStatus(),
+      politeReminderText: POLITE_VOICE_REMINDER_TEXT,
+      voiceIdleGraceSeconds: Math.max(30, Number(settings.voiceIdleGraceSeconds ?? 90)),
     });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load live session.');
@@ -4053,6 +4275,9 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
       title: z.string().min(3).max(120),
       announcement: z.string().max(240).optional(),
       activeProductId: z.string().uuid().optional(),
+      recordingEnabled: z.boolean().optional(),
+      requestedTier: z.enum(['STANDARD', 'PREMIUM']).optional(),
+      voiceMaxParticipants: z.number().int().min(1).max(20).optional(),
     });
     const body = schema.parse(req.body);
     const titleGuard = detectRestrictedContactInfo(body.title);
@@ -4067,8 +4292,42 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
       });
       return;
     }
-    const videoStatus = getLiveVideoProviderStatus();
+
+    const entitlement = computeTraderVoiceEntitlement(
+      freshTrader || {
+        premiumLiveEnabled: false,
+        premiumLiveSuspended: false,
+        premiumLiveExpiresAt: null,
+        premiumVoiceCapacityOverride: null,
+      },
+      settings,
+    );
+    const streamTier: 'STANDARD' | 'PREMIUM' =
+      body.requestedTier === 'PREMIUM' && entitlement.premiumEligible ? 'PREMIUM' : 'STANDARD';
+    const allowedMax = streamTier === 'PREMIUM' ? entitlement.maxVoiceParticipants : Math.max(1, Number(settings.standardVoiceMaxParticipants ?? 1));
+    const voiceMaxParticipants = Math.max(1, Math.min(allowedMax, body.voiceMaxParticipants ?? allowedMax));
+
+    const streamingStatus = getHybridStreamingStatus();
     const roomName = `${trader.marketId.toLowerCase()}-${Date.now()}`;
+
+    let provider: 'HYBRID_CLOUDFLARE' | 'LIVEKIT' | 'SIGNALING_ONLY' =
+      streamingStatus.mode === 'HYBRID_CLOUDFLARE'
+        ? 'HYBRID_CLOUDFLARE'
+        : streamingStatus.mode === 'LIVEKIT_FALLBACK'
+          ? 'LIVEKIT'
+          : 'SIGNALING_ONLY';
+    let cfInput: Awaited<ReturnType<typeof createCloudflareLiveInput>> | null = null;
+    if (streamingStatus.cloudflare.configured) {
+      cfInput = await createCloudflareLiveInput({
+        metaName: `${trader.marketId} · ${body.title.trim()}`,
+        recordingEnabled: Boolean(body.recordingEnabled),
+        requireSignedUrls: streamingStatus.cloudflare.requireSignedUrls,
+      });
+      if (!cfInput.uid) {
+        // Gracefully fall back to LiveKit SFU if Cloudflare input creation fails
+        provider = streamingStatus.livekit.configured ? 'LIVEKIT' : 'SIGNALING_ONLY';
+      }
+    }
 
     const [session] = await db
       .insert(liveSessions)
@@ -4076,16 +4335,49 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
         traderId: trader.id,
         title: body.title.trim(),
         announcement: body.announcement?.trim() ?? '',
-        provider: videoStatus.provider,
+        pinnedAnnouncement: body.announcement?.trim() ?? '',
+        provider,
+        streamTier,
         roomName,
         activeProductId: body.activeProductId ?? null,
         status: 'LIVE',
+        recordingEnabled: Boolean(body.recordingEnabled),
+        voiceMaxParticipants,
+        cloudflareLiveInputId: cfInput?.uid ?? null,
+        cloudflareWhipUrl: cfInput?.whipUrl ?? null,
+        cloudflareWhepUrl: cfInput?.whepUrl ?? null,
+        cloudflareHlsUrl: cfInput?.hlsUrl ?? null,
+        cloudflareRtmpsUrl: cfInput?.rtmpsUrl ?? null,
+        cloudflareStreamKeyEnc: cfInput?.streamKey ? encryptStreamSecret(cfInput.streamKey) : null,
         startedAt: new Date(),
       })
       .returning();
 
     await db.update(traderProfiles).set({ isLive: true, isOnline: true }).where(eq(traderProfiles.id, trader.id));
-    res.status(201).json({ session, providerStatus: videoStatus });
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'TRADER',
+      action: 'LIVE_SESSION_STARTED',
+      entityType: 'live_sessions',
+      entityId: session.id,
+      newValue: {
+        provider,
+        streamTier,
+        voiceMaxParticipants,
+        recordingEnabled: Boolean(body.recordingEnabled),
+        cloudflareConfigured: Boolean(cfInput?.uid),
+      },
+    });
+
+    const { cloudflareStreamKeyEnc: _k, cloudflareRtmpsUrl: _r, ...safeSession } = session;
+    res.status(201).json({
+      session: safeSession,
+      streamingStatus,
+      providerStatus: getLiveVideoProviderStatus(),
+      cloudflareWarning: cfInput?.error || null,
+    });
   } catch (err) {
     handleRouteError(res, err, 'Failed to start live session.');
   }
@@ -4139,7 +4431,7 @@ app.post('/api/live/sessions/:id/join', requireAuth, async (req: AuthRequest, re
   }
 });
 
-// Mint short-lived LiveKit SFU token strictly enforcing role, activation, and subscription state
+// Mint short-lived LiveKit SFU token strictly enforcing hybrid cost rules, role, activation & audio-only guest voice
 app.post('/api/live/sessions/:id/token', async (req, res) => {
   try {
     const actor = await resolveActorFromRequest(req);
@@ -4150,6 +4442,38 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       .limit(1);
     if (!session) {
       res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+
+    const streamingStatus = getHybridStreamingStatus();
+    const purpose = req.body?.purpose === 'VOICE_BRIDGE' ? 'VOICE_BRIDGE' : 'VIEW';
+    const isHybridCloudflare = session.provider === 'HYBRID_CLOUDFLARE' && Boolean(session.cloudflareLiveInputId);
+
+    // STRICT COST GUARD: In Hybrid Cloudflare mode, watch-only viewers & observers NEVER receive a LiveKit token!
+    const isHostUser = Boolean(actor?.role === 'TRADER' && actor.traderProfile?.id === session.traderId);
+    let activeGuestVoiceSession: typeof voiceSessions.$inferSelect | null = null;
+    if (actor && actor.role === 'CUSTOMER') {
+      const [vs] = await db
+        .select()
+        .from(voiceSessions)
+        .where(
+          and(
+            eq(voiceSessions.sessionId, session.id),
+            eq(voiceSessions.customerUserId, actor.userId),
+            inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
+          ),
+        )
+        .limit(1);
+      activeGuestVoiceSession = vs ?? null;
+    }
+
+    if (isHybridCloudflare && !isHostUser && !activeGuestVoiceSession) {
+      res.json({
+        configured: false,
+        provider: 'CLOUDFLARE_STREAM',
+        reason: 'CLOUDFLARE_VIEWER_ONLY',
+        note: 'Watching via Cloudflare Stream. LiveKit activates strictly when the trader approves your voice request.',
+      });
       return;
     }
 
@@ -4175,6 +4499,60 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       ? computeTraderSubscriptionState(trader, settings, new Date(), streamingUsage ?? undefined)
       : null;
 
+    // On-demand audio-only LiveKit voice token (15m TTL, video ALWAYS false!)
+    if (purpose === 'VOICE_BRIDGE' || (isHybridCloudflare && activeGuestVoiceSession)) {
+      if (isHostUser) {
+        const hostToken = await createLiveKitVoiceToken({
+          roomName: session.roomName,
+          identity: actor!.userId,
+          displayName: actor!.fullName,
+          role: 'HOST',
+          marketId: actor!.traderProfile?.marketId ?? null,
+          mode: session.activeVoiceMode === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
+          canPublishAudio: !subState?.isRestricted && !streamingUsage?.streamingLimitReached,
+          isRoomAdmin: true,
+        });
+        if (!hostToken) {
+          res.json({ configured: false, provider: 'SIGNALING_ONLY', note: videoStatus.note });
+          return;
+        }
+        res.json({ configured: true, provider: 'LIVEKIT_VOICE', ...hostToken, role: 'HOST', isHost: true });
+        return;
+      }
+
+      if (activeGuestVoiceSession && actor?.customerProfile?.isActivated) {
+        const guestToken = await createLiveKitVoiceToken({
+          roomName: session.roomName,
+          identity: actor.userId,
+          displayName: actor.fullName,
+          role: 'VOICE_GUEST',
+          marketId: actor.customerProfile.marketId ?? null,
+          mode: activeGuestVoiceSession.mode === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
+          canPublishAudio: !activeGuestVoiceSession.isMuted,
+          isRoomAdmin: false,
+        });
+        if (!guestToken) {
+          res.json({ configured: false, provider: 'SIGNALING_ONLY', note: videoStatus.note });
+          return;
+        }
+        res.json({
+          configured: true,
+          provider: 'LIVEKIT_VOICE',
+          ...guestToken,
+          role: 'VOICE_GUEST',
+          isHost: false,
+          voiceSessionId: activeGuestVoiceSession.id,
+          isMuted: activeGuestVoiceSession.isMuted,
+          mode: activeGuestVoiceSession.mode,
+        });
+        return;
+      }
+
+      res.status(403).json({ error: 'Voice participation requires trader approval first.' });
+      return;
+    }
+
+    // Fallback LiveKit video room mode (used when Cloudflare Stream credentials are not configured yet)
     let role: 'HOST' | 'SPEAKER' | 'VIEWER' | 'OBSERVER' = 'OBSERVER';
     let identity = `obs-${crypto.randomBytes(6).toString('hex')}`;
     let displayName = 'Guest Viewer';
@@ -4189,10 +4567,9 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       displayName = actor.fullName;
       marketId = actor.customerProfile?.marketId ?? actor.traderProfile?.marketId ?? null;
 
-      if (actor.role === 'TRADER' && actor.traderProfile?.id === session.traderId) {
+      if (isHostUser) {
         role = 'HOST';
         isHost = true;
-        // Restricted traders or traders past their daily streaming hour cap cannot publish mic/camera
         if (!subState?.isRestricted && !streamingUsage?.streamingLimitReached && trader?.verificationStatus === 'APPROVED') {
           canPublishAudio = true;
           canPublishVideo = true;
@@ -4212,13 +4589,16 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
           res.status(403).json({ error: 'You have been removed from this live session by the host.' });
           return;
         }
-        if (part && (part.canSpeak || part.canVideo)) {
+        if (activeGuestVoiceSession) {
+          role = 'SPEAKER';
+          canPublishAudio = !activeGuestVoiceSession.isMuted;
+          canPublishVideo = false; // Customer camera ALWAYS disabled during voice participation
+        } else if (part && part.canSpeak) {
           role = 'SPEAKER';
           canPublishAudio = Boolean(part.canSpeak && !part.isMuted);
-          canPublishVideo = Boolean(part.canVideo);
+          canPublishVideo = false;
         }
       }
-      // Unactivated customers keep role='OBSERVER' (watch-only preview, no publish!)
     }
 
     const tokenPayload = await createLiveKitRoomToken({
@@ -4243,7 +4623,7 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
 
     res.json({
       configured: true,
-      provider: 'LIVEKIT',
+      provider: streamingStatus.mode === 'HYBRID_CLOUDFLARE' ? 'LIVEKIT_VOICE' : 'LIVEKIT',
       ...tokenPayload,
       role,
       isHost,
@@ -4282,26 +4662,1319 @@ app.post('/api/live/sessions/:id/status', requireRoles('TRADER'), async (req: Au
   try {
     const schema = z.object({ status: z.enum(['LIVE', 'PAUSED', 'ENDED']) });
     const body = schema.parse(req.body);
+    const trader = req.actor!.traderProfile!;
+    const [existing] = await db
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Session not found.' });
+      return;
+    }
+
+    const now = new Date();
+    const durationSeconds =
+      body.status === 'ENDED' && existing.startedAt
+        ? Math.max(0, Math.round((now.getTime() - new Date(existing.startedAt).getTime()) / 1000))
+        : existing.streamDurationSeconds;
+
     const [updated] = await db
       .update(liveSessions)
       .set({
         status: body.status,
-        endedAt: body.status === 'ENDED' ? new Date() : null,
+        endedAt: body.status === 'ENDED' ? now : null,
+        streamDurationSeconds: durationSeconds,
+        ...(body.status === 'ENDED' ? { audioMixStatus: 'IDLE', livekitEgressId: null } : {}),
       })
-      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, req.actor!.traderProfile!.id)))
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
       .returning();
-    if (!updated) {
-      res.status(404).json({ error: 'Session not found.' });
-      return;
-    }
+
     await db
       .update(traderProfiles)
       .set({ isLive: body.status === 'LIVE' })
-      .where(eq(traderProfiles.id, req.actor!.traderProfile!.id));
+      .where(eq(traderProfiles.id, trader.id));
+
+    if (body.status === 'ENDED') {
+      const settings = await getSettings();
+      // Finalize every open voice session so unused audio connections release immediately
+      const openVoice = await db
+        .select()
+        .from(voiceSessions)
+        .where(
+          and(
+            eq(voiceSessions.sessionId, existing.id),
+            inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
+          ),
+        );
+      for (const vs of openVoice) {
+        await finalizeVoiceSessionRecord({
+          voiceSession: vs,
+          reason: 'BROADCAST_ENDED',
+          settings,
+        });
+      }
+      // Cancel remaining waiting queue requests cleanly
+      await db
+        .update(voiceRequests)
+        .set({ status: 'ENDED', endedAt: now, updatedAt: now })
+        .where(and(eq(voiceRequests.sessionId, existing.id), eq(voiceRequests.status, 'WAITING')));
+
+      if (existing.livekitEgressId) {
+        await stopLiveKitEgress(existing.livekitEgressId);
+      }
+      if (existing.cloudflareLiveInputId) {
+        await deleteCloudflareLiveInput(existing.cloudflareLiveInputId);
+      }
+      const estimatedViewerMins = (Math.max(1, existing.viewerCount) * durationSeconds) / 60;
+      await recordBroadcastCostSnapshot({
+        traderId: trader.id,
+        broadcastSeconds: durationSeconds,
+        estimatedViewerMinutes: estimatedViewerMins,
+        settings,
+      });
+
+      await logAuditEvent({
+        actorUserId: req.actor!.userId,
+        actorEmail: req.actor!.email,
+        actorRole: 'TRADER',
+        action: 'LIVE_SESSION_ENDED',
+        entityType: 'live_sessions',
+        entityId: existing.id,
+        newValue: { durationSeconds, closedVoiceSessions: openVoice.length },
+      });
+    }
+
     broadcastToRoom(req.params.id, 'session:status', { status: body.status });
-    res.json({ session: updated });
+    const { cloudflareStreamKeyEnc: _k, cloudflareRtmpsUrl: _r, ...safeUpdated } = updated;
+    res.json({ session: safeUpdated });
   } catch (err) {
     handleRouteError(res, err, 'Failed to update session status.');
+  }
+});
+
+// ── Streaming Status, Pinned Announcements, Voice Queue & Privacy Switch ─────
+const voiceRequestRateMap = new Map<string, number[]>();
+
+app.get('/api/live/streaming-status', async (_req, res) => {
+  res.json(getHybridStreamingStatus());
+});
+
+app.post('/api/live/sessions/:id/pin-announcement', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({ text: z.string().trim().max(240) });
+    const body = schema.parse(req.body ?? {});
+    const guard = detectRestrictedContactInfo(body.text);
+    if (guard.blocked) {
+      res.status(400).json({
+        code: 'CONTACT_BLOCKED',
+        error: guard.reason || 'Phone numbers, WhatsApp, addresses, and external links cannot be pinned.',
+      });
+      return;
+    }
+    const [updated] = await db
+      .update(liveSessions)
+      .set({ pinnedAnnouncement: body.text })
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, req.actor!.traderProfile!.id)))
+      .returning({ id: liveSessions.id, pinnedAnnouncement: liveSessions.pinnedAnnouncement });
+    if (!updated) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+    broadcastToRoom(req.params.id, 'announcement:pinned', { text: updated.pinnedAnnouncement || '' });
+    res.json({ pinnedAnnouncement: updated.pinnedAnnouncement || '' });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to pin announcement.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-request', requireRoles('CUSTOMER'), async (req: AuthRequest, res) => {
+  try {
+    const actor = req.actor!;
+    if (!actor.customerProfile?.isActivated) {
+      const settings = await getSettings();
+      res.status(403).json({
+        code: 'ACTIVATION_REQUIRED',
+        error: `Please complete your one-time account activation (${settings.currencySymbol}${settings.customerActivationFee}) to request voice permission.`,
+      });
+      return;
+    }
+
+    // Rate-limit: max 3 requests per minute per user
+    const nowMs = Date.now();
+    const recent = (voiceRequestRateMap.get(actor.userId) || []).filter((t) => nowMs - t < 60_000);
+    if (recent.length >= 3) {
+      res.status(429).json({ error: 'Please wait a moment before sending another voice request.' });
+      return;
+    }
+    recent.push(nowMs);
+    voiceRequestRateMap.set(actor.userId, recent);
+
+    const schema = z.object({
+      requestedMode: z.enum(['PRIVATE', 'PUBLIC']).default('PRIVATE'),
+      topic: z.string().trim().max(180).optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+    if (body.topic) {
+      const guard = detectRestrictedContactInfo(body.topic);
+      if (guard.blocked) {
+        res.status(400).json({
+          code: 'CONTACT_BLOCKED',
+          error: guard.reason || 'Do not share phone numbers, WhatsApp, or addresses in voice requests.',
+        });
+        return;
+      }
+    }
+
+    const [sessionRow] = await db
+      .select()
+      .from(liveSessions)
+      .where(eq(liveSessions.id, req.params.id))
+      .limit(1);
+    if (!sessionRow || sessionRow.status !== 'LIVE') {
+      res.status(404).json({ error: 'This live market session is not currently active.' });
+      return;
+    }
+
+    const [part] = await db
+      .select()
+      .from(liveParticipants)
+      .where(and(eq(liveParticipants.sessionId, sessionRow.id), eq(liveParticipants.userId, actor.userId)))
+      .limit(1);
+    if (part?.isBlocked) {
+      res.status(403).json({ error: 'You are blocked from requesting voice in this live room.' });
+      return;
+    }
+
+    const [existingActive] = await db
+      .select()
+      .from(voiceSessions)
+      .where(
+        and(
+          eq(voiceSessions.sessionId, sessionRow.id),
+          eq(voiceSessions.customerUserId, actor.userId),
+          inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
+        ),
+      )
+      .limit(1);
+    if (existingActive) {
+      res.status(409).json({ error: 'You already have an active voice session with this trader.' });
+      return;
+    }
+
+    const [existingWaiting] = await db
+      .select()
+      .from(voiceRequests)
+      .where(
+        and(
+          eq(voiceRequests.sessionId, sessionRow.id),
+          eq(voiceRequests.userId, actor.userId),
+          eq(voiceRequests.status, 'WAITING'),
+        ),
+      )
+      .limit(1);
+    if (existingWaiting) {
+      res.json({ request: existingWaiting, alreadyQueued: true });
+      return;
+    }
+
+    const waitingBefore = await recomputeVoiceQueue(sessionRow.id);
+    const [created] = await db
+      .insert(voiceRequests)
+      .values({
+        sessionId: sessionRow.id,
+        userId: actor.userId,
+        marketId: actor.customerProfile.marketId,
+        displayName: actor.fullName,
+        status: 'WAITING',
+        requestedMode: body.requestedMode,
+        topic: body.topic || '',
+        queuePosition: waitingBefore.length + 1,
+      })
+      .returning();
+
+    const updatedQueue = await recomputeVoiceQueue(sessionRow.id);
+    broadcastToRoom(sessionRow.id, 'voice:request_created', { request: created });
+    broadcastToRoom(sessionRow.id, 'voice:queue_updated', { queue: updatedQueue });
+
+    await logAuditEvent({
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: 'CUSTOMER',
+      action: 'VOICE_REQUEST_CREATED',
+      entityType: 'voice_requests',
+      entityId: created.id,
+      newValue: { sessionId: sessionRow.id, requestedMode: body.requestedMode, queuePosition: created.queuePosition },
+    });
+
+    res.status(201).json({ request: created, queue: updatedQueue });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to request permission to speak.');
+  }
+});
+
+app.delete('/api/live/sessions/:id/voice-request', requireRoles('CUSTOMER'), async (req: AuthRequest, res) => {
+  try {
+    const actor = req.actor!;
+    const [cancelled] = await db
+      .update(voiceRequests)
+      .set({ status: 'CANCELLED', endedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          eq(voiceRequests.sessionId, req.params.id),
+          eq(voiceRequests.userId, actor.userId),
+          eq(voiceRequests.status, 'WAITING'),
+        ),
+      )
+      .returning();
+    if (!cancelled) {
+      res.status(404).json({ error: 'No pending voice request found.' });
+      return;
+    }
+    const queue = await recomputeVoiceQueue(req.params.id);
+    broadcastToRoom(req.params.id, 'voice:queue_updated', { queue });
+    res.json({ ok: true, queue });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to cancel voice request.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-requests/:requestId/decide', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const schema = z.object({
+      action: z.enum(['APPROVE_PRIVATE', 'APPROVE_PUBLIC', 'DECLINE', 'KEEP_WAITING']),
+      declineReason: z.string().trim().max(180).optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+
+    const [sessionRow] = await db
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+    const [reqRow] = await db
+      .select()
+      .from(voiceRequests)
+      .where(and(eq(voiceRequests.id, req.params.requestId), eq(voiceRequests.sessionId, sessionRow.id)))
+      .limit(1);
+    if (!reqRow) {
+      res.status(404).json({ error: 'Voice request not found.' });
+      return;
+    }
+
+    if (body.action === 'KEEP_WAITING') {
+      const queue = await recomputeVoiceQueue(sessionRow.id);
+      res.json({ ok: true, request: reqRow, queue });
+      return;
+    }
+
+    const now = new Date();
+    if (body.action === 'DECLINE') {
+      const [declined] = await db
+        .update(voiceRequests)
+        .set({
+          status: 'DECLINED',
+          handledByUserId: req.actor!.userId,
+          declineReason: body.declineReason || 'Trader declined your voice request.',
+          endedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(voiceRequests.id, reqRow.id))
+        .returning();
+      const queue = await recomputeVoiceQueue(sessionRow.id);
+      sendToUserInRoom(sessionRow.id, reqRow.userId, 'voice:declined', {
+        requestId: reqRow.id,
+        reason: declined.declineReason,
+      });
+      broadcastToRoom(sessionRow.id, 'voice:queue_updated', { queue });
+      await logAuditEvent({
+        actorUserId: req.actor!.userId,
+        actorEmail: req.actor!.email,
+        actorRole: 'TRADER',
+        action: 'VOICE_REQUEST_DECLINED',
+        entityType: 'voice_requests',
+        entityId: reqRow.id,
+      });
+      res.json({ ok: true, request: declined, queue });
+      return;
+    }
+
+    // Backend-authoritative capacity enforcement (Standard vs Premium Trader Live)
+    const settings = await getSettings();
+    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
+    const entitlement = computeTraderVoiceEntitlement(freshTrader || trader, settings);
+    const allowedMax =
+      sessionRow.streamTier === 'PREMIUM' && entitlement.premiumEligible
+        ? Math.min(sessionRow.voiceMaxParticipants, entitlement.maxVoiceParticipants)
+        : Math.max(1, Number(settings.standardVoiceMaxParticipants ?? 1));
+
+    const openSessions = await db
+      .select()
+      .from(voiceSessions)
+      .where(
+        and(
+          eq(voiceSessions.sessionId, sessionRow.id),
+          inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
+        ),
+      );
+    if (openSessions.length >= allowedMax) {
+      res.status(409).json({
+        code: 'VOICE_CAPACITY_REACHED',
+        maxParticipants: allowedMax,
+        error: `Active voice limit reached (${openSessions.length}/${allowedMax}). End an active guest session${entitlement.premiumEligible ? '' : ' or upgrade to Premium Trader Live'} to approve the next customer.`,
+      });
+      return;
+    }
+
+    const mode: 'PRIVATE' | 'PUBLIC' = body.action === 'APPROVE_PUBLIC' ? 'PUBLIC' : 'PRIVATE';
+    const [updatedReq] = await db
+      .update(voiceRequests)
+      .set({
+        status: mode === 'PUBLIC' ? 'APPROVED_PUBLIC' : 'APPROVED_PRIVATE',
+        handledByUserId: req.actor!.userId,
+        updatedAt: now,
+      })
+      .where(eq(voiceRequests.id, reqRow.id))
+      .returning();
+
+    // Always start guest muted until trader explicitly activates their mic!
+    const [createdVoice] = await db
+      .insert(voiceSessions)
+      .values({
+        sessionId: sessionRow.id,
+        traderId: trader.id,
+        customerUserId: reqRow.userId,
+        customerMarketId: reqRow.marketId,
+        customerName: reqRow.displayName,
+        requestId: reqRow.id,
+        mode,
+        status: 'MUTED',
+        isMuted: true,
+        lastModeSwitchAt: now,
+        lastHeartbeatAt: now,
+        startedAt: now,
+      })
+      .returning();
+
+    await db
+      .update(liveSessions)
+      .set({
+        activeVoiceMode: mode,
+        audioMixStatus: mode === 'PUBLIC' ? 'MIXING_PUBLIC' : 'PRIVATE_ONLY',
+      })
+      .where(eq(liveSessions.id, sessionRow.id));
+
+    await db
+      .update(liveParticipants)
+      .set({ canSpeak: true, canVideo: false, isMuted: true, role: 'SPEAKER', handRaised: false, speakRequested: false })
+      .where(and(eq(liveParticipants.sessionId, sessionRow.id), eq(liveParticipants.userId, reqRow.userId)));
+
+    if (mode === 'PRIVATE') {
+      await enforcePrivateVoiceIsolation({
+        roomName: sessionRow.roomName,
+        hostIdentity: req.actor!.userId,
+        privateSpeakerIdentity: reqRow.userId,
+      });
+    }
+
+    const queue = await recomputeVoiceQueue(sessionRow.id);
+    sendToUserInRoom(sessionRow.id, reqRow.userId, 'voice:approved', {
+      voiceSession: createdVoice,
+      mode,
+    });
+    broadcastToRoom(sessionRow.id, 'voice:session_started', { voiceSession: createdVoice });
+    broadcastToRoom(sessionRow.id, 'voice:queue_updated', { queue });
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'TRADER',
+      action: mode === 'PUBLIC' ? 'VOICE_APPROVED_PUBLIC' : 'VOICE_APPROVED_PRIVATE',
+      entityType: 'voice_sessions',
+      entityId: createdVoice.id,
+      newValue: { sessionId: sessionRow.id, customerUserId: reqRow.userId, mode },
+    });
+
+    res.status(201).json({ ok: true, request: updatedReq, voiceSession: createdVoice, queue });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to process voice request.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-sessions/:voiceSessionId/mode', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const schema = z.object({
+      mode: z.enum(['PRIVATE', 'PUBLIC']),
+      traderConfirmedPublic: z.boolean().optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+
+    const [sessionRow] = await db
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+
+    const [vs] = await db
+      .select()
+      .from(voiceSessions)
+      .where(and(eq(voiceSessions.id, req.params.voiceSessionId), eq(voiceSessions.sessionId, sessionRow.id)))
+      .limit(1);
+    if (!vs || vs.status === 'ENDED') {
+      res.status(404).json({ error: 'Active voice session not found.' });
+      return;
+    }
+
+    if (vs.mode === 'PRIVATE' && body.mode === 'PUBLIC' && !body.traderConfirmedPublic) {
+      res.status(400).json({
+        code: 'CONFIRM_PUBLIC_REQUIRED',
+        error: 'Please confirm that this customer conversation will become audible to all viewers before switching to Public mode.',
+      });
+      return;
+    }
+
+    const now = new Date();
+    const elapsed = Math.max(0, Math.round((now.getTime() - new Date(vs.lastModeSwitchAt).getTime()) / 1000));
+    const nextPriv = vs.privateSeconds + (vs.mode === 'PRIVATE' ? elapsed : 0);
+    const nextPub = vs.publicSeconds + (vs.mode === 'PUBLIC' ? elapsed : 0);
+
+    const [updated] = await db
+      .update(voiceSessions)
+      .set({
+        mode: body.mode,
+        privateSeconds: nextPriv,
+        publicSeconds: nextPub,
+        totalSeconds: nextPriv + nextPub,
+        lastModeSwitchAt: now,
+      })
+      .where(eq(voiceSessions.id, vs.id))
+      .returning();
+
+    await db
+      .update(liveSessions)
+      .set({
+        activeVoiceMode: body.mode,
+        audioMixStatus: body.mode === 'PUBLIC' ? 'MIXING_PUBLIC' : 'PRIVATE_ONLY',
+      })
+      .where(eq(liveSessions.id, sessionRow.id));
+
+    await updateLiveKitVoiceParticipant({
+      roomName: sessionRow.roomName,
+      targetIdentity: vs.customerUserId,
+      canPublishAudio: !updated.isMuted,
+      mode: body.mode,
+    });
+
+    if (body.mode === 'PRIVATE') {
+      await enforcePrivateVoiceIsolation({
+        roomName: sessionRow.roomName,
+        hostIdentity: req.actor!.userId,
+        privateSpeakerIdentity: vs.customerUserId,
+      });
+    }
+
+    broadcastToRoom(sessionRow.id, 'voice:mode_changed', {
+      voiceSessionId: updated.id,
+      customerUserId: updated.customerUserId,
+      mode: body.mode,
+      notice:
+        body.mode === 'PUBLIC'
+          ? `${updated.customerName} is now in PUBLIC voice mode.`
+          : 'Voice session switched back to PRIVATE mode.',
+    });
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'TRADER',
+      action: body.mode === 'PUBLIC' ? 'VOICE_SWITCHED_PUBLIC' : 'VOICE_SWITCHED_PRIVATE',
+      entityType: 'voice_sessions',
+      entityId: updated.id,
+      previousValue: { mode: vs.mode },
+      newValue: { mode: body.mode },
+    });
+
+    res.json({ ok: true, voiceSession: updated });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to switch voice privacy mode.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-sessions/:voiceSessionId/consent-public', requireRoles('CUSTOMER'), async (req: AuthRequest, res) => {
+  try {
+    const [vs] = await db
+      .select()
+      .from(voiceSessions)
+      .where(
+        and(
+          eq(voiceSessions.id, req.params.voiceSessionId),
+          eq(voiceSessions.sessionId, req.params.id),
+          eq(voiceSessions.customerUserId, req.actor!.userId),
+        ),
+      )
+      .limit(1);
+    if (!vs || !vs.requestId) {
+      res.status(404).json({ error: 'Voice session not found.' });
+      return;
+    }
+    const now = new Date();
+    await db
+      .update(voiceRequests)
+      .set({ publicConsentConfirmedAt: now, updatedAt: now })
+      .where(eq(voiceRequests.id, vs.requestId));
+    broadcastToRoom(req.params.id, 'voice:consent_confirmed', {
+      voiceSessionId: vs.id,
+      customerUserId: req.actor!.userId,
+      confirmedAt: now.toISOString(),
+    });
+    res.json({ ok: true, confirmedAt: now.toISOString() });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to confirm public audio consent.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-sessions/:voiceSessionId/mic', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const schema = z.object({ muted: z.boolean() });
+    const body = schema.parse(req.body ?? {});
+
+    const [sessionRow] = await db
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+    const [vs] = await db
+      .select()
+      .from(voiceSessions)
+      .where(and(eq(voiceSessions.id, req.params.voiceSessionId), eq(voiceSessions.sessionId, sessionRow.id)))
+      .limit(1);
+    if (!vs || vs.status === 'ENDED') {
+      res.status(404).json({ error: 'Active voice session not found.' });
+      return;
+    }
+
+    // Enforce max concurrent unmuted speakers on Premium Trader Live
+    if (!body.muted) {
+      const settings = await getSettings();
+      const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
+      const entitlement = computeTraderVoiceEntitlement(freshTrader || trader, settings);
+      const openUnmuted = await db
+        .select({ id: voiceSessions.id })
+        .from(voiceSessions)
+        .where(
+          and(
+            eq(voiceSessions.sessionId, sessionRow.id),
+            eq(voiceSessions.status, 'ACTIVE'),
+            eq(voiceSessions.isMuted, false),
+          ),
+        );
+      if (openUnmuted.filter((r) => r.id !== vs.id).length >= entitlement.maxConcurrentSpeakers) {
+        res.status(409).json({
+          error: `Up to ${entitlement.maxConcurrentSpeakers} guest microphone(s) can be unmuted simultaneously on your plan. Mute another speaker first.`,
+        });
+        return;
+      }
+    }
+
+    const [updated] = await db
+      .update(voiceSessions)
+      .set({
+        isMuted: body.muted,
+        status: body.muted ? 'MUTED' : 'ACTIVE',
+      })
+      .where(eq(voiceSessions.id, vs.id))
+      .returning();
+
+    await db
+      .update(liveParticipants)
+      .set({ isMuted: body.muted })
+      .where(and(eq(liveParticipants.sessionId, sessionRow.id), eq(liveParticipants.userId, vs.customerUserId)));
+
+    await updateLiveKitVoiceParticipant({
+      roomName: sessionRow.roomName,
+      targetIdentity: vs.customerUserId,
+      canPublishAudio: !body.muted,
+      mode: vs.mode === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
+    });
+
+    broadcastToRoom(sessionRow.id, 'voice:mic_updated', {
+      voiceSessionId: updated.id,
+      customerUserId: updated.customerUserId,
+      isMuted: updated.isMuted,
+      status: updated.status,
+    });
+
+    res.json({ ok: true, voiceSession: updated });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to update speaker microphone.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-sessions/:voiceSessionId/reminder', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const [sessionRow] = await db
+      .select({ id: liveSessions.id })
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+    const [vs] = await db
+      .select()
+      .from(voiceSessions)
+      .where(and(eq(voiceSessions.id, req.params.voiceSessionId), eq(voiceSessions.sessionId, sessionRow.id)))
+      .limit(1);
+    if (!vs || vs.status === 'ENDED') {
+      res.status(404).json({ error: 'Active voice session not found.' });
+      return;
+    }
+    const now = new Date();
+    const [updated] = await db
+      .update(voiceSessions)
+      .set({ reminderCount: vs.reminderCount + 1, lastReminderAt: now })
+      .where(eq(voiceSessions.id, vs.id))
+      .returning();
+
+    sendToUserInRoom(sessionRow.id, vs.customerUserId, 'voice:reminder_sent', {
+      voiceSessionId: vs.id,
+      message: POLITE_VOICE_REMINDER_TEXT,
+      sentAt: now.toISOString(),
+    });
+    res.json({ ok: true, message: POLITE_VOICE_REMINDER_TEXT, reminderCount: updated.reminderCount });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to send reminder.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-sessions/:voiceSessionId/end', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.actor!;
+    const [vs] = await db
+      .select()
+      .from(voiceSessions)
+      .where(and(eq(voiceSessions.id, req.params.voiceSessionId), eq(voiceSessions.sessionId, req.params.id)))
+      .limit(1);
+    if (!vs || vs.status === 'ENDED') {
+      res.status(404).json({ error: 'Active voice session not found.' });
+      return;
+    }
+
+    const isHost = actor.role === 'TRADER' && actor.traderProfile?.id === vs.traderId;
+    const isOwnerCustomer = actor.userId === vs.customerUserId;
+    if (!isHost && !isOwnerCustomer) {
+      res.status(403).json({ error: 'Only the host trader or speaking customer can end this voice session.' });
+      return;
+    }
+
+    const settings = await getSettings();
+    const finalized = await finalizeVoiceSessionRecord({
+      voiceSession: vs,
+      reason: isHost ? 'TRADER_ENDED' : 'CUSTOMER_LEFT',
+      settings,
+    });
+
+    await db
+      .update(liveParticipants)
+      .set({ canSpeak: false, canVideo: false, isMuted: true, role: 'VIEWER' })
+      .where(and(eq(liveParticipants.sessionId, vs.sessionId), eq(liveParticipants.userId, vs.customerUserId)));
+
+    const remaining = await db
+      .select({ id: voiceSessions.id, mode: voiceSessions.mode })
+      .from(voiceSessions)
+      .where(
+        and(
+          eq(voiceSessions.sessionId, vs.sessionId),
+          inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
+        ),
+      );
+    await db
+      .update(liveSessions)
+      .set({
+        audioMixStatus: remaining.some((r) => r.mode === 'PUBLIC')
+          ? 'MIXING_PUBLIC'
+          : remaining.length > 0
+            ? 'PRIVATE_ONLY'
+            : 'IDLE',
+      })
+      .where(eq(liveSessions.id, vs.sessionId));
+
+    const queue = await recomputeVoiceQueue(vs.sessionId);
+    broadcastToRoom(vs.sessionId, 'voice:session_ended', {
+      voiceSessionId: finalized.id,
+      customerUserId: finalized.customerUserId,
+      reason: finalized.endedReason,
+      politeMessage: isHost
+        ? 'Thank you for speaking with the trader. Your microphone has been turned off.'
+        : 'You left the voice conversation.',
+    });
+    broadcastToRoom(vs.sessionId, 'voice:queue_updated', { queue });
+
+    await logAuditEvent({
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'VOICE_SESSION_ENDED',
+      entityType: 'voice_sessions',
+      entityId: finalized.id,
+      newValue: {
+        reason: finalized.endedReason,
+        privateSeconds: finalized.privateSeconds,
+        publicSeconds: finalized.publicSeconds,
+        totalSeconds: finalized.totalSeconds,
+      },
+    });
+
+    res.json({ ok: true, voiceSession: finalized, queue });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to end voice session.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-sessions/end-all', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const [sessionRow] = await db
+      .select({ id: liveSessions.id })
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+    const settings = await getSettings();
+    const open = await db
+      .select()
+      .from(voiceSessions)
+      .where(
+        and(
+          eq(voiceSessions.sessionId, sessionRow.id),
+          inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
+        ),
+      );
+    for (const vs of open) {
+      await finalizeVoiceSessionRecord({ voiceSession: vs, reason: 'TRADER_ENDED', settings });
+      broadcastToRoom(sessionRow.id, 'voice:session_ended', {
+        voiceSessionId: vs.id,
+        customerUserId: vs.customerUserId,
+        reason: 'TRADER_ENDED',
+        politeMessage: 'The trader ended the group voice session. Thank you for participating.',
+      });
+    }
+    await db
+      .update(liveSessions)
+      .set({ audioMixStatus: 'IDLE' })
+      .where(eq(liveSessions.id, sessionRow.id));
+    await db
+      .update(liveParticipants)
+      .set({ canSpeak: false, canVideo: false, isMuted: true, role: 'VIEWER' })
+      .where(and(eq(liveParticipants.sessionId, sessionRow.id), eq(liveParticipants.role, 'SPEAKER')));
+
+    res.json({ ok: true, endedCount: open.length });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to end all voice sessions.');
+  }
+});
+
+app.post('/api/live/sessions/:id/voice-sessions/next', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const schema = z.object({
+      endVoiceSessionId: z.string().uuid().optional(),
+      mode: z.enum(['PRIVATE', 'PUBLIC']).default('PRIVATE'),
+    });
+    const body = schema.parse(req.body ?? {});
+
+    const [sessionRow] = await db
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+
+    const settings = await getSettings();
+    if (body.endVoiceSessionId) {
+      const [current] = await db
+        .select()
+        .from(voiceSessions)
+        .where(and(eq(voiceSessions.id, body.endVoiceSessionId), eq(voiceSessions.sessionId, sessionRow.id)))
+        .limit(1);
+      if (current && current.status !== 'ENDED') {
+        await finalizeVoiceSessionRecord({ voiceSession: current, reason: 'TRADER_NEXT', settings });
+        broadcastToRoom(sessionRow.id, 'voice:session_ended', {
+          voiceSessionId: current.id,
+          customerUserId: current.customerUserId,
+          reason: 'TRADER_NEXT',
+          politeMessage: 'Thank you for your question! The trader is moving to the next customer in the queue.',
+        });
+      }
+    }
+
+    const queue = await recomputeVoiceQueue(sessionRow.id);
+    const nextReq = queue[0];
+    if (!nextReq) {
+      res.json({ ok: true, nextVoiceSession: null, queue: [], message: 'No waiting customers in the queue.' });
+      return;
+    }
+
+    const now = new Date();
+    await db
+      .update(voiceRequests)
+      .set({
+        status: body.mode === 'PUBLIC' ? 'APPROVED_PUBLIC' : 'APPROVED_PRIVATE',
+        handledByUserId: req.actor!.userId,
+        updatedAt: now,
+      })
+      .where(eq(voiceRequests.id, nextReq.id));
+
+    const [nextVoice] = await db
+      .insert(voiceSessions)
+      .values({
+        sessionId: sessionRow.id,
+        traderId: trader.id,
+        customerUserId: nextReq.userId,
+        customerMarketId: nextReq.marketId,
+        customerName: nextReq.displayName,
+        requestId: nextReq.id,
+        mode: body.mode,
+        status: 'MUTED',
+        isMuted: true,
+        lastModeSwitchAt: now,
+        lastHeartbeatAt: now,
+        startedAt: now,
+      })
+      .returning();
+
+    const updatedQueue = await recomputeVoiceQueue(sessionRow.id);
+    sendToUserInRoom(sessionRow.id, nextReq.userId, 'voice:approved', { voiceSession: nextVoice, mode: body.mode });
+    broadcastToRoom(sessionRow.id, 'voice:session_started', { voiceSession: nextVoice });
+    broadcastToRoom(sessionRow.id, 'voice:queue_updated', { queue: updatedQueue });
+
+    res.json({ ok: true, nextVoiceSession: nextVoice, queue: updatedQueue });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to move to next customer.');
+  }
+});
+
+app.post('/api/live/sessions/:id/capacity', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const schema = z.object({ voiceMaxParticipants: z.number().int().min(1).max(20) });
+    const body = schema.parse(req.body ?? {});
+
+    const settings = await getSettings();
+    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
+    const entitlement = computeTraderVoiceEntitlement(freshTrader || trader, settings);
+    const clamped = Math.max(1, Math.min(entitlement.maxVoiceParticipants, body.voiceMaxParticipants));
+
+    const [updated] = await db
+      .update(liveSessions)
+      .set({ voiceMaxParticipants: clamped })
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .returning({ id: liveSessions.id, voiceMaxParticipants: liveSessions.voiceMaxParticipants });
+    if (!updated) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+    broadcastToRoom(req.params.id, 'voice:capacity_updated', { voiceMaxParticipants: clamped });
+    res.json({ ok: true, voiceMaxParticipants: clamped, entitlement });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to update voice capacity.');
+  }
+});
+
+app.post('/api/live/sessions/:id/egress', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const schema = z.object({ action: z.enum(['START', 'STOP']) });
+    const body = schema.parse(req.body ?? {});
+
+    const [sessionRow] = await db
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
+      .limit(1);
+    if (!sessionRow) {
+      res.status(404).json({ error: 'Live session not found.' });
+      return;
+    }
+
+    if (body.action === 'STOP') {
+      if (sessionRow.livekitEgressId) {
+        await stopLiveKitEgress(sessionRow.livekitEgressId);
+      }
+      await db
+        .update(liveSessions)
+        .set({ livekitEgressId: null, audioMixStatus: 'IDLE' })
+        .where(eq(liveSessions.id, sessionRow.id));
+      res.json({ ok: true, audioMixStatus: 'IDLE' });
+      return;
+    }
+
+    const streamKey = decryptStreamSecret(sessionRow.cloudflareStreamKeyEnc);
+    if (!sessionRow.cloudflareRtmpsUrl || !streamKey) {
+      res.status(400).json({ error: 'Cloudflare Stream RTMPS relay is not configured for this session. Browser WebAudio mixing is used instead.' });
+      return;
+    }
+    const result = await startLiveKitEgressToCloudflare({
+      roomName: sessionRow.roomName,
+      rtmpsUrl: sessionRow.cloudflareRtmpsUrl,
+      streamKey,
+    });
+    if (!result.egressId) {
+      await db.update(liveSessions).set({ audioMixStatus: 'FAILED' }).where(eq(liveSessions.id, sessionRow.id));
+      res.status(502).json({ error: result.error || 'Could not start LiveKit Egress relay.' });
+      return;
+    }
+    await db
+      .update(liveSessions)
+      .set({ livekitEgressId: result.egressId, audioMixStatus: 'MIXING_PUBLIC' })
+      .where(eq(liveSessions.id, sessionRow.id));
+    res.json({ ok: true, egressId: result.egressId, audioMixStatus: 'MIXING_PUBLIC' });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to manage LiveKit Egress relay.');
+  }
+});
+
+// ── Trader Voice Usage & Premium Trader Live Subscription ────────────────────
+app.get('/api/trader/voice-usage', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const settings = await getSettings();
+    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
+    const entitlement = computeTraderVoiceEntitlement(freshTrader || trader, settings);
+    const monthKey = typeof req.query['monthKey'] === 'string' && /^\d{4}-\d{2}$/.test(req.query['monthKey'])
+      ? req.query['monthKey']
+      : getMonthKey();
+
+    const [usage] = await db
+      .select()
+      .from(voiceUsageRecords)
+      .where(and(eq(voiceUsageRecords.traderId, trader.id), eq(voiceUsageRecords.monthKey, monthKey)))
+      .limit(1);
+
+    res.json({
+      monthKey,
+      entitlement,
+      usage: usage ?? {
+        monthKey,
+        privateMinutes: '0.00',
+        publicMinutes: '0.00',
+        totalMinutes: '0.00',
+        sessionCount: 0,
+        cloudflareBroadcastMinutes: '0.00',
+        cloudflareDeliveryMinutes: '0.00',
+        estimatedLivekitUsd: '0.0000',
+        estimatedCloudflareUsd: '0.0000',
+        providerReportedLivekitUsd: null,
+        providerReportedCloudflareUsd: null,
+      },
+      currencySymbol: settings.currencySymbol,
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load trader voice usage.');
+  }
+});
+
+app.post('/api/trader/premium-live/subscribe', requireRoles('TRADER'), async (req: AuthRequest, res) => {
+  try {
+    const trader = req.actor!.traderProfile!;
+    const settings = await getSettings();
+    if (!settings.premiumLiveEnabled) {
+      res.status(403).json({ error: 'Premium Trader Live is currently disabled by the platform administrator.' });
+      return;
+    }
+    const schema = z.object({ channels: PAYSTACK_CHANNELS_SCHEMA }).optional();
+    const body = schema.parse(req.body ?? {});
+    const channels = normalizeChannels(body?.channels);
+
+    const amount = Number(settings.premiumTraderDailyRate ?? '15.00');
+    const days = Math.max(1, Number(settings.premiumSubscriptionDays ?? 30));
+    const paymentRef = await generateRef('PRM');
+    const idempotencyKey = `prm-${trader.id}-${Date.now()}`;
+
+    const initResult = await initiatePaymentWithProvider({
+      paymentRef,
+      email: req.actor!.email,
+      amount,
+      currency: settings.currencyCode,
+      purpose: 'PREMIUM_LIVE_SUBSCRIPTION',
+      channels,
+      callbackUrl: getPaystackCallbackUrl(req),
+      metadata: {
+        traderId: trader.id,
+        traderMarketId: trader.marketId,
+        days,
+        plan: 'PREMIUM_TRADER_LIVE',
+      },
+    });
+
+    const [payment] = await db
+      .insert(payments)
+      .values({
+        paymentRef,
+        idempotencyKey,
+        userId: req.actor!.userId,
+        purpose: 'PREMIUM_LIVE_SUBSCRIPTION',
+        provider: initResult.provider,
+        amount: amount.toFixed(2),
+        currencyCode: settings.currencyCode,
+        status: initResult.status,
+        rawStatusNote: `Premium Trader Live (${days} days, up to ${settings.premiumVoiceMaxParticipants} voice guests). ${initResult.note || ''}`.trim(),
+      })
+      .returning();
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'TRADER',
+      action: 'PREMIUM_LIVE_PAYMENT_INITIATED',
+      entityType: 'payments',
+      entityId: paymentRef,
+      newValue: { amount: amount.toFixed(2), days, mode: initResult.mode },
+    });
+
+    res.status(201).json({ payment, paymentInit: initResult, amount: amount.toFixed(2), days, currencySymbol: settings.currencySymbol });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to start Premium Trader Live subscription payment.');
+  }
+});
+
+// ── Head Admin Voice Cost Monitoring & Premium Trader Management ─────────────
+app.get('/api/admin/voice-cost-overview', requireRoles('MAIN_HEAD_ADMIN'), async (req, res) => {
+  try {
+    const settings = await getSettings();
+    const monthKey = typeof req.query['monthKey'] === 'string' && /^\d{4}-\d{2}$/.test(req.query['monthKey'])
+      ? req.query['monthKey']
+      : getMonthKey();
+
+    const [usageRows, activeVoiceRows, tradersList] = await Promise.all([
+      db.select().from(voiceUsageRecords).where(eq(voiceUsageRecords.monthKey, monthKey)),
+      db
+        .select({ id: voiceSessions.id, sessionId: voiceSessions.sessionId, traderId: voiceSessions.traderId, mode: voiceSessions.mode })
+        .from(voiceSessions)
+        .where(inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING'])),
+      db
+        .select({
+          id: traderProfiles.id,
+          marketId: traderProfiles.marketId,
+          businessName: traderProfiles.businessName,
+          verificationStatus: traderProfiles.verificationStatus,
+          premiumLiveEnabled: traderProfiles.premiumLiveEnabled,
+          premiumLiveSuspended: traderProfiles.premiumLiveSuspended,
+          premiumLiveExpiresAt: traderProfiles.premiumLiveExpiresAt,
+          premiumVoiceCapacityOverride: traderProfiles.premiumVoiceCapacityOverride,
+        })
+        .from(traderProfiles)
+        .orderBy(asc(traderProfiles.businessName)),
+    ]);
+
+    const traderMap = new Map(tradersList.map((t) => [t.id, t]));
+    let totalPrivateMin = 0;
+    let totalPublicMin = 0;
+    let totalVoiceMin = 0;
+    let totalSessions = 0;
+    let totalCfBroadcastMin = 0;
+    let totalCfDeliveryMin = 0;
+    let totalEstLkUsd = 0;
+    let totalEstCfUsd = 0;
+    let totalActualLkUsd = 0;
+    let totalActualCfUsd = 0;
+    let hasActualLk = false;
+    let hasActualCf = false;
+
+    const perTrader = usageRows.map((u) => {
+      const priv = Number(u.privateMinutes);
+      const pub = Number(u.publicMinutes);
+      const tot = Number(u.totalMinutes);
+      const lkEst = Number(u.estimatedLivekitUsd);
+      const cfEst = Number(u.estimatedCloudflareUsd);
+      totalPrivateMin += priv;
+      totalPublicMin += pub;
+      totalVoiceMin += tot;
+      totalSessions += u.sessionCount;
+      totalCfBroadcastMin += Number(u.cloudflareBroadcastMinutes);
+      totalCfDeliveryMin += Number(u.cloudflareDeliveryMinutes);
+      totalEstLkUsd += lkEst;
+      totalEstCfUsd += cfEst;
+      if (u.providerReportedLivekitUsd !== null) {
+        hasActualLk = true;
+        totalActualLkUsd += Number(u.providerReportedLivekitUsd);
+      }
+      if (u.providerReportedCloudflareUsd !== null) {
+        hasActualCf = true;
+        totalActualCfUsd += Number(u.providerReportedCloudflareUsd);
+      }
+      const tr = traderMap.get(u.traderId);
+      return {
+        ...u,
+        businessName: tr?.businessName || 'Trader',
+        marketId: tr?.marketId || '',
+        avgDurationMin: u.sessionCount > 0 ? Number((tot / u.sessionCount).toFixed(2)) : 0,
+      };
+    });
+
+    const fx = Number(settings.usdToGhsRate ?? '15.50');
+    const totalEstUsd = totalEstLkUsd + totalEstCfUsd;
+
+    res.json({
+      monthKey,
+      streamingStatus: getHybridStreamingStatus(),
+      totals: {
+        privateMinutes: Number(totalPrivateMin.toFixed(2)),
+        publicMinutes: Number(totalPublicMin.toFixed(2)),
+        totalMinutes: Number(totalVoiceMin.toFixed(2)),
+        sessionCount: totalSessions,
+        avgDurationMin: totalSessions > 0 ? Number((totalVoiceMin / totalSessions).toFixed(2)) : 0,
+        activeVoiceParticipants: activeVoiceRows.length,
+        cloudflareBroadcastMinutes: Number(totalCfBroadcastMin.toFixed(2)),
+        cloudflareDeliveryMinutes: Number(totalCfDeliveryMin.toFixed(2)),
+        estimatedLivekitUsd: Number(totalEstLkUsd.toFixed(4)),
+        estimatedCloudflareUsd: Number(totalEstCfUsd.toFixed(4)),
+        estimatedTotalUsd: Number(totalEstUsd.toFixed(4)),
+        estimatedTotalGhs: Number((totalEstUsd * fx).toFixed(2)),
+        providerReportedLivekitUsd: hasActualLk ? Number(totalActualLkUsd.toFixed(4)) : null,
+        providerReportedCloudflareUsd: hasActualCf ? Number(totalActualCfUsd.toFixed(4)) : null,
+        usdToGhsRate: fx,
+      },
+      perTrader,
+      traders: tradersList.map((t) => ({
+        ...t,
+        entitlement: computeTraderVoiceEntitlement(t, settings),
+      })),
+      currencySymbol: settings.currencySymbol,
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load voice & streaming cost overview.');
+  }
+});
+
+app.post('/api/admin/voice-cost-overview/provider-actuals', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      traderId: z.string().uuid(),
+      monthKey: z.string().regex(/^\d{4}-\d{2}$/),
+      providerReportedLivekitUsd: z.number().min(0).max(100000).nullable().optional(),
+      providerReportedCloudflareUsd: z.number().min(0).max(100000).nullable().optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+
+    await db
+      .insert(voiceUsageRecords)
+      .values({
+        traderId: body.traderId,
+        monthKey: body.monthKey,
+        providerReportedLivekitUsd: body.providerReportedLivekitUsd != null ? body.providerReportedLivekitUsd.toFixed(4) : null,
+        providerReportedCloudflareUsd: body.providerReportedCloudflareUsd != null ? body.providerReportedCloudflareUsd.toFixed(4) : null,
+      })
+      .onConflictDoUpdate({
+        target: [voiceUsageRecords.traderId, voiceUsageRecords.monthKey],
+        set: {
+          ...(body.providerReportedLivekitUsd !== undefined
+            ? { providerReportedLivekitUsd: body.providerReportedLivekitUsd != null ? body.providerReportedLivekitUsd.toFixed(4) : null }
+            : {}),
+          ...(body.providerReportedCloudflareUsd !== undefined
+            ? { providerReportedCloudflareUsd: body.providerReportedCloudflareUsd != null ? body.providerReportedCloudflareUsd.toFixed(4) : null }
+            : {}),
+          updatedAt: new Date(),
+        },
+      });
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'VOICE_PROVIDER_ACTUALS_RECORDED',
+      entityType: 'voice_usage_records',
+      entityId: `${body.traderId}:${body.monthKey}`,
+      newValue: body as Record<string, unknown>,
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to save provider-reported costs.');
+  }
+});
+
+app.post('/api/admin/traders/:traderId/premium-live', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      premiumLiveEnabled: z.boolean().optional(),
+      premiumLiveSuspended: z.boolean().optional(),
+      extendDays: z.number().int().min(1).max(365).optional(),
+      premiumVoiceCapacityOverride: z.number().int().min(1).max(20).nullable().optional(),
+    });
+    const body = schema.parse(req.body ?? {});
+
+    const [trader] = await db
+      .select()
+      .from(traderProfiles)
+      .where(eq(traderProfiles.id, req.params.traderId))
+      .limit(1);
+    if (!trader) {
+      res.status(404).json({ error: 'Trader not found.' });
+      return;
+    }
+
+    let nextExpiry = trader.premiumLiveExpiresAt;
+    if (body.extendDays) {
+      const base = nextExpiry && new Date(nextExpiry).getTime() > Date.now() ? new Date(nextExpiry) : new Date();
+      nextExpiry = new Date(base.getTime() + body.extendDays * 86_400_000);
+    }
+
+    const [updated] = await db
+      .update(traderProfiles)
+      .set({
+        ...(body.premiumLiveEnabled !== undefined ? { premiumLiveEnabled: body.premiumLiveEnabled } : {}),
+        ...(body.premiumLiveSuspended !== undefined ? { premiumLiveSuspended: body.premiumLiveSuspended } : {}),
+        ...(body.extendDays ? { premiumLiveExpiresAt: nextExpiry } : {}),
+        ...(body.premiumVoiceCapacityOverride !== undefined ? { premiumVoiceCapacityOverride: body.premiumVoiceCapacityOverride } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(traderProfiles.id, trader.id))
+      .returning();
+
+    const settings = await getSettings();
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'TRADER_PREMIUM_LIVE_UPDATED',
+      entityType: 'trader_profiles',
+      entityId: trader.id,
+      previousValue: {
+        premiumLiveEnabled: trader.premiumLiveEnabled,
+        premiumLiveSuspended: trader.premiumLiveSuspended,
+        premiumLiveExpiresAt: trader.premiumLiveExpiresAt,
+        premiumVoiceCapacityOverride: trader.premiumVoiceCapacityOverride,
+      },
+      newValue: body as Record<string, unknown>,
+    });
+
+    res.json({ ok: true, trader: updated, entitlement: computeTraderVoiceEntitlement(updated, settings) });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to update trader Premium Live status.');
   }
 });
 
@@ -7727,6 +9400,19 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       standardMaxWaitMinutes: z.number().int().min(15).max(720).optional(),
       standardMinLoadPct: z.number().int().min(10).max(100).optional(),
       weightDiscrepancyTolerancePct: z.number().min(0).max(50).optional(),
+      premiumLiveEnabled: z.boolean().optional(),
+      premiumTraderDailyRate: z.number().min(0).max(10000).optional(),
+      premiumSubscriptionDays: z.number().int().min(1).max(365).optional(),
+      standardVoiceMaxParticipants: z.number().int().min(1).max(5).optional(),
+      premiumVoiceMaxParticipants: z.number().int().min(1).max(20).optional(),
+      premiumMaxConcurrentSpeakers: z.number().int().min(1).max(10).optional(),
+      standardVoiceMonthlyMinutes: z.number().int().min(15).max(10000).optional(),
+      premiumVoiceMonthlyMinutes: z.number().int().min(30).max(50000).optional(),
+      voiceIdleGraceSeconds: z.number().int().min(30).max(600).optional(),
+      livekitRatePerParticipantMinUsd: z.number().min(0).max(1).optional(),
+      cloudflareStreamRatePer1kMinUsd: z.number().min(0).max(100).optional(),
+      cloudflareStorageRatePer1kMinUsd: z.number().min(0).max(100).optional(),
+      usdToGhsRate: z.number().min(0.1).max(1000).optional(),
     });
     const body = schema.parse(req.body);
     const current = await getSettings();
@@ -7753,6 +9439,19 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         ...(body.standardMaxWaitMinutes !== undefined ? { standardMaxWaitMinutes: body.standardMaxWaitMinutes } : {}),
         ...(body.standardMinLoadPct !== undefined ? { standardMinLoadPct: body.standardMinLoadPct } : {}),
         ...(body.weightDiscrepancyTolerancePct !== undefined ? { weightDiscrepancyTolerancePct: body.weightDiscrepancyTolerancePct.toFixed(2) } : {}),
+        ...(body.premiumLiveEnabled !== undefined ? { premiumLiveEnabled: body.premiumLiveEnabled } : {}),
+        ...(body.premiumTraderDailyRate !== undefined ? { premiumTraderDailyRate: body.premiumTraderDailyRate.toFixed(2) } : {}),
+        ...(body.premiumSubscriptionDays !== undefined ? { premiumSubscriptionDays: body.premiumSubscriptionDays } : {}),
+        ...(body.standardVoiceMaxParticipants !== undefined ? { standardVoiceMaxParticipants: body.standardVoiceMaxParticipants } : {}),
+        ...(body.premiumVoiceMaxParticipants !== undefined ? { premiumVoiceMaxParticipants: body.premiumVoiceMaxParticipants } : {}),
+        ...(body.premiumMaxConcurrentSpeakers !== undefined ? { premiumMaxConcurrentSpeakers: body.premiumMaxConcurrentSpeakers } : {}),
+        ...(body.standardVoiceMonthlyMinutes !== undefined ? { standardVoiceMonthlyMinutes: body.standardVoiceMonthlyMinutes } : {}),
+        ...(body.premiumVoiceMonthlyMinutes !== undefined ? { premiumVoiceMonthlyMinutes: body.premiumVoiceMonthlyMinutes } : {}),
+        ...(body.voiceIdleGraceSeconds !== undefined ? { voiceIdleGraceSeconds: body.voiceIdleGraceSeconds } : {}),
+        ...(body.livekitRatePerParticipantMinUsd !== undefined ? { livekitRatePerParticipantMinUsd: body.livekitRatePerParticipantMinUsd.toFixed(5) } : {}),
+        ...(body.cloudflareStreamRatePer1kMinUsd !== undefined ? { cloudflareStreamRatePer1kMinUsd: body.cloudflareStreamRatePer1kMinUsd.toFixed(4) } : {}),
+        ...(body.cloudflareStorageRatePer1kMinUsd !== undefined ? { cloudflareStorageRatePer1kMinUsd: body.cloudflareStorageRatePer1kMinUsd.toFixed(4) } : {}),
+        ...(body.usdToGhsRate !== undefined ? { usdToGhsRate: body.usdToGhsRate.toFixed(4) } : {}),
         updatedAt: new Date(),
       })
       .where(eq(platformSettings.id, 1))
@@ -8365,6 +10064,41 @@ async function startServer() {
     ensureHeadAdminFromEnv().catch((err) => {
       console.warn('Head Admin env bootstrap deferred:', extractSafeDbErrorCode(err));
     });
+
+    // Reap only disconnected/dropped voice sessions past the configured idle grace period
+    // (never disconnects active or merely silent conversations!).
+    setInterval(async () => {
+      try {
+        const settings = await getSettings();
+        const graceSeconds = Math.max(30, Number(settings.voiceIdleGraceSeconds ?? 90));
+        const cutoff = new Date(Date.now() - graceSeconds * 1000);
+        const stale = await db
+          .select()
+          .from(voiceSessions)
+          .where(
+            and(
+              eq(voiceSessions.status, 'RECONNECTING'),
+              sql`${voiceSessions.lastHeartbeatAt} < ${cutoff}`,
+            ),
+          )
+          .limit(20);
+        for (const vs of stale) {
+          await finalizeVoiceSessionRecord({
+            voiceSession: vs,
+            reason: 'IDLE_TIMEOUT',
+            settings,
+          });
+          broadcastToRoom(vs.sessionId, 'voice:session_ended', {
+            voiceSessionId: vs.id,
+            customerUserId: vs.customerUserId,
+            reason: 'IDLE_TIMEOUT',
+            politeMessage: 'Your voice connection timed out after losing signal. You can request to speak again anytime.',
+          });
+        }
+      } catch (err) {
+        console.warn('Voice idle reaper skipped:', extractSafeDbErrorCode(err));
+      }
+    }, 30_000);
   });
 }
 

@@ -25,6 +25,19 @@ export interface PlatformSettings {
   standardMinLoadPct: number;
   standardDispatchCutoff: string;
   premiumDispatchTargetMinutes: number;
+  premiumLiveEnabled?: boolean;
+  premiumTraderDailyRate?: string;
+  premiumSubscriptionDays?: number;
+  standardVoiceMaxParticipants?: number;
+  premiumVoiceMaxParticipants?: number;
+  premiumMaxConcurrentSpeakers?: number;
+  standardVoiceMonthlyMinutes?: number;
+  premiumVoiceMonthlyMinutes?: number;
+  voiceIdleGraceSeconds?: number;
+  livekitRatePerParticipantMinUsd?: string;
+  cloudflareStreamRatePer1kMinUsd?: string;
+  cloudflareStorageRatePer1kMinUsd?: string;
+  usdToGhsRate?: string;
 }
 
 export interface LocationTree {
@@ -102,6 +115,10 @@ export interface AuthUser {
     trialEndsAt: string | null;
     referralCode: string;
     isLive: boolean;
+    premiumLiveEnabled?: boolean;
+    premiumLiveSuspended?: boolean;
+    premiumLiveExpiresAt?: string | null;
+    premiumVoiceCapacityOverride?: number | null;
   } | null;
 }
 
@@ -265,11 +282,95 @@ export interface LiveSessionRecord {
   traderId: string;
   title: string;
   announcement: string | null;
+  pinnedAnnouncement?: string | null;
   provider: string;
+  streamTier?: 'STANDARD' | 'PREMIUM' | string;
   roomName: string;
   activeProductId: string | null;
   status: string;
   viewerCount: number;
+  registeredViewerCount?: number;
+  guestViewerCount?: number;
+  cloudflareLiveInputId?: string | null;
+  cloudflareHlsUrl?: string | null;
+  cloudflareWhepUrl?: string | null;
+  cloudflareWhipUrl?: string | null;
+  recordingEnabled?: boolean;
+  audioMixStatus?: 'IDLE' | 'PRIVATE_ONLY' | 'MIXING_PUBLIC' | 'FAILED' | string;
+  activeVoiceMode?: 'PRIVATE' | 'PUBLIC' | string;
+  voiceMaxParticipants?: number;
   startedAt: string | null;
   trader?: TraderRecord | null;
+}
+
+export interface VoiceRequestRecord {
+  id: string;
+  sessionId: string;
+  userId: string;
+  marketId: string | null;
+  displayName: string;
+  status: 'WAITING' | 'APPROVED_PRIVATE' | 'APPROVED_PUBLIC' | 'DECLINED' | 'CANCELLED' | 'ENDED';
+  requestedMode: 'PRIVATE' | 'PUBLIC';
+  topic: string | null;
+  queuePosition: number;
+  publicConsentConfirmedAt: string | null;
+  declineReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  endedAt: string | null;
+}
+
+export interface VoiceSessionRecord {
+  id: string;
+  sessionId: string;
+  traderId: string;
+  customerUserId: string;
+  customerMarketId: string | null;
+  customerName: string;
+  requestId: string | null;
+  mode: 'PRIVATE' | 'PUBLIC';
+  status: 'ACTIVE' | 'MUTED' | 'RECONNECTING' | 'ENDED';
+  isMuted: boolean;
+  privateSeconds: number;
+  publicSeconds: number;
+  totalSeconds: number;
+  lastModeSwitchAt: string;
+  lastHeartbeatAt: string;
+  disconnectedAt: string | null;
+  endedReason: string | null;
+  reminderCount: number;
+  lastReminderAt: string | null;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface TraderVoiceEntitlement {
+  tier: 'STANDARD' | 'PREMIUM';
+  premiumEligible: boolean;
+  premiumSuspended: boolean;
+  premiumExpiresAt: string | null;
+  maxVoiceParticipants: number;
+  maxConcurrentSpeakers: number;
+  monthlyVoiceMinuteAllowance: number;
+  premiumDailyRate: string;
+  premiumSubscriptionDays: number;
+  voiceIdleGraceSeconds: number;
+}
+
+export interface HybridStreamingStatus {
+  mode: 'HYBRID_CLOUDFLARE' | 'LIVEKIT_FALLBACK' | 'SIGNALING_ONLY' | string;
+  cloudflare: {
+    configured: boolean;
+    signedPlaybackConfigured: boolean;
+    requireSignedUrls: boolean;
+    customerSubdomain: string | null;
+    missingEnv: string[];
+    note: string;
+  };
+  livekit: {
+    configured: boolean;
+    url: string | null;
+    missingEnv: string[];
+  };
+  note: string;
 }

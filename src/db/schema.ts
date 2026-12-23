@@ -40,6 +40,20 @@ export const platformSettings = pgTable('platform_settings', {
   standardMinLoadPct: integer('standard_min_load_pct').notNull().default(60),
   standardDispatchCutoff: text('standard_dispatch_cutoff').notNull().default('17:00'),
   premiumDispatchTargetMinutes: integer('premium_dispatch_target_minutes').notNull().default(45),
+  // Configurable Voice, Streaming & Premium Trader Live limits & cost rates (no hardcoded prices/limits)
+  premiumLiveEnabled: boolean('premium_live_enabled').notNull().default(true),
+  premiumTraderDailyRate: numeric('premium_trader_daily_rate', { precision: 10, scale: 2 }).notNull().default('15.00'),
+  premiumSubscriptionDays: integer('premium_subscription_days').notNull().default(30),
+  standardVoiceMaxParticipants: integer('standard_voice_max_participants').notNull().default(1),
+  premiumVoiceMaxParticipants: integer('premium_voice_max_participants').notNull().default(5),
+  premiumMaxConcurrentSpeakers: integer('premium_max_concurrent_speakers').notNull().default(3),
+  standardVoiceMonthlyMinutes: integer('standard_voice_monthly_minutes').notNull().default(120),
+  premiumVoiceMonthlyMinutes: integer('premium_voice_monthly_minutes').notNull().default(600),
+  voiceIdleGraceSeconds: integer('voice_idle_grace_seconds').notNull().default(90),
+  livekitRatePerParticipantMinUsd: numeric('livekit_rate_per_participant_min_usd', { precision: 10, scale: 5 }).notNull().default('0.00400'),
+  cloudflareStreamRatePer1kMinUsd: numeric('cloudflare_stream_rate_per_1k_min_usd', { precision: 10, scale: 4 }).notNull().default('1.0000'),
+  cloudflareStorageRatePer1kMinUsd: numeric('cloudflare_storage_rate_per_1k_min_usd', { precision: 10, scale: 4 }).notNull().default('5.0000'),
+  usdToGhsRate: numeric('usd_to_ghs_rate', { precision: 10, scale: 4 }).notNull().default('15.5000'),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -256,6 +270,11 @@ export const traderProfiles = pgTable('trader_profiles', {
   completedSalesCount: integer('completed_sales_count').notNull().default(0),
   isOnline: boolean('is_online').notNull().default(false),
   isLive: boolean('is_live').notNull().default(false),
+  // Premium Trader Live entitlement (validated server-side from verified subscription + admin overrides)
+  premiumLiveEnabled: boolean('premium_live_enabled').notNull().default(false),
+  premiumLiveSuspended: boolean('premium_live_suspended').notNull().default(false),
+  premiumLiveExpiresAt: timestamp('premium_live_expires_at'),
+  premiumVoiceCapacityOverride: integer('premium_voice_capacity_override'),
   referralCode: text('referral_code').notNull().unique(),
   referredByTraderId: uuid('referred_by_trader_id'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -302,15 +321,105 @@ export const liveSessions = pgTable('live_sessions', {
   traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
   title: text('title').notNull(),
   announcement: text('announcement').default(''),
-  provider: text('provider').notNull().default('SIGNALING_ONLY'), // LIVEKIT | SIGNALING_ONLY
+  pinnedAnnouncement: text('pinned_announcement').default(''),
+  // HYBRID_CLOUDFLARE | LIVEKIT | SIGNALING_ONLY
+  provider: text('provider').notNull().default('SIGNALING_ONLY'),
+  // STANDARD | PREMIUM
+  streamTier: text('stream_tier').notNull().default('STANDARD'),
   roomName: text('room_name').notNull().unique(),
   activeProductId: uuid('active_product_id').references(() => products.id),
   status: text('status').notNull().default('LIVE'), // SCHEDULED | LIVE | PAUSED | ENDED
   viewerCount: integer('viewer_count').notNull().default(0),
+  registeredViewerCount: integer('registered_viewer_count').notNull().default(0),
+  guestViewerCount: integer('guest_viewer_count').notNull().default(0),
+  // Cloudflare Stream live input fields (stream key & RTMPS URL NEVER exposed to non-host clients)
+  cloudflareLiveInputId: text('cloudflare_live_input_id'),
+  cloudflareWhipUrl: text('cloudflare_whip_url'),
+  cloudflareWhepUrl: text('cloudflare_whep_url'),
+  cloudflareHlsUrl: text('cloudflare_hls_url'),
+  cloudflareRtmpsUrl: text('cloudflare_rtmps_url'),
+  cloudflareStreamKeyEnc: text('cloudflare_stream_key_enc'),
+  recordingEnabled: boolean('recording_enabled').notNull().default(false),
+  // LiveKit Egress & audio mixing state
+  livekitEgressId: text('livekit_egress_id'),
+  audioMixStatus: text('audio_mix_status').notNull().default('IDLE'), // IDLE | PRIVATE_ONLY | MIXING_PUBLIC | FAILED
+  activeVoiceMode: text('active_voice_mode').notNull().default('PRIVATE'), // PRIVATE | PUBLIC
+  voiceMaxParticipants: integer('voice_max_participants').notNull().default(1),
+  streamDurationSeconds: integer('stream_duration_seconds').notNull().default(0),
   startedAt: timestamp('started_at').defaultNow(),
   endedAt: timestamp('ended_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+}, (t) => [index('live_sessions_trader_status_idx').on(t.traderId, t.status)]);
+
+// ── 10b. Voice Requests Waiting Queue & Session Cost Tracking ────────────────
+export const voiceRequests = pgTable('voice_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sessionId: uuid('session_id').notNull().references(() => liveSessions.id),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  marketId: text('market_id'),
+  displayName: text('display_name').notNull(),
+  // WAITING | APPROVED_PRIVATE | APPROVED_PUBLIC | DECLINED | CANCELLED | ENDED
+  status: text('status').notNull().default('WAITING'),
+  requestedMode: text('requested_mode').notNull().default('PRIVATE'), // PRIVATE | PUBLIC
+  topic: text('topic').default(''),
+  queuePosition: integer('queue_position').notNull().default(1),
+  publicConsentConfirmedAt: timestamp('public_consent_confirmed_at'),
+  handledByUserId: uuid('handled_by_user_id').references(() => users.id),
+  declineReason: text('decline_reason'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  endedAt: timestamp('ended_at'),
+}, (t) => [
+  index('voice_requests_session_status_idx').on(t.sessionId, t.status),
+  index('voice_requests_session_user_idx').on(t.sessionId, t.userId),
+]);
+
+export const voiceSessions = pgTable('voice_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sessionId: uuid('session_id').notNull().references(() => liveSessions.id),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  customerUserId: uuid('customer_user_id').notNull().references(() => users.id),
+  customerMarketId: text('customer_market_id'),
+  customerName: text('customer_name').notNull(),
+  requestId: uuid('request_id').references(() => voiceRequests.id),
+  mode: text('mode').notNull().default('PRIVATE'), // PRIVATE | PUBLIC
+  status: text('status').notNull().default('ACTIVE'), // ACTIVE | MUTED | RECONNECTING | ENDED
+  isMuted: boolean('is_muted').notNull().default(true), // Trader strictly controls mic; never auto-activate
+  privateSeconds: integer('private_seconds').notNull().default(0),
+  publicSeconds: integer('public_seconds').notNull().default(0),
+  totalSeconds: integer('total_seconds').notNull().default(0),
+  lastModeSwitchAt: timestamp('last_mode_switch_at').defaultNow().notNull(),
+  lastHeartbeatAt: timestamp('last_heartbeat_at').defaultNow().notNull(),
+  disconnectedAt: timestamp('disconnected_at'),
+  endedReason: text('ended_reason'), // TRADER_ENDED | TRADER_NEXT | CUSTOMER_LEFT | IDLE_TIMEOUT | BROADCAST_ENDED | ERROR
+  reminderCount: integer('reminder_count').notNull().default(0),
+  lastReminderAt: timestamp('last_reminder_at'),
+  startedAt: timestamp('started_at').defaultNow().notNull(),
+  endedAt: timestamp('ended_at'),
+}, (t) => [
+  index('voice_sessions_session_status_idx').on(t.sessionId, t.status),
+  index('voice_sessions_trader_started_idx').on(t.traderId, t.startedAt),
+]);
+
+export const voiceUsageRecords = pgTable('voice_usage_records', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  traderId: uuid('trader_id').notNull().references(() => traderProfiles.id),
+  monthKey: text('month_key').notNull(), // e.g., 2026-12
+  privateMinutes: numeric('private_minutes', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  publicMinutes: numeric('public_minutes', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  totalMinutes: numeric('total_minutes', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  sessionCount: integer('session_count').notNull().default(0),
+  cloudflareBroadcastMinutes: numeric('cloudflare_broadcast_minutes', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  cloudflareDeliveryMinutes: numeric('cloudflare_delivery_minutes', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  estimatedLivekitUsd: numeric('estimated_livekit_usd', { precision: 10, scale: 4 }).notNull().default('0.0000'),
+  estimatedCloudflareUsd: numeric('estimated_cloudflare_usd', { precision: 10, scale: 4 }).notNull().default('0.0000'),
+  providerReportedLivekitUsd: numeric('provider_reported_livekit_usd', { precision: 10, scale: 4 }),
+  providerReportedCloudflareUsd: numeric('provider_reported_cloudflare_usd', { precision: 10, scale: 4 }),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex('voice_usage_trader_month_idx').on(t.traderId, t.monthKey),
+  index('voice_usage_month_idx').on(t.monthKey),
+]);
 
 export const liveParticipants = pgTable('live_participants', {
   id: uuid('id').defaultRandom().primaryKey(),

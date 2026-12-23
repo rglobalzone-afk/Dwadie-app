@@ -733,16 +733,92 @@ function getSafeMessageCentralBaseUrl(): string {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:') return defaultUrl;
     const host = parsed.hostname.toLowerCase();
-    // VerifyNow token/OTP endpoints live on cpaas.messagecentral.com (NOT the whatsapp.* web portal URL)
+    // Legacy VerifyNow endpoints live on cpaas.messagecentral.com
     const isCpaasHost = host === 'cpaas.messagecentral.com' || (host.startsWith('cpaas') && host.endsWith('.messagecentral.com'));
     if (!isCpaasHost) {
-      console.warn(`MESSAGE_CENTRAL_API_URL (${host}) is not the Message Central CPaaS API host; using ${defaultUrl} instead.`);
       return defaultUrl;
     }
     return parsed.origin;
   } catch {
     return defaultUrl;
   }
+}
+
+function getSafeMessageCentralWhatsAppBaseUrl(): string {
+  const defaultUrl = 'https://whatsapp.messagecentral.com/whatsapp';
+  const raw = (
+    process.env['MESSAGE_CENTRAL_WA_API_URL'] ||
+    process.env['MESSAGE_CENTRAL_API_URL'] ||
+    defaultUrl
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return defaultUrl;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'whatsapp.messagecentral.com') {
+      const path = parsed.pathname.replace(/\/+$/, '');
+      return `${parsed.origin}${path || '/whatsapp'}`;
+    }
+    if (host.endsWith('.messagecentral.com') && host.includes('whatsapp')) {
+      const path = parsed.pathname.replace(/\/+$/, '');
+      return `${parsed.origin}${path || '/whatsapp'}`;
+    }
+    return defaultUrl;
+  } catch {
+    return defaultUrl;
+  }
+}
+
+function isMessageCentralWhatsAppNowConfiguredHint(): boolean {
+  const waApiUrl = (process.env['MESSAGE_CENTRAL_WA_API_URL'] || '').trim().toLowerCase();
+  const apiUrl = (process.env['MESSAGE_CENTRAL_API_URL'] || '').trim().toLowerCase();
+  const waKey = (process.env['MESSAGE_CENTRAL_WA_API_KEY'] || '').trim();
+  const waTemplateId = (process.env['MESSAGE_CENTRAL_WA_TEMPLATE_ID'] || '').trim();
+  const waProjectId = (process.env['MESSAGE_CENTRAL_WA_PROJECT_ID'] || '').trim();
+  const senderId = (process.env['MESSAGE_CENTRAL_SENDER_ID'] || '').trim();
+  return Boolean(
+    waApiUrl ||
+    waKey ||
+    waTemplateId ||
+    waProjectId ||
+    apiUrl.includes('whatsapp.messagecentral.com') ||
+    /^WA-/i.test(senderId),
+  );
+}
+
+export function getMessageCentralWhatsAppNowStatus() {
+  const apiUrl = getSafeMessageCentralWhatsAppBaseUrl();
+  const waKey = (process.env['MESSAGE_CENTRAL_WA_API_KEY'] || '').trim();
+  const fallbackKey = (process.env['MESSAGE_CENTRAL_KEY'] || '').trim();
+  const apiKey = waKey || fallbackKey;
+  const waProjectId = (process.env['MESSAGE_CENTRAL_WA_PROJECT_ID'] || '').trim();
+  const senderId = (process.env['MESSAGE_CENTRAL_SENDER_ID'] || '').trim();
+  const projectId = waProjectId || (/^WA-/i.test(senderId) ? senderId : '');
+  const templateId = (process.env['MESSAGE_CENTRAL_WA_TEMPLATE_ID'] || '').trim();
+  const otpParam = (process.env['MESSAGE_CENTRAL_WA_OTP_PARAM'] || '').trim();
+
+  const missingEnv: string[] = [];
+  if (!apiKey) missingEnv.push('MESSAGE_CENTRAL_WA_API_KEY (or MESSAGE_CENTRAL_KEY)');
+  if (!projectId) missingEnv.push('MESSAGE_CENTRAL_WA_PROJECT_ID (or WA-... in MESSAGE_CENTRAL_SENDER_ID)');
+  if (!templateId) missingEnv.push('MESSAGE_CENTRAL_WA_TEMPLATE_ID');
+
+  const senderCountry = resolveMessageCentralSenderCountry();
+  const senderNumber = (process.env['MESSAGE_CENTRAL_SENDER_NUMBER'] || '').trim();
+
+  return {
+    provider: 'MESSAGE_CENTRAL_NOW' as const,
+    configured: missingEnv.length === 0,
+    hasAnyConfig: Boolean(apiKey || projectId || templateId || isMessageCentralWhatsAppNowConfiguredHint()),
+    apiUrl,
+    hasApiKey: Boolean(apiKey),
+    hasProjectId: Boolean(projectId),
+    hasTemplateId: Boolean(templateId),
+    otpParam: otpParam || null,
+    senderRegionHint: getSenderRegionHint(senderCountry, senderNumber),
+    missingEnv,
+  };
 }
 
 function isValidStandardBase64(val: string): boolean {
@@ -1123,9 +1199,239 @@ export async function verifyWhatsAppOtpViaMessageCentral(params: {
   return { verified: false, reason: 'PROVIDER_ERROR', message: 'Could not verify code with Message Central right now.' };
 }
 
+const mcWaTemplateParamCache = new Map<string, { paramNames: string[]; expiresAt: number }>();
+
+async function resolveWhatsAppNowOtpParamNames(params: {
+  baseUrl: string;
+  apiKey: string;
+  templateId: string;
+}): Promise<string[]> {
+  const override = (process.env['MESSAGE_CENTRAL_WA_OTP_PARAM'] || '').trim();
+  if (override) {
+    return [override];
+  }
+
+  const cacheKey = `${params.baseUrl}|${params.templateId}`;
+  const cached = mcWaTemplateParamCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.paramNames;
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `${params.baseUrl}/api/v1/broadcasts/templates/${encodeURIComponent(params.templateId)}/parameter-definitions`,
+      {
+        method: 'GET',
+        headers: {
+          'x-api-key': params.apiKey,
+          Accept: 'application/json',
+        },
+      },
+      8_000,
+    );
+    if (res.ok) {
+      const body = (await res.json().catch(() => ({}))) as {
+        data?: { headers?: unknown };
+      };
+      const headers = Array.isArray(body.data?.headers)
+        ? body.data.headers.filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+        : [];
+      const dynamicParams = headers.filter(
+        (h) => !['country_code', 'phone_number', 'mobile_number'].includes(h.trim().toLowerCase()),
+      );
+      if (dynamicParams.length > 0) {
+        mcWaTemplateParamCache.set(cacheKey, {
+          paramNames: dynamicParams,
+          expiresAt: Date.now() + 15 * 60 * 1000,
+        });
+        return dynamicParams;
+      }
+    }
+  } catch (err) {
+    console.warn('Message Central WhatsApp Now parameter lookup skipped:', err instanceof Error ? err.message : String(err));
+  }
+
+  return ['body_1'];
+}
+
+export async function sendWhatsAppOtpViaMessageCentralNow(params: {
+  whatsappNumber: string;
+  countryCode?: string;
+  otpCode: string;
+}): Promise<{
+  configured: boolean;
+  sent: boolean;
+  messageId?: string;
+  whatsappMessageId?: string;
+  recipientCountryCode?: string;
+  message?: string;
+}> {
+  const status = getMessageCentralWhatsAppNowStatus();
+  if (!status.configured) {
+    return {
+      configured: false,
+      sent: false,
+      message: `Message Central WhatsApp Now is missing: ${status.missingEnv.join(', ')}. Add these in Settings → Secrets from your WhatsApp Now dashboard (whatsapp.messagecentral.com).`,
+    };
+  }
+
+  const split = splitE164ForMessageCentral(params.whatsappNumber, params.countryCode);
+  if (!split) {
+    return {
+      configured: true,
+      sent: false,
+      message: 'Enter a valid Ghanaian (+233) or international WhatsApp phone number.',
+    };
+  }
+
+  const apiKey = ((process.env['MESSAGE_CENTRAL_WA_API_KEY'] || '').trim() || (process.env['MESSAGE_CENTRAL_KEY'] || '').trim());
+  const projectId = (
+    (process.env['MESSAGE_CENTRAL_WA_PROJECT_ID'] || '').trim() ||
+    (process.env['MESSAGE_CENTRAL_SENDER_ID'] || '').trim()
+  );
+  const templateId = (process.env['MESSAGE_CENTRAL_WA_TEMPLATE_ID'] || '').trim();
+  const baseUrl = status.apiUrl;
+
+  const paramNames = await resolveWhatsAppNowOtpParamNames({ baseUrl, apiKey, templateId });
+  const form = new FormData();
+  form.set('template_id', templateId);
+  form.set('country_code', split.countryCode);
+  form.set('phone_number', split.mobileNumber);
+  // Populate the primary OTP variable (and any matching OTP button copy-code parameter if defined)
+  for (const name of paramNames) {
+    form.set(name, params.otpCode);
+  }
+
+  try {
+    const response = await fetchWithTimeout(`${baseUrl}/api/v1/broadcasts/single`, {
+      method: 'POST',
+      headers: {
+        'X-Project-Id': projectId,
+        'x-api-key': apiKey,
+        Accept: 'application/json',
+      },
+      body: form,
+    });
+
+    const body = (await response.json().catch(() => ({}))) as {
+      responseCode?: number | string;
+      response?: string;
+      message?: string;
+      data?: {
+        messageId?: string;
+        recipientWaId?: string;
+        whatsappMessageId?: string;
+        status?: string;
+      };
+    };
+
+    const codeNum = Number(body.responseCode ?? response.status);
+    const ok = response.ok && (codeNum === 2000 || codeNum === 200 || String(body.response || '').toUpperCase() === 'SUCCESS');
+
+    if (!ok) {
+      const providerMsg = typeof body.message === 'string' ? body.message.trim() : '';
+      console.error(
+        `Message Central WhatsApp Now send failed (HTTP ${response.status}, code ${body.responseCode ?? 'n/a'}, msg: ${providerMsg || 'none'}) for country +${split.countryCode}`,
+      );
+      if (response.status === 401 || codeNum === 4010 || /invalid api key/i.test(providerMsg)) {
+        return {
+          configured: true,
+          sent: false,
+          recipientCountryCode: split.countryCode,
+          message:
+            'Message Central WhatsApp Now rejected the API key (Invalid API key). Copy your active API key from whatsapp.messagecentral.com → API Keys and update MESSAGE_CENTRAL_WA_API_KEY (or MESSAGE_CENTRAL_KEY) in Settings → Secrets.',
+        };
+      }
+      if (/template/i.test(providerMsg)) {
+        return {
+          configured: true,
+          sent: false,
+          recipientCountryCode: split.countryCode,
+          message: `Message Central WhatsApp Now template error: ${providerMsg}. Verify MESSAGE_CENTRAL_WA_TEMPLATE_ID matches an approved Meta OTP template in your project.`,
+        };
+      }
+      if (/project/i.test(providerMsg)) {
+        return {
+          configured: true,
+          sent: false,
+          recipientCountryCode: split.countryCode,
+          message: `Message Central WhatsApp Now project error: ${providerMsg}. Verify MESSAGE_CENTRAL_WA_PROJECT_ID (or MESSAGE_CENTRAL_SENDER_ID) matches your WA-... project ID.`,
+        };
+      }
+      return {
+        configured: true,
+        sent: false,
+        recipientCountryCode: split.countryCode,
+        message: providerMsg
+          ? `Could not deliver the WhatsApp verification code: ${providerMsg}`
+          : 'Could not deliver the WhatsApp verification code via Message Central WhatsApp Now. Please try again shortly.',
+      };
+    }
+
+    return {
+      configured: true,
+      sent: true,
+      messageId: body.data?.messageId,
+      whatsappMessageId: body.data?.whatsappMessageId,
+      recipientCountryCode: split.countryCode,
+    };
+  } catch (err) {
+    console.error('Message Central WhatsApp Now send error:', err instanceof Error ? err.message : String(err));
+    return {
+      configured: true,
+      sent: false,
+      message: 'Unable to reach Message Central WhatsApp Now right now. Please try again shortly.',
+    };
+  }
+}
+
 export function getWhatsAppOtpProviderStatus() {
+  const waNow = getMessageCentralWhatsAppNowStatus();
   const mc = getMessageCentralStatus();
   const novu = getNovuStatus();
+
+  if (waNow.configured) {
+    return {
+      provider: 'MESSAGE_CENTRAL_NOW' as const,
+      configured: true,
+      novuConfigured: novu.configured,
+      messageCentralConfigured: true,
+      senderConfigured: true,
+      senderRegionHint: waNow.senderRegionHint,
+      supportedRecipients: 'Ghana (+233) & international numbers',
+      workflowId: novu.workflowId,
+      missingEnv: [] as string[],
+    };
+  }
+
+  // If the account is clearly pointed at the new WhatsApp Now platform, do NOT fall back to the discontinued VerifyNow-WA endpoint
+  if (isMessageCentralWhatsAppNowConfiguredHint()) {
+    if (novu.configured) {
+      return {
+        provider: 'NOVU' as const,
+        configured: true,
+        novuConfigured: true,
+        messageCentralConfigured: false,
+        senderConfigured: true,
+        senderRegionHint: waNow.senderRegionHint,
+        supportedRecipients: 'Ghana (+233) & international numbers',
+        workflowId: novu.workflowId,
+        missingEnv: [] as string[],
+      };
+    }
+    return {
+      provider: 'MESSAGE_CENTRAL_NOW' as const,
+      configured: false,
+      novuConfigured: false,
+      messageCentralConfigured: false,
+      senderConfigured: waNow.hasProjectId,
+      senderRegionHint: waNow.senderRegionHint,
+      supportedRecipients: 'Ghana (+233) & international numbers',
+      workflowId: novu.workflowId,
+      missingEnv: waNow.missingEnv,
+    };
+  }
+
   if (mc.configured) {
     return {
       provider: 'MESSAGE_CENTRAL' as const,
@@ -1161,7 +1467,7 @@ export function getWhatsAppOtpProviderStatus() {
     senderRegionHint: mc.senderRegionHint,
     supportedRecipients: 'Ghana (+233) & international numbers',
     workflowId: novu.workflowId,
-    missingEnv: mc.missingEnv,
+    missingEnv: waNow.missingEnv,
   };
 }
 

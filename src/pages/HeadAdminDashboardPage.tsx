@@ -26,6 +26,7 @@ import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { AdminMarketplaceManager } from '../components/AdminMarketplaceManager.tsx';
+import { AdminVoiceCostPanel } from '../components/AdminVoiceCostPanel.tsx';
 import type { FacilityRecord, LocationTree, PlatformSettings, SponsorAdRecord, TraderRecord } from '../types.ts';
 
 type AdminTab =
@@ -1691,6 +1692,12 @@ export function HeadAdminDashboardPage() {
                 Save Platform Settings
               </button>
             </form>
+          )}
+
+          {tab === 'SETTINGS' && (
+            <div className="mt-6 max-w-5xl">
+              <AdminVoiceCostPanel />
+            </div>
           )}
 
           {tab === 'SETTINGS' && (

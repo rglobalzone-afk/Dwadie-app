@@ -11,6 +11,7 @@ import {
   traderProfiles,
   platformSettings,
   auditEvents,
+  voiceSessions,
 } from '../db/schema.ts';
 import { computeTraderSubscriptionState } from './subscriptions.ts';
 import { detectRestrictedContactInfo } from '../lib/contactGuard.ts';
@@ -52,10 +53,13 @@ function buildPresencePayload(set: Set<RoomClient> | undefined) {
   const list = set ? Array.from(set) : [];
   const activeParticipants = list.filter((c) => c.role !== 'OBSERVER');
   const observerCount = list.length - activeParticipants.length;
+  const registeredViewerCount = activeParticipants.filter((c) => c.role === 'CUSTOMER').length;
   return {
     viewerCount: list.length,
     activeCount: activeParticipants.length,
     observerCount,
+    registeredViewerCount,
+    guestViewerCount: observerCount,
     participants: activeParticipants.map((c) => ({
       userId: c.userId,
       displayName: c.displayName,
@@ -143,6 +147,18 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           rooms.get(joinedSessionId)!.add(clientMeta);
 
           const presence = buildPresencePayload(rooms.get(joinedSessionId));
+          try {
+            await db
+              .update(liveSessions)
+              .set({
+                viewerCount: presence.viewerCount,
+                registeredViewerCount: presence.registeredViewerCount,
+                guestViewerCount: presence.guestViewerCount,
+              })
+              .where(eq(liveSessions.id, joinedSessionId));
+          } catch {
+            // ignore transient observer count write error
+          }
           broadcastToRoom(joinedSessionId, 'presence:updated', presence);
           return;
         }
@@ -209,7 +225,11 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           const presence = buildPresencePayload(rooms.get(joinedSessionId));
           await db
             .update(liveSessions)
-            .set({ viewerCount: presence.viewerCount })
+            .set({
+              viewerCount: presence.viewerCount,
+              registeredViewerCount: presence.registeredViewerCount,
+              guestViewerCount: presence.guestViewerCount,
+            })
             .where(eq(liveSessions.id, joinedSessionId));
 
           broadcastToRoom(joinedSessionId, 'presence:updated', presence);
@@ -365,6 +385,19 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
             userId: clientMeta.userId,
             ...updateFields,
           });
+          return;
+        }
+
+        if (msg.type === 'room:voice_heartbeat' && clientMeta.role === 'CUSTOMER') {
+          await db
+            .update(voiceSessions)
+            .set({ lastHeartbeatAt: new Date(), disconnectedAt: null })
+            .where(
+              and(
+                eq(voiceSessions.sessionId, joinedSessionId),
+                eq(voiceSessions.customerUserId, clientMeta.userId),
+              ),
+            );
         }
       } catch (err) {
         console.error('WS live room error:', err);
@@ -383,8 +416,25 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           try {
             await db
               .update(liveSessions)
-              .set({ viewerCount: presence.viewerCount })
+              .set({
+                viewerCount: presence.viewerCount,
+                registeredViewerCount: presence.registeredViewerCount,
+                guestViewerCount: presence.guestViewerCount,
+              })
               .where(eq(liveSessions.id, joinedSessionId));
+            // Mark any active voice session from a dropped socket as RECONNECTING (grace period handled server-side)
+            if (clientMeta.role === 'CUSTOMER') {
+              await db
+                .update(voiceSessions)
+                .set({ status: 'RECONNECTING', disconnectedAt: new Date() })
+                .where(
+                  and(
+                    eq(voiceSessions.sessionId, joinedSessionId),
+                    eq(voiceSessions.customerUserId, clientMeta.userId),
+                    eq(voiceSessions.status, 'ACTIVE'),
+                  ),
+                );
+            }
           } catch {
             // ignore transient close error
           }

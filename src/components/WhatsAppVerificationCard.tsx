@@ -7,7 +7,7 @@ interface WhatsAppStatusPayload {
   whatsappNumber: string | null;
   whatsappVerified: boolean;
   whatsappVerifiedAt: string | null;
-  provider?: 'MESSAGE_CENTRAL' | 'NOVU' | 'NONE';
+  provider?: 'MESSAGE_CENTRAL_NOW' | 'MESSAGE_CENTRAL' | 'NOVU' | 'NONE';
   configured?: boolean;
   messageCentralConfigured?: boolean;
   novuConfigured: boolean;
@@ -81,11 +81,15 @@ export function WhatsAppVerificationCard() {
   );
   const selectedCountry = COUNTRY_OPTIONS.find((c) => c.code === countryCode) || COUNTRY_OPTIONS[0];
   const activeProviderLabel =
-    status?.provider === 'NOVU' ? 'Novu' : 'Message Central';
+    status?.provider === 'NOVU'
+      ? 'Novu'
+      : status?.provider === 'MESSAGE_CENTRAL_NOW'
+        ? 'Message Central WhatsApp Now'
+        : 'Message Central';
   const missingEnvList =
     status?.missingEnv && status.missingEnv.length > 0
       ? status.missingEnv
-      : ['MESSAGE_CENTRAL_CUSTOMER_ID', 'MESSAGE_CENTRAL_KEY'];
+      : ['MESSAGE_CENTRAL_WA_API_KEY', 'MESSAGE_CENTRAL_WA_PROJECT_ID', 'MESSAGE_CENTRAL_WA_TEMPLATE_ID'];
 
   const handleSendCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,7 +172,7 @@ export function WhatsAppVerificationCard() {
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         verified?: boolean;
-        provider?: 'MESSAGE_CENTRAL' | 'NOVU';
+        provider?: 'MESSAGE_CENTRAL_NOW' | 'MESSAGE_CENTRAL' | 'NOVU';
         whatsappNumber?: string;
         whatsappVerifiedAt?: string;
       };
@@ -181,9 +185,11 @@ export function WhatsAppVerificationCard() {
         whatsappNumber: data.whatsappNumber || phone.trim(),
         whatsappVerified: true,
         whatsappVerifiedAt: data.whatsappVerifiedAt || new Date().toISOString(),
-        provider: data.provider || prev?.provider || 'MESSAGE_CENTRAL',
+        provider: data.provider || prev?.provider || 'MESSAGE_CENTRAL_NOW',
         configured: prev?.configured ?? true,
-        messageCentralConfigured: prev?.messageCentralConfigured ?? data.provider === 'MESSAGE_CENTRAL',
+        messageCentralConfigured:
+          prev?.messageCentralConfigured ??
+          (data.provider === 'MESSAGE_CENTRAL_NOW' || data.provider === 'MESSAGE_CENTRAL'),
         novuConfigured: prev?.novuConfigured ?? false,
         senderConfigured: prev?.senderConfigured ?? true,
         senderRegionHint: prev?.senderRegionHint ?? null,
@@ -234,15 +240,14 @@ export function WhatsAppVerificationCard() {
 
       {status && !isProviderConfigured && (
         <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-4 py-3 text-xs leading-relaxed text-amber-900">
-          <strong>Message Central setup pending:</strong> Add{' '}
+          <strong>Message Central WhatsApp Now setup pending:</strong> Add{' '}
           {missingEnvList.map((name, idx) => (
             <React.Fragment key={name}>
               <span className="font-mono font-semibold">{name}</span>
-              {idx < missingEnvList.length - 1 ? ' and ' : ''}
+              {idx < missingEnvList.length - 1 ? ', ' : ''}
             </React.Fragment>
           ))}{' '}
-          (plus optional <span className="font-mono font-semibold">MESSAGE_CENTRAL_EMAIL</span> and your approved sender identity in{' '}
-          <span className="font-mono font-semibold">MESSAGE_CENTRAL_SENDER_NUMBER</span>) in Settings → Secrets to turn on live WhatsApp OTP delivery for Ghana (<span className="font-mono">+233</span>) and international numbers.
+          in Settings → Secrets (from <span className="font-mono">whatsapp.messagecentral.com</span> → API Keys &amp; approved Meta OTP template) to turn on live WhatsApp OTP delivery for Ghana (<span className="font-mono">+233</span>) and international numbers.
         </div>
       )}
 

@@ -37,6 +37,7 @@ import {
 import { DwadieGhanaHeroBanner, DwadieGhanaLogo, DwadieTrustFooter, GhanaFlagWave } from '../components/DwadieGhanaBrand.tsx';
 import { WhatsAppVerificationCard } from '../components/WhatsAppVerificationCard.tsx';
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
+import { PremiumLiveTraderCard } from '../components/PremiumLiveTraderCard.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { isSafeEvidenceUrl } from '../lib/whatsapp.ts';
@@ -158,6 +159,8 @@ export function TraderDashboardPage() {
   // Live session form
   const [liveTitle, setLiveTitle] = useState('');
   const [liveAnnouncement, setLiveAnnouncement] = useState('Fresh stock available — bargain live!');
+  const [liveTier, setLiveTier] = useState<'STANDARD' | 'PREMIUM'>('STANDARD');
+  const [recordingEnabled, setRecordingEnabled] = useState(false);
 
   // Purchase request form
   const [prCustomerId, setPrCustomerId] = useState('');
@@ -274,6 +277,8 @@ export function TraderDashboardPage() {
         title: liveTitle || `${data?.profile.businessName} Live Market`,
         announcement: liveAnnouncement,
         activeProductId: prProductId || undefined,
+        requestedTier: liveTier,
+        recordingEnabled,
       }),
     });
     const json = (await res.json()) as { error?: string; session?: LiveSessionRecord };
@@ -1170,6 +1175,28 @@ export function TraderDashboardPage() {
                           placeholder="Pinned announcement"
                           className="w-full rounded-xl border border-slate-200 bg-[#f8fafd] px-3.5 py-2.5 text-sm text-[#07193f] focus:border-[#07193f] focus:outline-none"
                         />
+                        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-[#f8fafd] px-3.5 py-2.5 text-xs text-[#07193f]">
+                          <label className="inline-flex items-center gap-2 font-semibold">
+                            <span>Broadcast Tier:</span>
+                            <select
+                              value={liveTier}
+                              onChange={(e) => setLiveTier(e.target.value === 'PREMIUM' ? 'PREMIUM' : 'STANDARD')}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold"
+                            >
+                              <option value="STANDARD">Standard Live (1 voice guest)</option>
+                              <option value="PREMIUM">Premium Live (multi-guest if eligible)</option>
+                            </select>
+                          </label>
+                          <label className="inline-flex items-center gap-2 font-medium">
+                            <input
+                              type="checkbox"
+                              checked={recordingEnabled}
+                              onChange={(e) => setRecordingEnabled(e.target.checked)}
+                              className="rounded"
+                            />
+                            Record broadcast (if Cloudflare Stream enabled)
+                          </label>
+                        </div>
                         <button
                           type="submit"
                           disabled={isRestricted || streamLimitReached}
@@ -1185,6 +1212,8 @@ export function TraderDashboardPage() {
                       </form>
                     )}
                   </div>
+
+                  <PremiumLiveTraderCard />
 
                   {/* Waiting & Requested Customers — always visible even when restricted */}
                   <div className="rounded-2xl bg-white p-6 shadow-sm border border-slate-200/70">
