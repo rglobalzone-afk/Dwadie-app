@@ -18,6 +18,7 @@ import {
 import { DwadieTrustFooter } from '../components/DwadieGhanaBrand.tsx';
 import { LocationSelectorModal } from '../components/LocationSelectorModal.tsx';
 import { ProductDetailModal } from '../components/ProductDetailModal.tsx';
+import { VerifiedTag } from '../components/VerificationTag.tsx';
 import { getCategoryIcon, getCategoryTileClass } from '../lib/categoryIcons.tsx';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -1226,7 +1227,10 @@ export function MarketplaceHomePage() {
                             </>
                           )}
                         </p>
-                        <h3 className="mt-0.5 truncate text-base font-bold text-[#07193f]">{t.businessName}</h3>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <h3 className="truncate text-base font-bold text-[#07193f]">{t.businessName}</h3>
+                          {t.verificationStatus === 'APPROVED' && <VerifiedTag compact />}
+                        </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
                           <span className="inline-flex items-center gap-1 tabular-nums">
                             <Star className="h-3.5 w-3.5 fill-[#f5c418] text-[#f5c418]" />

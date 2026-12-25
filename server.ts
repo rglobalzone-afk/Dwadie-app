@@ -66,6 +66,12 @@ import {
   hashPassword,
   verifyPassword,
   hashPin,
+  verifyPin,
+  isAllowedOriginHeader,
+  createRateLimiter,
+  checkInMemoryAttemptLimit,
+  recordInMemoryFailure,
+  clearInMemoryFailures,
   generateCustomerMarketId,
   generateTraderMarketId,
   generateTraderPickupTag,
@@ -147,6 +153,86 @@ app.use(
     },
   }),
 );
+
+// Standard browser security headers (intentionally omits X-Frame-Options to preserve iframe preview support)
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
+  const proto = req.headers['x-forwarded-proto'];
+  const isHttps = req.secure || (typeof proto === 'string' && proto.split(',')[0].trim() === 'https');
+  if (isHttps) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+// Same-origin protection for cookie-authenticated state-changing API routes
+app.use('/api', (req, res, next) => {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    next();
+    return;
+  }
+  if (req.path.startsWith('/webhooks/')) {
+    next();
+    return;
+  }
+  // Requests authenticated via explicit Bearer header are not vulnerable to ambient cookie CSRF
+  if (typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')) {
+    next();
+    return;
+  }
+  const hasSessionCookie = typeof req.headers.cookie === 'string' && req.headers.cookie.includes('dwadie_session=');
+  if (!hasSessionCookie) {
+    next();
+    return;
+  }
+  const expectedHost = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+  if (!isAllowedOriginHeader(req.headers.origin, expectedHost)) {
+    res.status(403).json({ error: 'Request origin is not allowed.' });
+    return;
+  }
+  next();
+});
+
+// Targeted rate limiting for authentication, OTP, registration, and payment initiation routes
+const authLoginLimiter = createRateLimiter({
+  keyPrefix: 'auth_login',
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: 'Too many sign-in attempts. Please wait 15 minutes and try again.',
+});
+const authRegisterLimiter = createRateLimiter({
+  keyPrefix: 'auth_register',
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  message: 'Too many registration attempts. Please wait a few minutes and try again.',
+});
+const otpSendLimiter = createRateLimiter({
+  keyPrefix: 'otp_send',
+  windowMs: 10 * 60 * 1000,
+  max: 8,
+  message: 'Too many verification code requests. Please wait a few minutes before requesting another code.',
+});
+const otpVerifyLimiter = createRateLimiter({
+  keyPrefix: 'otp_verify',
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  message: 'Too many verification attempts. Please wait a few minutes and try again.',
+});
+const paymentInitLimiter = createRateLimiter({
+  keyPrefix: 'payment_init',
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  message: 'Too many payment requests. Please wait a moment and try again.',
+});
+
+app.use(['/api/auth/login', '/api/auth/admin/login', '/api/auth/ops/login', '/api/auth/admin/bootstrap'], authLoginLimiter);
+app.use(['/api/auth/register/customer', '/api/auth/register/trader'], authRegisterLimiter);
+app.use(['/api/auth/whatsapp/send-code', '/api/auth/whatsapp/login-send'], otpSendLimiter);
+app.use(['/api/auth/whatsapp/verify-code', '/api/auth/whatsapp/login-verify'], otpVerifyLimiter);
+app.use(['/api/payments/customer-activation', '/api/trader/premium-live/subscribe', '/api/trader/subscription/paystack', '/api/customer/wallet/deposit'], paymentInitLimiter);
 
 // Helper: safe error responder with Drizzle cause unwrapping
 function handleRouteError(res: express.Response, err: unknown, fallback = 'Request failed.'): void {
@@ -7893,11 +7979,20 @@ app.post(
         return;
       }
 
-      const providedHash = await hashPin(body.pickupPin);
-      if (providedHash !== ord.pickupPinHash) {
+      const pinAttemptKey = `pickup_pin:${ord.id}`;
+      const pinGate = checkInMemoryAttemptLimit(pinAttemptKey, 5, 15 * 60 * 1000);
+      if (!pinGate.allowed) {
+        res.setHeader('Retry-After', String(pinGate.retryAfterSec || 900));
+        res.status(429).json({ error: 'Too many invalid Pickup PIN attempts for this order. Please wait 15 minutes or contact Head Admin.' });
+        return;
+      }
+
+      if (!verifyPin(body.pickupPin, ord.pickupPinHash)) {
+        recordInMemoryFailure(pinAttemptKey, 15 * 60 * 1000);
         res.status(403).json({ error: 'Invalid Pickup PIN. Never release a parcel based on Market ID alone.' });
         return;
       }
+      clearInMemoryFailures(pinAttemptKey);
 
       const [pod] = await db
         .insert(proofOfDelivery)
@@ -8755,6 +8850,332 @@ app.get('/api/admin/transactions', requireRoles('MAIN_HEAD_ADMIN'), async (req, 
     res.json({ orders: enriched });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load transactions.');
+  }
+});
+
+app.get('/api/admin/customers', requireRoles('MAIN_HEAD_ADMIN'), async (req, res) => {
+  try {
+    const q = String(req.query.q ?? '').trim().toLowerCase();
+    const [
+      customerRows,
+      userRows,
+      regionRows,
+      cityRows,
+      areaRows,
+      orderRows,
+      subOrderRows,
+      itemRows,
+      traderRows,
+      podRows,
+    ] = await Promise.all([
+      db.select().from(customerProfiles).orderBy(desc(customerProfiles.createdAt)),
+      db
+        .select({
+          id: users.id,
+          fullName: users.fullName,
+          email: users.email,
+          phone: users.phone,
+          whatsappNumber: users.whatsappNumber,
+          whatsappVerified: users.whatsappVerified,
+          status: users.status,
+          createdAt: users.createdAt,
+        })
+        .from(users),
+      db.select({ id: regions.id, name: regions.name }).from(regions),
+      db.select({ id: cities.id, name: cities.name }).from(cities),
+      db.select({ id: areas.id, name: areas.name }).from(areas),
+      db
+        .select({
+          id: parentOrders.id,
+          orderRef: parentOrders.orderRef,
+          customerId: parentOrders.customerId,
+          customerMarketId: parentOrders.customerMarketId,
+          deliveryMethod: parentOrders.deliveryMethod,
+          serviceLevel: parentOrders.serviceLevel,
+          snapshotCountryName: parentOrders.snapshotCountryName,
+          snapshotRegionName: parentOrders.snapshotRegionName,
+          snapshotCityName: parentOrders.snapshotCityName,
+          snapshotAreaName: parentOrders.snapshotAreaName,
+          snapshotStreetAddress: parentOrders.snapshotStreetAddress,
+          snapshotDeliveryCode: parentOrders.snapshotDeliveryCode,
+          snapshotDeliveryPointName: parentOrders.snapshotDeliveryPointName,
+          snapshotDeliveryPointAddress: parentOrders.snapshotDeliveryPointAddress,
+          subtotalAmount: parentOrders.subtotalAmount,
+          deliveryFeeAmount: parentOrders.deliveryFeeAmount,
+          khayaAssistanceFee: parentOrders.khayaAssistanceFee,
+          productsHandlingFee: parentOrders.productsHandlingFee,
+          serviceFeeTotal: parentOrders.serviceFeeTotal,
+          activationFeeAmount: parentOrders.activationFeeAmount,
+          totalPayableAmount: parentOrders.totalPayableAmount,
+          status: parentOrders.status,
+          paymentStatus: parentOrders.paymentStatus,
+          specialDeliveryRequired: parentOrders.specialDeliveryRequired,
+          specialDeliveryNote: parentOrders.specialDeliveryNote,
+          deliveryOtpConfirmedAt: parentOrders.deliveryOtpConfirmedAt,
+          createdAt: parentOrders.createdAt,
+        })
+        .from(parentOrders)
+        .orderBy(desc(parentOrders.createdAt)),
+      db.select().from(traderSubOrders).orderBy(desc(traderSubOrders.createdAt)),
+      db.select().from(orderItems),
+      db
+        .select({
+          id: traderProfiles.id,
+          userId: traderProfiles.userId,
+          marketId: traderProfiles.marketId,
+          pickupTag: traderProfiles.pickupTag,
+          businessName: traderProfiles.businessName,
+          marketLocation: traderProfiles.marketLocation,
+          marketCorner: traderProfiles.marketCorner,
+          businessAddress: traderProfiles.businessAddress,
+          verificationStatus: traderProfiles.verificationStatus,
+        })
+        .from(traderProfiles),
+      db
+        .select({
+          id: proofOfDelivery.id,
+          parentOrderId: proofOfDelivery.parentOrderId,
+          recipientName: proofOfDelivery.recipientName,
+          pinVerified: proofOfDelivery.pinVerified,
+          signatureText: proofOfDelivery.signatureText,
+          cashCollectedAmount: proofOfDelivery.cashCollectedAmount,
+          notes: proofOfDelivery.notes,
+          createdAt: proofOfDelivery.createdAt,
+        })
+        .from(proofOfDelivery)
+        .orderBy(desc(proofOfDelivery.createdAt)),
+    ]);
+
+    const userMap = new Map(userRows.map((u) => [u.id, u]));
+    const regionMap = new Map(regionRows.map((r) => [r.id, r.name]));
+    const cityMap = new Map(cityRows.map((c) => [c.id, c.name]));
+    const areaMap = new Map(areaRows.map((a) => [a.id, a.name]));
+    const traderMap = new Map(traderRows.map((t) => [t.id, t]));
+
+    const itemsBySubOrder = new Map<string, typeof itemRows>();
+    for (const item of itemRows) {
+      const list = itemsBySubOrder.get(item.subOrderId) ?? [];
+      list.push(item);
+      itemsBySubOrder.set(item.subOrderId, list);
+    }
+
+    const subOrdersByParent = new Map<string, typeof subOrderRows>();
+    for (const sub of subOrderRows) {
+      const list = subOrdersByParent.get(sub.parentOrderId) ?? [];
+      list.push(sub);
+      subOrdersByParent.set(sub.parentOrderId, list);
+    }
+
+    const podByParent = new Map<string, (typeof podRows)[number]>();
+    for (const pod of podRows) {
+      if (!podByParent.has(pod.parentOrderId)) {
+        podByParent.set(pod.parentOrderId, pod);
+      }
+    }
+
+    const ordersByCustomer = new Map<string, typeof orderRows>();
+    for (const ord of orderRows) {
+      const list = ordersByCustomer.get(ord.customerId) ?? [];
+      list.push(ord);
+      ordersByCustomer.set(ord.customerId, list);
+    }
+
+    const customers = customerRows.map((cp) => {
+      const u = userMap.get(cp.userId);
+      const custOrders = ordersByCustomer.get(cp.id) ?? [];
+
+      const purchases = custOrders.map((ord) => {
+        const subs = subOrdersByParent.get(ord.id) ?? [];
+        const pod = podByParent.get(ord.id) ?? null;
+
+        return {
+          id: ord.id,
+          orderRef: ord.orderRef,
+          createdAt: ord.createdAt,
+          status: ord.status,
+          paymentStatus: ord.paymentStatus,
+          deliveryMethod: ord.deliveryMethod,
+          serviceLevel: ord.serviceLevel,
+          subtotalAmount: ord.subtotalAmount,
+          deliveryFeeAmount: ord.deliveryFeeAmount,
+          khayaAssistanceFee: ord.khayaAssistanceFee,
+          productsHandlingFee: ord.productsHandlingFee,
+          serviceFeeTotal: ord.serviceFeeTotal,
+          activationFeeAmount: ord.activationFeeAmount,
+          totalPayableAmount: ord.totalPayableAmount,
+          specialDeliveryRequired: ord.specialDeliveryRequired,
+          specialDeliveryNote: ord.specialDeliveryNote,
+          deliveryLocation: {
+            countryName: ord.snapshotCountryName,
+            regionName: ord.snapshotRegionName,
+            cityName: ord.snapshotCityName,
+            areaName: ord.snapshotAreaName,
+            streetAddress: ord.snapshotStreetAddress,
+            deliveryPointCode: ord.snapshotDeliveryCode,
+            deliveryPointName: ord.snapshotDeliveryPointName,
+            deliveryPointAddress: ord.snapshotDeliveryPointAddress,
+            deliveredAt: ord.deliveryOtpConfirmedAt,
+          },
+          proofOfDelivery: pod
+            ? {
+                recipientName: pod.recipientName,
+                pinVerified: pod.pinVerified,
+                signatureText: pod.signatureText,
+                cashCollectedAmount: pod.cashCollectedAmount,
+                notes: pod.notes,
+                releasedAt: pod.createdAt,
+              }
+            : null,
+          traders: subs.map((sub) => {
+            const tr = traderMap.get(sub.traderId);
+            const trUser = tr ? userMap.get(tr.userId) : undefined;
+            const subItems = itemsBySubOrder.get(sub.id) ?? [];
+
+            return {
+              subOrderId: sub.id,
+              subOrderRef: sub.subOrderRef,
+              status: sub.status,
+              earningsStatus: sub.earningsStatus,
+              collectionStatus: sub.collectionStatus,
+              grossAmount: sub.grossAmount,
+              platformOrderFee: sub.platformOrderFee,
+              netTraderEarnings: sub.netTraderEarnings,
+              collectionCentre:
+                sub.snapshotCollectionCode || sub.snapshotCollectionName
+                  ? {
+                      code: sub.snapshotCollectionCode,
+                      name: sub.snapshotCollectionName,
+                      address: sub.snapshotCollectionAddress,
+                    }
+                  : null,
+              trader: {
+                id: sub.traderId,
+                marketId: tr?.marketId ?? sub.traderMarketId,
+                pickupTag: tr?.pickupTag ?? null,
+                businessName: tr?.businessName ?? 'Unknown Trader',
+                ownerName: trUser?.fullName ?? null,
+                phone: trUser?.phone ?? null,
+                whatsappNumber: trUser?.whatsappNumber ?? null,
+                email: trUser?.email ?? null,
+                marketLocation: tr?.marketLocation ?? '',
+                marketCorner: tr?.marketCorner ?? '',
+                businessAddress: tr?.businessAddress ?? '',
+                verificationStatus: tr?.verificationStatus ?? 'PENDING_VERIFICATION',
+              },
+              items: subItems.map((it) => ({
+                id: it.id,
+                productId: it.productId,
+                productName: it.productName,
+                unit: it.unit,
+                quantity: it.quantity,
+                unitPrice: it.unitPrice,
+                lineTotal: it.lineTotal,
+                declaredWeightKg: it.declaredWeightKg,
+                verifiedWeightKg: it.verifiedWeightKg,
+              })),
+            };
+          }),
+        };
+      });
+
+      const confirmedOrders = purchases.filter((p) => p.paymentStatus === 'CONFIRMED' || p.status === 'DELIVERY_COMPLETED');
+      const totalSpentConfirmed = confirmedOrders.reduce((acc, p) => acc + Number(p.totalPayableAmount || 0), 0);
+      const totalSpentAll = purchases.reduce((acc, p) => acc + Number(p.totalPayableAmount || 0), 0);
+
+      return {
+        id: cp.id,
+        userId: cp.userId,
+        marketId: cp.marketId,
+        fullName: u?.fullName ?? 'Unknown Customer',
+        email: u?.email ?? '',
+        phone: u?.phone ?? null,
+        whatsappNumber: u?.whatsappNumber ?? null,
+        whatsappVerified: Boolean(u?.whatsappVerified),
+        status: u?.status ?? 'ACTIVE',
+        isActivated: cp.isActivated,
+        activationPaidAt: cp.activationPaidAt,
+        referralCode: cp.referralCode,
+        createdAt: cp.createdAt,
+        location: {
+          regionName: cp.regionId ? regionMap.get(cp.regionId) ?? '' : '',
+          cityName: cp.cityId ? cityMap.get(cp.cityId) ?? '' : '',
+          areaName: cp.areaId ? areaMap.get(cp.areaId) ?? '' : '',
+          streetAddress: cp.streetAddress ?? '',
+          locationCovered: cp.locationCovered,
+        },
+        purchaseCount: purchases.length,
+        confirmedPurchaseCount: confirmedOrders.length,
+        completedPurchaseCount: purchases.filter((p) => p.status === 'DELIVERY_COMPLETED').length,
+        totalSpentConfirmed: totalSpentConfirmed.toFixed(2),
+        totalSpentAll: totalSpentAll.toFixed(2),
+        lastPurchaseAt: purchases[0]?.createdAt ?? null,
+        purchases,
+      };
+    });
+
+    const filtered = !q
+      ? customers
+      : customers.filter((c) => {
+          const customerText = [
+            c.fullName,
+            c.marketId,
+            c.email,
+            c.phone,
+            c.whatsappNumber,
+            c.referralCode,
+            c.location.regionName,
+            c.location.cityName,
+            c.location.areaName,
+            c.location.streetAddress,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (customerText.includes(q)) return true;
+
+          return c.purchases.some((p) => {
+            const orderText = [
+              p.orderRef,
+              p.status,
+              p.paymentStatus,
+              p.deliveryLocation.regionName,
+              p.deliveryLocation.cityName,
+              p.deliveryLocation.areaName,
+              p.deliveryLocation.streetAddress,
+              p.deliveryLocation.deliveryPointName,
+              p.deliveryLocation.deliveryPointCode,
+              p.proofOfDelivery?.recipientName,
+              ...p.traders.flatMap((t) => [
+                t.subOrderRef,
+                t.trader.businessName,
+                t.trader.marketId,
+                t.trader.ownerName,
+                t.trader.phone,
+                t.trader.email,
+                ...t.items.map((it) => it.productName),
+              ]),
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase();
+            return orderText.includes(q);
+          });
+        });
+
+    const summary = {
+      totalCustomers: customers.length,
+      activatedCustomers: customers.filter((c) => c.isActivated).length,
+      customersWithPurchases: customers.filter((c) => c.purchaseCount > 0).length,
+      totalPurchases: orderRows.length,
+      totalSalesValue: orderRows
+        .filter((o) => o.paymentStatus === 'CONFIRMED' || o.status === 'DELIVERY_COMPLETED')
+        .reduce((acc, o) => acc + Number(o.totalPayableAmount || 0), 0)
+        .toFixed(2),
+    };
+
+    res.json({ customers: filtered, summary });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load customers and purchase records.');
   }
 });
 

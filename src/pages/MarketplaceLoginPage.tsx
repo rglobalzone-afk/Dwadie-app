@@ -23,6 +23,11 @@ function readReasonFromQuery(): string {
   return new URLSearchParams(window.location.search).get('reason') || '';
 }
 
+function readRefFromQuery(): string {
+  if (typeof window === 'undefined') return '';
+  return (new URLSearchParams(window.location.search).get('ref') || '').trim().toUpperCase();
+}
+
 export function MarketplaceLoginPage() {
   const { settings, refreshAuth } = useAuth();
   const [mode, setMode] = useState<Mode>(() => readModeFromQuery());
@@ -33,6 +38,8 @@ export function MarketplaceLoginPage() {
     const sync = () => {
       setMode(readModeFromQuery());
       setReason(readReasonFromQuery());
+      const nextRef = readRefFromQuery();
+      if (nextRef) setReferralCode(nextRef);
     };
     window.addEventListener('popstate', sync);
     return () => window.removeEventListener('popstate', sync);
@@ -47,7 +54,7 @@ export function MarketplaceLoginPage() {
   const [areaCovered, setAreaCovered] = useState(true);
   const [assignedDpPreview, setAssignedDpPreview] = useState<string>('');
   const [streetAddress, setStreetAddress] = useState('');
-  const [referralCode, setReferralCode] = useState('');
+  const [referralCode, setReferralCode] = useState(() => readRefFromQuery());
 
   // Trader fields
   const [businessName, setBusinessName] = useState('');

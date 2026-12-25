@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CustomerHeader, MarketplaceFooter } from '../components/CustomerHeader.tsx';
 import { ActivationGateModal } from '../components/ActivationGateModal.tsx';
+import { VerifiedTag } from '../components/VerificationTag.tsx';
 import { navigate } from '../lib/router.ts';
 import { apiFetch } from '../lib/firebase.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -130,10 +131,10 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
                   </div>
                 )}
                 <div className="pb-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h1 className="font-display text-2xl font-extrabold text-slate-900">{trader.businessName}</h1>
                     {trader.verificationStatus === 'APPROVED' && (
-                      <CheckCircle2 className="h-5 w-5 text-violet-700" />
+                      <VerifiedTag label="Verified Trader" />
                     )}
                   </div>
                   <p className="text-xs text-slate-500">

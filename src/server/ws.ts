@@ -15,6 +15,15 @@ import {
 } from '../db/schema.ts';
 import { computeTraderSubscriptionState } from './subscriptions.ts';
 import { detectRestrictedContactInfo } from '../lib/contactGuard.ts';
+import {
+  isAllowedOriginHeader,
+  resolveActorFromRequest,
+  verifySessionToken,
+  loadActorByUserId,
+  type AuthenticatedActor,
+} from './security.ts';
+import { adminAuth } from '../lib/firebase-admin.ts';
+import type { IncomingMessage } from 'http';
 
 interface RoomClient {
   ws: WebSocket;
@@ -98,18 +107,86 @@ async function checkTraderCanCommunicate(userId: string): Promise<{ allowed: boo
   return { allowed: true };
 }
 
-export function attachLiveWebSocketServer(server: HttpServer): void {
-  const wss = new WebSocketServer({ server, path: '/ws/live' });
+async function resolveActorForWebSocket(
+  upgradeReq: IncomingMessage,
+  authToken?: string,
+): Promise<AuthenticatedActor | null> {
+  // 1. Prefer verified token passed explicitly (handles iframe cookie blocking & Capacitor mobile apps)
+  if (typeof authToken === 'string' && authToken.trim()) {
+    const token = authToken.trim();
+    const sessionPayload = verifySessionToken(token);
+    if (sessionPayload) {
+      const actor = await loadActorByUserId(sessionPayload.userId);
+      if (actor && actor.status === 'ACTIVE') return actor;
+    }
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      const [byUid] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.firebaseUid, decoded.uid))
+        .limit(1);
+      if (byUid) {
+        const actor = await loadActorByUserId(byUid.id);
+        if (actor && actor.status === 'ACTIVE') return actor;
+      }
+      if (decoded.email) {
+        const [byEmail] = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.email, decoded.email.toLowerCase()))
+          .limit(1);
+        if (byEmail) {
+          const actor = await loadActorByUserId(byEmail.id);
+          if (actor && actor.status === 'ACTIVE') return actor;
+        }
+      }
+    } catch {
+      // Fall through to cookie verification
+    }
+  }
 
-  wss.on('connection', (ws) => {
+  // 2. Fall back to HttpOnly session cookie attached to the upgrade request
+  return resolveActorFromRequest(upgradeReq as unknown as Parameters<typeof resolveActorFromRequest>[0]);
+}
+
+function isWithinWsWindow(timestamps: number[], windowMs: number, maxCount: number): boolean {
+  const now = Date.now();
+  while (timestamps.length > 0 && timestamps[0] <= now - windowMs) {
+    timestamps.shift();
+  }
+  if (timestamps.length >= maxCount) return false;
+  timestamps.push(now);
+  return true;
+}
+
+export function attachLiveWebSocketServer(server: HttpServer): void {
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws/live',
+    maxPayload: 8 * 1024,
+    verifyClient: (info, done) => {
+      const host = (info.req.headers['x-forwarded-host'] as string | undefined) || info.req.headers.host;
+      if (!isAllowedOriginHeader(info.origin, host)) {
+        done(false, 403, 'Forbidden origin');
+        return;
+      }
+      done(true);
+    },
+  });
+
+  wss.on('connection', (ws, upgradeReq) => {
     let joinedSessionId: string | null = null;
     let clientMeta: RoomClient | null = null;
+    const chatTimestamps: number[] = [];
+    const reactionTimestamps: number[] = [];
 
     ws.on('message', async (raw) => {
       try {
         const msg = JSON.parse(raw.toString()) as {
           type: string;
           sessionId?: string;
+          authToken?: string;
           userId?: string;
           displayName?: string;
           role?: 'HOST' | 'CUSTOMER';
@@ -121,7 +198,7 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
         };
 
         // Read-only observer mode for guests & unactivated customers to watch live public activity
-        if (msg.type === 'room:observe' && msg.sessionId) {
+        if (msg.type === 'room:observe' && typeof msg.sessionId === 'string' && msg.sessionId.trim()) {
           const [session] = await db
             .select({ id: liveSessions.id })
             .from(liveSessions)
@@ -129,6 +206,12 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
             .limit(1);
           if (!session) {
             ws.send(JSON.stringify({ event: 'room:error', payload: { code: 'NOT_FOUND', message: 'Live session not found.' } }));
+            return;
+          }
+
+          const roomSet = rooms.get(msg.sessionId);
+          if (roomSet && roomSet.size >= 1000) {
+            ws.send(JSON.stringify({ event: 'room:error', payload: { code: 'ROOM_FULL', message: 'This live room is currently full. Please try again shortly.' } }));
             return;
           }
 
@@ -163,27 +246,38 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           return;
         }
 
-        if (msg.type === 'room:join' && msg.sessionId && msg.userId && msg.displayName) {
-          const [dbUser] = await db
-            .select({ id: users.id, role: users.role, fullName: users.fullName, status: users.status })
-            .from(users)
-            .where(eq(users.id, msg.userId))
-            .limit(1);
-
-          if (!dbUser || dbUser.status !== 'ACTIVE') {
-            ws.send(JSON.stringify({ event: 'room:error', payload: { code: 'UNAUTHORIZED', message: 'Valid account required.' } }));
+        if (msg.type === 'room:join' && typeof msg.sessionId === 'string' && msg.sessionId.trim()) {
+          const actor = await resolveActorForWebSocket(upgradeReq, msg.authToken);
+          if (!actor || actor.status !== 'ACTIVE') {
+            ws.send(JSON.stringify({ event: 'room:error', payload: { code: 'UNAUTHORIZED', message: 'Please sign in again to join this live room.' } }));
             return;
           }
 
-          const verifiedRole: 'HOST' | 'CUSTOMER' =
-            dbUser.role === 'TRADER' || dbUser.role === 'MAIN_HEAD_ADMIN' ? 'HOST' : 'CUSTOMER';
+          const [session] = await db
+            .select({ id: liveSessions.id, traderId: liveSessions.traderId })
+            .from(liveSessions)
+            .where(eq(liveSessions.id, msg.sessionId))
+            .limit(1);
+          if (!session) {
+            ws.send(JSON.stringify({ event: 'room:error', payload: { code: 'NOT_FOUND', message: 'Live session not found.' } }));
+            return;
+          }
 
-          let verifiedMarketId: string | null = msg.marketId ?? null;
-          if (verifiedRole === 'CUSTOMER') {
+          // Only grant HOST to the owning trader of this session or the Main Head Admin
+          const isSessionHost =
+            actor.role === 'MAIN_HEAD_ADMIN' ||
+            (actor.role === 'TRADER' && Boolean(actor.traderProfile?.id) && actor.traderProfile!.id === session.traderId);
+          const verifiedRole: 'HOST' | 'CUSTOMER' = isSessionHost ? 'HOST' : 'CUSTOMER';
+
+          let verifiedMarketId: string | null = isSessionHost
+            ? actor.traderProfile?.marketId ?? null
+            : actor.customerProfile?.marketId ?? actor.traderProfile?.marketId ?? null;
+
+          if (!isSessionHost && actor.role !== 'TRADER') {
             const [cp] = await db
               .select({ marketId: customerProfiles.marketId, isActivated: customerProfiles.isActivated })
               .from(customerProfiles)
-              .where(eq(customerProfiles.userId, dbUser.id))
+              .where(eq(customerProfiles.userId, actor.userId))
               .limit(1);
 
             if (!cp || !cp.isActivated) {
@@ -211,8 +305,8 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           joinedSessionId = msg.sessionId;
           clientMeta = {
             ws,
-            userId: dbUser.id,
-            displayName: dbUser.fullName,
+            userId: actor.userId,
+            displayName: actor.fullName,
             role: verifiedRole,
             marketId: verifiedMarketId,
           };
@@ -271,7 +365,16 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           }
         }
 
-        if (msg.type === 'room:chat' && msg.body && msg.body.trim()) {
+        if (msg.type === 'room:chat' && typeof msg.body === 'string' && msg.body.trim()) {
+          if (!isWithinWsWindow(chatTimestamps, 10_000, 12)) {
+            ws.send(
+              JSON.stringify({
+                event: 'room:error',
+                payload: { code: 'RATE_LIMITED', message: 'You are sending messages too fast. Please wait a moment.' },
+              }),
+            );
+            return;
+          }
           const cleanBody = msg.body.trim().slice(0, 500);
           const guard = detectRestrictedContactInfo(cleanBody);
           if (guard.blocked) {
@@ -349,7 +452,8 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           return;
         }
 
-        if (msg.type === 'room:reaction' && msg.body) {
+        if (msg.type === 'room:reaction' && typeof msg.body === 'string' && msg.body.trim()) {
+          if (!isWithinWsWindow(reactionTimestamps, 5_000, 10)) return;
           broadcastToRoom(joinedSessionId, 'reaction:sent', {
             userId: clientMeta.userId,
             displayName: clientMeta.displayName,

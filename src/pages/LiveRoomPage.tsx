@@ -33,7 +33,7 @@ import { LiveKitStage } from '../components/LiveKitStage.tsx';
 import { TraderVoiceControlPanel } from '../components/TraderVoiceControlPanel.tsx';
 import { VoiceGuestBridge } from '../components/VoiceGuestBridge.tsx';
 import { detectRestrictedContactInfo, LIVE_SAFETY_RULES } from '../lib/contactGuard.ts';
-import { apiFetch } from '../lib/firebase.ts';
+import { apiFetch, auth, getSessionToken } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import type {
@@ -249,16 +249,22 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
     const ws = new WebSocket(`${proto}//${window.location.host}/ws/live`);
     wsRef.current = ws;
 
-    ws.onopen = () => {
+    ws.onopen = async () => {
       if (user && canConverse) {
+        let authToken = getSessionToken();
+        if (!authToken && auth.currentUser) {
+          try {
+            authToken = await auth.currentUser.getIdToken();
+          } catch {
+            // Fall back to HttpOnly cookie when available
+          }
+        }
+        if (closed || ws.readyState !== WebSocket.OPEN) return;
         ws.send(
           JSON.stringify({
             type: 'room:join',
             sessionId,
-            userId: user.userId,
-            displayName: user.fullName,
-            role: user.role === 'TRADER' ? 'HOST' : 'CUSTOMER',
-            marketId: user.customerProfile?.marketId || user.traderProfile?.marketId || null,
+            authToken: authToken || undefined,
           }),
         );
       } else {

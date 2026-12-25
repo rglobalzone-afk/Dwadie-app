@@ -76,25 +76,28 @@ function isHttpsRequest(req?: Request): boolean {
   return process.env['NODE_ENV'] === 'production';
 }
 
+function formatSessionCookie(value: string, secure: boolean, maxAgeSeconds: number): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSeconds}`,
+    `SameSite=${secure ? 'None' : 'Lax'}`,
+  ];
+  if (secure) {
+    parts.push('Secure', 'Partitioned');
+  }
+  return parts.join('; ');
+}
+
 export function setSessionCookie(res: Response, token: string, req?: Request): void {
   const secure = isHttpsRequest(req);
-  res.cookie(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: secure ? 'none' : 'lax',
-    secure,
-    maxAge: 12 * 60 * 60 * 1000,
-    path: '/',
-  });
+  res.append('Set-Cookie', formatSessionCookie(token, secure, 12 * 60 * 60));
 }
 
 export function clearSessionCookie(res: Response, req?: Request): void {
   const secure = isHttpsRequest(req);
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: secure ? 'none' : 'lax',
-    secure,
-    path: '/',
-  });
+  res.append('Set-Cookie', formatSessionCookie('', secure, 0));
 }
 
 export async function hashPassword(plain: string): Promise<string> {
@@ -107,7 +110,125 @@ export async function verifyPassword(plain: string, hash: string | null | undefi
 }
 
 export async function hashPin(pin: string): Promise<string> {
-  return crypto.createHash('sha256').update(pin).digest('hex');
+  const mac = crypto.createHmac('sha256', getSessionSecret()).update(`pin:${pin.trim()}`).digest('hex');
+  return `hmac:${mac}`;
+}
+
+export function verifyPin(pin: string, storedHash: string | null | undefined): boolean {
+  if (!storedHash || !pin) return false;
+  const cleanPin = pin.trim();
+  let candidate: string;
+  if (storedHash.startsWith('hmac:')) {
+    candidate = `hmac:${crypto.createHmac('sha256', getSessionSecret()).update(`pin:${cleanPin}`).digest('hex')}`;
+  } else {
+    // Legacy plain SHA-256 hash compatibility for pre-existing orders
+    candidate = crypto.createHash('sha256').update(cleanPin).digest('hex');
+  }
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(storedHash);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function isAllowedOriginHeader(originHeader: string | undefined, hostHeader: string | undefined): boolean {
+  if (!originHeader) return true; // Non-browser / native mobile clients
+  const normalized = originHeader.trim().toLowerCase();
+  if (
+    normalized === 'capacitor://localhost' ||
+    normalized === 'ionic://localhost' ||
+    normalized === 'https://localhost' ||
+    normalized === 'http://localhost'
+  ) {
+    return true;
+  }
+  try {
+    const parsed = new URL(originHeader);
+    const originHost = parsed.host.toLowerCase();
+    const expectedHost = (hostHeader || '').split(',')[0].trim().toLowerCase();
+    if (expectedHost && originHost === expectedHost) return true;
+    const extraAllowed = (process.env['ALLOWED_ORIGINS'] || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (extraAllowed.includes(parsed.origin.toLowerCase())) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function getClientIp(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress || req.ip || 'unknown';
+}
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+const rateBuckets = new Map<string, RateBucket>();
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, bucket] of rateBuckets.entries()) {
+    if (bucket.resetAt <= now) rateBuckets.delete(key);
+  }
+}, 60_000).unref?.();
+
+export function createRateLimiter(options: {
+  keyPrefix: string;
+  windowMs: number;
+  max: number;
+  message?: string;
+}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const ip = getClientIp(req);
+    const key = `${options.keyPrefix}:${ip}`;
+    const now = Date.now();
+    const existing = rateBuckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      rateBuckets.set(key, { count: 1, resetAt: now + options.windowMs });
+      next();
+      return;
+    }
+    if (existing.count >= options.max) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: options.message || 'Too many requests. Please wait a moment and try again.',
+      });
+      return;
+    }
+    existing.count += 1;
+    next();
+  };
+}
+
+export function checkInMemoryAttemptLimit(key: string, maxAttempts: number, windowMs: number): { allowed: boolean; retryAfterSec?: number } {
+  const now = Date.now();
+  const bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) return { allowed: true };
+  if (bucket.count >= maxAttempts) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+  }
+  return { allowed: true };
+}
+
+export function recordInMemoryFailure(key: string, windowMs: number): void {
+  const now = Date.now();
+  const bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+  } else {
+    bucket.count += 1;
+  }
+}
+
+export function clearInMemoryFailures(key: string): void {
+  rateBuckets.delete(key);
 }
 
 export interface AuthenticatedActor {

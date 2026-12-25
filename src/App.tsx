@@ -15,6 +15,7 @@ import { OpsLoginPage } from './pages/OpsLoginPage.tsx';
 import { OpsDashboardPage } from './pages/OpsDashboardPage.tsx';
 import { LegalAndSupportPage } from './pages/LegalAndSupportPage.tsx';
 import { OfflineIndicator } from './components/PWAControls.tsx';
+import { PWAInstallPromptModal } from './components/PWAInstallPromptModal.tsx';
 
 function AppRoutes() {
   const rawPath = usePathname();
@@ -58,6 +59,7 @@ export default function App() {
   return (
     <AuthProvider>
       <AppRoutes />
+      <PWAInstallPromptModal />
       <OfflineIndicator />
     </AuthProvider>
   );

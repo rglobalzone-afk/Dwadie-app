@@ -34,6 +34,8 @@ import { DeleteAccountSection } from '../components/DeleteAccountSection.tsx';
 import { WhatsAppVerificationCard } from '../components/WhatsAppVerificationCard.tsx';
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import { ActivationGateModal } from '../components/ActivationGateModal.tsx';
+import { ActivatedTag } from '../components/VerificationTag.tsx';
+import { DwadieCompanyShareCard } from '../components/DwadieCompanyShareCard.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -444,21 +446,18 @@ export function CustomerAccountPage() {
                       onChange={handleAvatarChange}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h1 className="font-display text-xl sm:text-2xl font-extrabold text-[#07193f] truncate">
                           {user.fullName}
                         </h1>
-                        <CheckCircle2 className="h-5 w-5 shrink-0 text-blue-600" />
+                        {user.customerProfile?.isActivated && <ActivatedTag />}
                       </div>
                       <p className="mt-0.5 font-mono text-xs text-slate-600">
                         Customer ID: <strong className="text-[#07193f]">{user.customerProfile?.marketId || 'Pending'}</strong>
                       </p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         {user.customerProfile?.isActivated ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#e6f0ff] px-3 py-1 text-xs font-bold text-[#0c2d6e]">
-                            <Crown className="h-3.5 w-3.5 text-[#f5c418]" />
-                            Activated Live Member
-                          </span>
+                          <ActivatedTag label="Activated Live Member" />
                         ) : (
                           <button
                             onClick={handleActivateRequest}
@@ -734,6 +733,12 @@ export function CustomerAccountPage() {
                     </button>
                   </div>
                 </section>
+
+                <DwadieCompanyShareCard
+                  accountType="CUSTOMER"
+                  referralCode={user.customerProfile?.referralCode}
+                  currencySymbol={sym}
+                />
               </>
             )}
 

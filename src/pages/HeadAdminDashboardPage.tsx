@@ -23,18 +23,22 @@ import {
   XCircle,
   Loader2,
   RefreshCw,
+  UserCheck,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { AdminMarketplaceManager } from '../components/AdminMarketplaceManager.tsx';
 import { AdminVoiceCostPanel } from '../components/AdminVoiceCostPanel.tsx';
+import { AdminCustomersPanel } from '../components/AdminCustomersPanel.tsx';
+import { VerifiedTag } from '../components/VerificationTag.tsx';
 import type { FacilityRecord, LocationTree, PlatformSettings, SponsorAdRecord, TraderRecord } from '../types.ts';
 
 type AdminTab =
   | 'OVERVIEW'
   | 'LEDGER'
   | 'TRANSACTIONS'
+  | 'CUSTOMERS'
   | 'TRADERS'
   | 'SUBSCRIPTIONS'
   | 'SPONSORS'
@@ -673,6 +677,7 @@ export function HeadAdminDashboardPage() {
     { id: 'SUBSCRIPTIONS', label: 'Subscriptions', icon: CreditCard },
     { id: 'SPONSORS', label: 'Sponsor Ads', icon: Radio },
     { id: 'TRANSACTIONS', label: 'Orders', icon: ShoppingCart },
+    { id: 'CUSTOMERS', label: 'Customers', icon: UserCheck },
     { id: 'TRADERS', label: 'Traders', icon: Store },
     { id: 'LOCATIONS', label: 'Marketplace', icon: MapPin },
     { id: 'FACILITIES', label: 'Facilities', icon: Warehouse },
@@ -855,6 +860,36 @@ export function HeadAdminDashboardPage() {
                   <p className="text-xs text-pink-100">Gross Sales</p>
                   <p className="mt-2 font-mono text-2xl font-bold tabular-nums">{sym} {kpis.totalSales.toFixed(0)}</p>
                 </div>
+              </div>
+
+              {/* Recorded Customers & Traders Quick Access */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setTab('CUSTOMERS')}
+                  className="rounded-2xl border border-cyan-500/30 bg-[#111827] p-5 text-left hover:border-cyan-400 transition-colors flex items-center justify-between gap-4"
+                >
+                  <div>
+                    <p className="text-xs text-cyan-300">Recorded Customers &amp; Purchases</p>
+                    <p className="mt-1 font-mono text-3xl font-bold text-white tabular-nums">{kpis.totalCustomers}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">Click to inspect purchase list, items, traders &amp; deliveries</p>
+                  </div>
+                  <UserCheck className="h-7 w-7 text-cyan-400 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('TRADERS')}
+                  className="rounded-2xl border border-violet-500/30 bg-[#111827] p-5 text-left hover:border-violet-400 transition-colors flex items-center justify-between gap-4"
+                >
+                  <div>
+                    <p className="text-xs text-violet-300">Recorded Traders</p>
+                    <p className="mt-1 font-mono text-3xl font-bold text-white tabular-nums">{kpis.totalTraders}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      {kpis.approvedTraders} approved · {kpis.pendingTraders} pending review
+                    </p>
+                  </div>
+                  <Store className="h-7 w-7 text-violet-400 shrink-0" />
+                </button>
               </div>
 
               {/* Financial Controls Row: Balances, Delivery Credits, Trader Settlements, Encounter Fees */}
@@ -1245,17 +1280,30 @@ export function HeadAdminDashboardPage() {
             </div>
           )}
 
+          {tab === 'CUSTOMERS' && <AdminCustomersPanel currencySymbol={sym} />}
+
           {tab === 'TRADERS' && (
             <div className="space-y-3">
               {traders.map((t) => (
                 <div key={t.id} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <p className="font-mono text-xs text-violet-300">
-                      {t.marketId}
-                      {t.pickupTag ? ` · Tag: ${t.pickupTag}` : ''}
-                      {' '}· {t.verificationStatus} · Plan: {t.subscriptionStatus}
-                    </p>
-                    <h3 className="mt-1 text-base font-bold text-white">{t.businessName}</h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-mono text-xs text-violet-300">
+                        {t.marketId}
+                        {t.pickupTag ? ` · Tag: ${t.pickupTag}` : ''}
+                        {' '}· Plan: {t.subscriptionStatus}
+                      </p>
+                      {t.verificationStatus === 'APPROVED' ? (
+                        <VerifiedTag variant="dark" compact />
+                      ) : (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                          {t.verificationStatus.replace(/_/g, ' ')}
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="mt-1 text-base font-bold text-white flex flex-wrap items-center gap-2">
+                      {t.businessName}
+                    </h3>
                     <p className="text-xs text-slate-400">
                       {t.marketLocation || t.marketCorner
                         ? `${[t.marketCorner, t.marketLocation].filter(Boolean).join(', ')} · `

@@ -38,6 +38,8 @@ import { DwadieGhanaHeroBanner, DwadieGhanaLogo, DwadieTrustFooter, GhanaFlagWav
 import { WhatsAppVerificationCard } from '../components/WhatsAppVerificationCard.tsx';
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import { PremiumLiveTraderCard } from '../components/PremiumLiveTraderCard.tsx';
+import { VerifiedTag } from '../components/VerificationTag.tsx';
+import { DwadieCompanyShareCard } from '../components/DwadieCompanyShareCard.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { isSafeEvidenceUrl } from '../lib/whatsapp.ts';
@@ -845,10 +847,7 @@ export function TraderDashboardPage() {
                       )}
                       <div className="mt-2.5 flex flex-wrap items-center gap-2">
                         {data?.profile.verificationStatus === 'APPROVED' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Verified Trader
-                          </span>
+                          <VerifiedTag label="Verified Trader" />
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-semibold text-amber-800">
                             <Clock className="h-3.5 w-3.5" />
@@ -1115,6 +1114,12 @@ export function TraderDashboardPage() {
                     </button>
                   </div>
                 </div>
+
+                <DwadieCompanyShareCard
+                  accountType="TRADER"
+                  referralCode={data?.profile.referralCode || user.traderProfile?.referralCode}
+                  currencySymbol={sym}
+                />
               </div>
             )}
 
