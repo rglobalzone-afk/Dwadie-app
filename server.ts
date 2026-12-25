@@ -170,9 +170,15 @@ function handleRouteError(res: express.Response, err: unknown, fallback = 'Reque
     const causeMsg = (err as { cause?: { message?: string }; message?: string })?.cause?.message
       || (err as { message?: string })?.message
       || '';
+    const colMatch = causeMsg.match(/column\s+["']?([a-z0-9_.]+)["']?\s+(?:of relation\s+["']?([a-z0-9_.]+)["']?\s+)?does not exist/i);
+    const missingHint = colMatch
+      ? colMatch[2]
+        ? ` [${colMatch[2]}.${colMatch[1]}]`
+        : ` [${colMatch[1]}]`
+      : '';
     console.error('Database column mismatch (42703) — triggering runtime schema sync:', causeMsg);
     void ensureRuntimeSchema({ force: true });
-    res.status(503).json({ error: `${fallback} Database schema update is running — please wait a few seconds and try again. (42703)` });
+    res.status(503).json({ error: `${fallback} Missing database column${missingHint}. Please republish/update the database schema and try again. (42703)` });
     return;
   }
   res.status(500).json({ error: `${fallback} (${code})` });

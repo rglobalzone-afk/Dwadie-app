@@ -111,6 +111,10 @@ export function AdminVoiceCostPanel() {
       ]);
       if (ovRes.ok) {
         setData((await ovRes.json()) as OverviewResponse);
+        setError('');
+      } else {
+        const errJson = (await ovRes.json().catch(() => ({}))) as { error?: string };
+        setError(errJson.error || `Unable to load voice & streaming cost monitoring (HTTP ${ovRes.status}).`);
       }
       if (setRes.ok) {
         const sJson = (await setRes.json()) as { settings?: Record<string, unknown> };
@@ -280,8 +284,17 @@ export function AdminVoiceCostPanel() {
 
   if (!data) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs text-slate-500">
-        Loading streaming &amp; voice cost monitoring…
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-3">
+        <span>{error || 'Loading streaming & voice cost monitoring…'}</span>
+        {error && (
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="rounded-lg bg-emerald-700 px-3 py-1.5 font-bold text-white hover:bg-emerald-800"
+          >
+            Retry
+          </button>
+        )}
       </div>
     );
   }

@@ -21,6 +21,8 @@ import {
   Trash2,
   CheckCircle2,
   XCircle,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
@@ -79,9 +81,11 @@ interface OverviewPayload {
 }
 
 export function HeadAdminDashboardPage() {
-  const { user, logout, refreshSettings } = useAuth();
+  const { user, loading: authLoading, logout, refreshSettings } = useAuth();
   const [tab, setTab] = useState<AdminTab>('OVERVIEW');
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState('');
   const [transactions, setTransactions] = useState<Array<Record<string, unknown>>>([]);
   const [txQuery, setTxQuery] = useState('');
   const [traders, setTraders] = useState<TraderRecord[]>([]);
@@ -195,69 +199,101 @@ export function HeadAdminDashboardPage() {
   const [rulePerKgFee, setRulePerKgFee] = useState('1.50');
 
   const loadAll = async () => {
-    const [ov, loc, fac] = await Promise.all([
-      apiFetch('/api/admin/overview').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/locations/tree').then((r) => (r.ok ? r.json() : null)),
-      apiFetch('/api/admin/facilities').then((r) => (r.ok ? r.json() : null)),
-    ]);
-    if (ov) {
-      const o = ov as OverviewPayload;
-      setOverview(o);
-      setSettingsDraft(o.settings);
+    setOverviewLoading(true);
+    setOverviewError('');
+    try {
+      const [ovRes, locRes, facRes] = await Promise.all([
+        apiFetch('/api/admin/overview'),
+        fetch('/api/locations/tree'),
+        apiFetch('/api/admin/facilities'),
+      ]);
+      if (ovRes.ok) {
+        const o = (await ovRes.json()) as OverviewPayload;
+        setOverview(o);
+        setSettingsDraft(o.settings);
+      } else {
+        const errJson = (await ovRes.json().catch(() => ({}))) as { error?: string };
+        setOverviewError(
+          ovRes.status === 401
+            ? 'Your Head Admin session expired or the server restarted. Please sign in again at /admin/login.'
+            : errJson.error || `Could not load Head Admin overview (HTTP ${ovRes.status}).`,
+        );
+      }
+      if (locRes.ok) {
+        const t = (await locRes.json()) as LocationTree;
+        setTree(t);
+        if (t.areas[0] && !facAreaId) setFacAreaId(t.areas[0].id);
+      }
+      if (facRes.ok) {
+        setFacilities((await facRes.json()) as { collectionCentres: FacilityRecord[]; deliveryPoints: FacilityRecord[] });
+      }
+    } catch {
+      setOverviewError('Network error while loading Head Admin data. Please retry.');
+    } finally {
+      setOverviewLoading(false);
     }
-    if (loc) {
-      const t = loc as LocationTree;
-      setTree(t);
-      if (t.areas[0] && !facAreaId) setFacAreaId(t.areas[0].id);
-    }
-    if (fac) setFacilities(fac as { collectionCentres: FacilityRecord[]; deliveryPoints: FacilityRecord[] });
   };
 
   const loadTab = async (active: AdminTab) => {
-    if (active === 'LEDGER') {
-      const [r, dRes] = await Promise.all([
-        apiFetch(`/api/admin/ledger?q=${encodeURIComponent(ledgerQuery)}`),
-        apiFetch('/api/admin/wallet-deposits'),
-      ]);
-      if (r.ok) setLedgerData((await r.json()) as typeof ledgerData);
-      if (dRes.ok) {
-        const dJson = (await dRes.json()) as { deposits: typeof walletDeposits };
-        setWalletDeposits(dJson.deposits || []);
+    try {
+      if (active === 'LEDGER') {
+        const [r, dRes] = await Promise.all([
+          apiFetch(`/api/admin/ledger?q=${encodeURIComponent(ledgerQuery)}`),
+          apiFetch('/api/admin/wallet-deposits'),
+        ]);
+        if (r.ok) setLedgerData((await r.json()) as typeof ledgerData);
+        else setError(`Could not load ledger (HTTP ${r.status}).`);
+        if (dRes.ok) {
+          const dJson = (await dRes.json()) as { deposits: typeof walletDeposits };
+          setWalletDeposits(dJson.deposits || []);
+        }
+      } else if (active === 'TRANSACTIONS') {
+        const r = await apiFetch(`/api/admin/transactions?q=${encodeURIComponent(txQuery)}`);
+        if (r.ok) setTransactions(((await r.json()) as { orders: Array<Record<string, unknown>> }).orders);
+        else setError(`Could not load orders (HTTP ${r.status}).`);
+      } else if (active === 'TRADERS') {
+        const r = await apiFetch('/api/admin/traders');
+        if (r.ok) setTraders(((await r.json()) as { traders: TraderRecord[] }).traders);
+        else setError(`Could not load traders (HTTP ${r.status}).`);
+      } else if (active === 'SUBSCRIPTIONS') {
+        const r = await apiFetch('/api/admin/trader-subscriptions');
+        if (r.ok) setSubscriptionData((await r.json()) as typeof subscriptionData);
+        else setError(`Could not load trader subscriptions (HTTP ${r.status}).`);
+      } else if (active === 'SPONSORS') {
+        const r = await apiFetch('/api/admin/sponsor-ads');
+        if (r.ok) setSponsorAds(((await r.json()) as { sponsorAds: SponsorAdRecord[] }).sponsorAds || []);
+        else setError(`Could not load sponsor ads (HTTP ${r.status}).`);
+      } else if (active === 'STAFF') {
+        const r = await apiFetch('/api/admin/staff');
+        if (r.ok) setStaff(((await r.json()) as { staff: typeof staff }).staff);
+        else setError(`Could not load staff directory (HTTP ${r.status}).`);
+      } else if (active === 'FLEET') {
+        const r = await apiFetch('/api/admin/fleet');
+        if (r.ok) setFleet((await r.json()) as typeof fleet);
+        else setError(`Could not load fleet data (HTTP ${r.status}).`);
+      } else if (active === 'DISPUTES') {
+        const [r, repRes] = await Promise.all([
+          apiFetch('/api/admin/disputes'),
+          apiFetch('/api/admin/live-reports'),
+        ]);
+        if (r.ok) setDisputesList(((await r.json()) as { disputes: Array<Record<string, unknown>> }).disputes);
+        else setError(`Could not load disputes (HTTP ${r.status}).`);
+        if (repRes.ok) setLiveReports(((await repRes.json()) as { reports: Array<Record<string, unknown>> }).reports || []);
+      } else if (active === 'SETTINGS') {
+        const r = await apiFetch('/api/admin/pricing-rules');
+        if (r.ok) {
+          const json = (await r.json()) as { rules: typeof pricingRules };
+          setPricingRules(json.rules || []);
+        } else {
+          setError(`Could not load pricing rules (HTTP ${r.status}).`);
+        }
+      } else if (active === 'AUDIT') {
+        const r = await apiFetch('/api/admin/audit-events');
+        if (r.ok) setAuditList(((await r.json()) as { events: Array<Record<string, unknown>> }).events);
+        else setError(`Could not load audit trail (HTTP ${r.status}).`);
       }
-    } else if (active === 'TRANSACTIONS') {
-      const r = await apiFetch(`/api/admin/transactions?q=${encodeURIComponent(txQuery)}`);
-      if (r.ok) setTransactions(((await r.json()) as { orders: Array<Record<string, unknown>> }).orders);
-    } else if (active === 'TRADERS') {
-      const r = await apiFetch('/api/admin/traders');
-      if (r.ok) setTraders(((await r.json()) as { traders: TraderRecord[] }).traders);
-    } else if (active === 'SUBSCRIPTIONS') {
-      const r = await apiFetch('/api/admin/trader-subscriptions');
-      if (r.ok) setSubscriptionData((await r.json()) as typeof subscriptionData);
-    } else if (active === 'SPONSORS') {
-      const r = await apiFetch('/api/admin/sponsor-ads');
-      if (r.ok) setSponsorAds(((await r.json()) as { sponsorAds: SponsorAdRecord[] }).sponsorAds || []);
-    } else if (active === 'STAFF') {
-      const r = await apiFetch('/api/admin/staff');
-      if (r.ok) setStaff(((await r.json()) as { staff: typeof staff }).staff);
-    } else if (active === 'FLEET') {
-      const r = await apiFetch('/api/admin/fleet');
-      if (r.ok) setFleet((await r.json()) as typeof fleet);
-    } else if (active === 'DISPUTES') {
-      const [r, repRes] = await Promise.all([
-        apiFetch('/api/admin/disputes'),
-        apiFetch('/api/admin/live-reports'),
-      ]);
-      if (r.ok) setDisputesList(((await r.json()) as { disputes: Array<Record<string, unknown>> }).disputes);
-      if (repRes.ok) setLiveReports(((await repRes.json()) as { reports: Array<Record<string, unknown>> }).reports || []);
-    } else if (active === 'SETTINGS') {
-      const r = await apiFetch('/api/admin/pricing-rules');
-      if (r.ok) {
-        const json = (await r.json()) as { rules: typeof pricingRules };
-        setPricingRules(json.rules || []);
-      }
-    } else if (active === 'AUDIT') {
-      const r = await apiFetch('/api/admin/audit-events');
-      if (r.ok) setAuditList(((await r.json()) as { events: Array<Record<string, unknown>> }).events);
+    } catch {
+      setError('Network error while loading this section. Please try again.');
     }
   };
 
@@ -272,6 +308,15 @@ export function HeadAdminDashboardPage() {
       void loadTab(tab);
     }
   }, [tab, user]);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#0b1120] text-slate-200 flex flex-col items-center justify-center p-6 text-center gap-3">
+        <Loader2 className="h-7 w-7 animate-spin text-violet-400" />
+        <p className="text-sm text-slate-300">Loading Head Admin Control Centre...</p>
+      </div>
+    );
+  }
 
   if (!user || user.role !== 'MAIN_HEAD_ADMIN') {
     return (
@@ -643,10 +688,15 @@ export function HeadAdminDashboardPage() {
               Global Operations Control Centre
             </h1>
             <p className="text-xs text-slate-400">
-              {overview?.providers.paymentsConfigured
-                ? `Paystack ${overview.providers.payments?.mode || 'ACTIVE'} (MoMo & Card)`
-                : 'Payment gateway awaiting PAYSTACK_SECRET_KEY'} ·{' '}
-              {overview?.providers.video.configured ? 'LiveKit SFU active' : 'WebSocket signaling active'}
+              {overview
+                ? `${
+                    overview.providers.paymentsConfigured
+                      ? `Paystack ${overview.providers.payments?.mode || 'ACTIVE'} (MoMo & Card)`
+                      : 'Payment gateway awaiting PAYSTACK_SECRET_KEY'
+                  } · ${overview.providers.video.configured ? 'LiveKit SFU active' : 'WebSocket signaling active'}`
+                : overviewLoading
+                  ? 'Loading gateway status…'
+                  : 'Gateway status unavailable until overview loads'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2 lg:hidden">
@@ -664,7 +714,50 @@ export function HeadAdminDashboardPage() {
 
         <main className="flex-1 p-6 space-y-6 overflow-y-auto">
           {error && <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-xs text-red-200">{error}</div>}
+          {overviewError && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-xs text-red-200">
+              <span>{overviewError}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadAll()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-600/80 px-3 py-1.5 font-semibold text-white hover:bg-red-500"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/admin/login')}
+                  className="rounded-lg border border-red-400/50 px-3 py-1.5 font-semibold text-red-100 hover:bg-red-900/50"
+                >
+                  Sign In Again
+                </button>
+              </div>
+            </div>
+          )}
           {notice && <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-3 text-xs text-emerald-200">{notice}</div>}
+
+          {tab === 'OVERVIEW' && !kpis && (
+            <div className="rounded-2xl border border-slate-800 bg-[#111827] p-10 text-center text-sm text-slate-300">
+              {overviewLoading ? (
+                <div className="flex flex-col items-center gap-3">
+                  <Loader2 className="h-6 w-6 animate-spin text-violet-400" />
+                  <span>Loading global marketplace metrics...</span>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-slate-300">{overviewError || 'Dashboard metrics have not loaded yet.'}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadAll()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Load Dashboard
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {tab === 'OVERVIEW' && kpis && (
             <div className="space-y-6">
