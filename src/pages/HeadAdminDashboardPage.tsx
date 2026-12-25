@@ -110,6 +110,13 @@ export function HeadAdminDashboardPage() {
     payments: Array<{ id: string; paymentRef: string; purpose: string; provider: string; amount: string; status: string; customerMarketId: string | null; payerName: string | null; payerEmail: string | null; rawStatusNote: string | null; createdAt: string }>;
   }>({ customerBalances: [], ledgerEntries: [], traderSettlements: [], payments: [] });
   const [subscriptionData, setSubscriptionData] = useState<{
+    billingConfig?: {
+      traderBillingMode: 'DAILY' | 'WEEKLY';
+      traderDailyRate: string;
+      traderWeeklyRate: string;
+      dailyStreamingHours: number;
+      currencySymbol: string;
+    };
     subscriptions: Array<{
       id: string;
       paymentRef: string;
@@ -126,6 +133,7 @@ export function HeadAdminDashboardPage() {
     }>;
     traders: TraderRecord[];
   }>({ subscriptions: [], traders: [] });
+  const [billingPlanBusy, setBillingPlanBusy] = useState(false);
   const [sponsorAds, setSponsorAds] = useState<SponsorAdRecord[]>([]);
   const [adSponsorName, setAdSponsorName] = useState('');
   const [adTitle, setAdTitle] = useState('');
@@ -533,6 +541,38 @@ export function HeadAdminDashboardPage() {
     await loadTab('SPONSORS');
   };
 
+  const saveBillingPlan = async (overrideMode?: 'DAILY' | 'WEEKLY') => {
+    setError('');
+    setNotice('');
+    setBillingPlanBusy(true);
+    const nextMode = overrideMode ?? (settingsDraft.traderBillingMode === 'WEEKLY' ? 'WEEKLY' : 'DAILY');
+    try {
+      const r = await apiFetch('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          traderBillingMode: nextMode,
+          traderDailyRate: Number(settingsDraft.traderDailyRate ?? subscriptionData.billingConfig?.traderDailyRate ?? 5),
+          traderWeeklyRate: Number(settingsDraft.traderWeeklyRate ?? subscriptionData.billingConfig?.traderWeeklyRate ?? 25),
+        }),
+      });
+      if (!r.ok) {
+        const j = (await r.json().catch(() => ({}))) as { error?: string };
+        setError(j.error || 'Could not update trader subscription billing plan.');
+        return;
+      }
+      setSettingsDraft((prev) => ({ ...prev, traderBillingMode: nextMode }));
+      setNotice(
+        nextMode === 'WEEKLY'
+          ? 'Trader subscription switched to Weekly Subscription.'
+          : 'Trader subscription switched to Daily Pay-As-You-Go.',
+      );
+      await refreshSettings();
+      await Promise.all([loadAll(), loadTab('SUBSCRIPTIONS')]);
+    } finally {
+      setBillingPlanBusy(false);
+    }
+  };
+
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = await apiFetch('/api/admin/settings', {
@@ -543,6 +583,8 @@ export function HeadAdminDashboardPage() {
         customerActivationFee: Number(settingsDraft.customerActivationFee),
         traderSubscriptionFee: Number(settingsDraft.traderSubscriptionFee),
         traderDailyRate: Number(settingsDraft.traderDailyRate ?? 5),
+        traderBillingMode: settingsDraft.traderBillingMode === 'WEEKLY' ? 'WEEKLY' : 'DAILY',
+        traderWeeklyRate: Number(settingsDraft.traderWeeklyRate ?? 25),
         dailyStreamingHours: Number(settingsDraft.dailyStreamingHours ?? 4),
         traderTrialDays: Number(settingsDraft.traderTrialDays),
         billingDayOfMonth: Number(settingsDraft.billingDayOfMonth ?? 29),
@@ -1242,9 +1284,9 @@ export function HeadAdminDashboardPage() {
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-white">Trader Daily Pay-As-You-Go Passes &amp; Cash Approvals</h2>
+                  <h2 className="font-display text-lg font-bold text-white">Trader Subscriptions &amp; Cash Approvals</h2>
                   <p className="text-xs text-slate-400">
-                    Approve cash receipts logged by Collection Centres to unlock trader accounts for the paid day(s) with the configured daily live streaming hour limit.
+                    Switch between Daily Pay-As-You-Go and Weekly Subscription billing, set rates, and approve cash receipts logged by Collection Centres.
                   </p>
                 </div>
                 <button
@@ -1253,6 +1295,75 @@ export function HeadAdminDashboardPage() {
                 >
                   Refresh
                 </button>
+              </div>
+
+              {/* Active Billing Mode Switcher (Daily <-> Weekly) */}
+              <div className="rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Trader Subscription Plan Mode</h3>
+                    <p className="text-xs text-slate-400">
+                      Currently active:{' '}
+                      <strong className="text-violet-300">
+                        {(settingsDraft.traderBillingMode ?? subscriptionData.billingConfig?.traderBillingMode ?? 'DAILY') === 'WEEKLY'
+                          ? `Weekly Subscription (${sym} ${Number(settingsDraft.traderWeeklyRate ?? subscriptionData.billingConfig?.traderWeeklyRate ?? 25).toFixed(2)}/week)`
+                          : `Daily Pay-As-You-Go (${sym} ${Number(settingsDraft.traderDailyRate ?? subscriptionData.billingConfig?.traderDailyRate ?? 5).toFixed(2)}/day)`}
+                      </strong>
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-1 text-xs">
+                    {(['DAILY', 'WEEKLY'] as const).map((mode) => {
+                      const active = (settingsDraft.traderBillingMode ?? subscriptionData.billingConfig?.traderBillingMode ?? 'DAILY') === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          disabled={billingPlanBusy}
+                          onClick={() => setSettingsDraft((prev) => ({ ...prev, traderBillingMode: mode }))}
+                          className={`rounded-lg px-3.5 py-1.5 font-semibold transition-colors ${
+                            active ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {mode === 'DAILY' ? 'Daily Pay-As-You-Go' : 'Weekly Subscription'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs items-end">
+                  <div>
+                    <label className="mb-1 block text-slate-400">Daily Rate ({sym} / day)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      step="0.01"
+                      value={settingsDraft.traderDailyRate ?? subscriptionData.billingConfig?.traderDailyRate ?? '5.00'}
+                      onChange={(e) => setSettingsDraft((prev) => ({ ...prev, traderDailyRate: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-slate-400">Weekly Rate ({sym} / week)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50000}
+                      step="0.01"
+                      value={settingsDraft.traderWeeklyRate ?? subscriptionData.billingConfig?.traderWeeklyRate ?? '25.00'}
+                      onChange={(e) => setSettingsDraft((prev) => ({ ...prev, traderWeeklyRate: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={billingPlanBusy}
+                    onClick={() => void saveBillingPlan()}
+                    className="rounded-lg bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-500 disabled:opacity-60"
+                  >
+                    {billingPlanBusy ? 'Saving...' : 'Save Plan & Rates'}
+                  </button>
+                </div>
               </div>
 
               {/* Pending & Recent Subscription Payments */}
@@ -1687,8 +1798,34 @@ export function HeadAdminDashboardPage() {
                   <label className="mb-1 block text-slate-400">One-Time Customer Activation Fee ({sym})</label>
                   <input type="number" step="0.01" value={settingsDraft.customerActivationFee ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, customerActivationFee: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" />
                 </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-slate-400">Trader Subscription Billing Cycle</label>
+                  <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-1">
+                    {(['DAILY', 'WEEKLY'] as const).map((mode) => {
+                      const active = (settingsDraft.traderBillingMode ?? 'DAILY') === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setSettingsDraft({ ...settingsDraft, traderBillingMode: mode })}
+                          className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors ${
+                            active ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {mode === 'DAILY' ? 'Daily Pay-As-You-Go' : 'Weekly Subscription'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Controls whether traders pay daily passes or weekly subscriptions via Paystack MoMo and Collection Points.
+                  </p>
+                </div>
                 <div>
-                  <label className="mb-1 block text-slate-400">Trader Daily Pay-As-You-Go Rate ({sym} / day)</label>
+                  <label className="mb-1 block text-slate-400">
+                    Trader Daily Pay-As-You-Go Rate ({sym} / day)
+                    {(settingsDraft.traderBillingMode ?? 'DAILY') === 'DAILY' ? ' · Active' : ''}
+                  </label>
                   <input
                     type="number"
                     min={0}
@@ -1698,7 +1835,23 @@ export function HeadAdminDashboardPage() {
                     onChange={(e) => setSettingsDraft({ ...settingsDraft, traderDailyRate: e.target.value })}
                     className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
                   />
-                  <p className="mt-1 text-[11px] text-slate-400">Suggested daily rate paid only on days traders sell.</p>
+                  <p className="mt-1 text-[11px] text-slate-400">Used when billing cycle is set to Daily.</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-400">
+                    Trader Weekly Subscription Rate ({sym} / week)
+                    {settingsDraft.traderBillingMode === 'WEEKLY' ? ' · Active' : ''}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50000}
+                    step="0.01"
+                    value={settingsDraft.traderWeeklyRate ?? '25.00'}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, traderWeeklyRate: e.target.value })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">7-day subscription rate used when billing cycle is Weekly.</p>
                 </div>
                 <div>
                   <label className="mb-1 block text-slate-400">Daily Live Streaming Limit (Hours / day, 1–12)</label>

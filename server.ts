@@ -106,6 +106,8 @@ import {
   maybeSendMonthlyTraderReminder,
   activateTraderSubscriptionCycle,
   getEffectiveDailyRate,
+  getEffectiveBillingMode,
+  getEffectiveWeeklyRate,
   getEffectiveDailyStreamingHours,
   getTraderStreamingUsageToday,
   loadSponsorAds,
@@ -6857,24 +6859,33 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
   }
 });
 
-// Trader Daily Pay-As-You-Go Pass via Paystack Mobile Money / Card
+// Trader Daily Pay-As-You-Go / Weekly Subscription via Paystack Mobile Money / Card
 app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async (req: AuthRequest, res) => {
   try {
     const schema = z
       .object({
         channels: PAYSTACK_CHANNELS_SCHEMA,
-        days: z.number().int().min(1).max(30).default(1),
+        days: z.number().int().min(1).max(84).optional(),
+        weeks: z.number().int().min(1).max(12).optional(),
       })
       .optional();
     const body = schema.parse(req.body ?? {});
     const channels = normalizeChannels(body?.channels);
-    const days = body?.days ?? 1;
 
     const trader = req.actor!.traderProfile!;
     const settings = await getSettings();
+    const billingMode = getEffectiveBillingMode(settings);
+    const isWeekly = billingMode === 'WEEKLY';
     const dailyRate = getEffectiveDailyRate(settings);
+    const weeklyRate = getEffectiveWeeklyRate(settings);
     const dailyHours = getEffectiveDailyStreamingHours(settings);
-    const feeAmount = Math.round(dailyRate * days * 100) / 100;
+    const weeks = isWeekly
+      ? body?.weeks ?? (body?.days ? Math.max(1, Math.min(12, Math.round(body.days / 7))) : 1)
+      : 0;
+    const days = isWeekly ? weeks * 7 : Math.min(30, body?.days ?? 1);
+    const feeAmount = isWeekly
+      ? Math.round(weeklyRate * weeks * 100) / 100
+      : Math.round(dailyRate * days * 100) / 100;
     const paymentRef = await generateRef('TSB');
     const idempotencyKey = `tsb-${trader.id}-${Date.now()}`;
 
@@ -6890,11 +6901,17 @@ app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async 
         traderId: trader.id,
         traderMarketId: trader.marketId,
         businessName: trader.businessName,
+        billingMode,
+        ...(isWeekly ? { weeks, weeklyRate: weeklyRate.toFixed(2) } : {}),
         days,
         dailyRate: dailyRate.toFixed(2),
         dailyStreamingHours: dailyHours,
       },
     });
+
+    const notePrefix = isWeekly
+      ? `${weeks} week(s) (${days} days) weekly subscription @ ${settings.currencySymbol}${weeklyRate.toFixed(2)}/week (${dailyHours}h/day live limit).`
+      : `${days} day(s) daily pay-as-you-go pass @ ${settings.currencySymbol}${dailyRate.toFixed(2)}/day (${dailyHours}h/day live limit).`;
 
     const [payment] = await db
       .insert(payments)
@@ -6907,7 +6924,7 @@ app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async 
         amount: feeAmount.toFixed(2),
         currencyCode: settings.currencyCode,
         status: initResult.status,
-        rawStatusNote: `${days} day(s) daily pay-as-you-go pass @ ${settings.currencySymbol}${dailyRate.toFixed(2)}/day (${dailyHours}h/day live limit). ${initResult.note || ''}`.trim(),
+        rawStatusNote: `${notePrefix} ${initResult.note || ''}`.trim(),
       })
       .returning();
 
@@ -6915,11 +6932,13 @@ app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async 
       actorUserId: req.actor!.userId,
       actorEmail: req.actor!.email,
       actorRole: 'TRADER',
-      action: 'TRADER_DAILY_PASS_PAYSTACK_INITIATED',
+      action: isWeekly ? 'TRADER_WEEKLY_SUB_PAYSTACK_INITIATED' : 'TRADER_DAILY_PASS_PAYSTACK_INITIATED',
       entityType: 'payments',
       entityId: paymentRef,
       newValue: {
         traderMarketId: trader.marketId,
+        billingMode,
+        ...(isWeekly ? { weeks, weeklyRate: weeklyRate.toFixed(2) } : {}),
         days,
         dailyRate: dailyRate.toFixed(2),
         dailyStreamingHours: dailyHours,
@@ -6932,8 +6951,11 @@ app.post('/api/trader/subscription/pay-paystack', requireRoles('TRADER'), async 
     res.status(201).json({
       payment,
       paymentInit: initResult,
+      billingMode,
       dailyRate: dailyRate.toFixed(2),
+      weeklyRate: weeklyRate.toFixed(2),
       dailyStreamingHours: dailyHours,
+      weeks: isWeekly ? weeks : undefined,
       days,
       monthlyFee: feeAmount.toFixed(2),
       currencySymbol: settings.currencySymbol,
@@ -9590,6 +9612,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       customerActivationFee: z.number().min(0).optional(),
       traderSubscriptionFee: z.number().min(0).optional(),
       traderDailyRate: z.number().min(0).max(10000).optional(),
+      traderBillingMode: z.enum(['DAILY', 'WEEKLY']).optional(),
+      traderWeeklyRate: z.number().min(0).max(50000).optional(),
       dailyStreamingHours: z.number().int().min(1).max(24).optional(),
       traderTrialDays: z.number().int().min(0).max(90).optional(),
       traderOrderFee: z.number().min(0).optional(),
@@ -9630,6 +9654,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         ...(body.customerActivationFee !== undefined ? { customerActivationFee: body.customerActivationFee.toFixed(2) } : {}),
         ...(body.traderSubscriptionFee !== undefined ? { traderSubscriptionFee: body.traderSubscriptionFee.toFixed(2) } : {}),
         ...(body.traderDailyRate !== undefined ? { traderDailyRate: body.traderDailyRate.toFixed(2) } : {}),
+        ...(body.traderBillingMode !== undefined ? { traderBillingMode: body.traderBillingMode } : {}),
+        ...(body.traderWeeklyRate !== undefined ? { traderWeeklyRate: body.traderWeeklyRate.toFixed(2) } : {}),
         ...(body.dailyStreamingHours !== undefined ? { dailyStreamingHours: body.dailyStreamingHours } : {}),
         ...(body.traderTrialDays !== undefined ? { traderTrialDays: body.traderTrialDays } : {}),
         ...(body.traderOrderFee !== undefined ? { traderOrderFee: body.traderOrderFee.toFixed(2) } : {}),
@@ -9674,6 +9700,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         brandName: current.brandName,
         traderSubscriptionFee: current.traderSubscriptionFee,
         traderDailyRate: current.traderDailyRate,
+        traderBillingMode: current.traderBillingMode,
+        traderWeeklyRate: current.traderWeeklyRate,
         dailyStreamingHours: current.dailyStreamingHours,
         traderOrderFee: current.traderOrderFee,
         khayaAssistanceFee: current.khayaAssistanceFee,
@@ -9723,7 +9751,8 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
   try {
     const schema = z.object({
       traderMarketId: z.string().min(4),
-      days: z.number().int().min(1).max(30).default(1),
+      days: z.number().int().min(1).max(84).optional(),
+      weeks: z.number().int().min(1).max(12).optional(),
       amount: z.number().finite().positive().max(50000),
       receiptRef: z.string().min(2).max(80),
       notes: z.string().max(300).optional(),
@@ -9734,12 +9763,23 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
       ? await db.select().from(collectionCentres).where(eq(collectionCentres.id, admin.assignedFacilityId)).limit(1)
       : [];
     const settings = await getSettings();
+    const billingMode = getEffectiveBillingMode(settings);
+    const isWeekly = billingMode === 'WEEKLY';
     const dailyRate = getEffectiveDailyRate(settings);
+    const weeklyRate = getEffectiveWeeklyRate(settings);
     const dailyHours = getEffectiveDailyStreamingHours(settings);
-    const expectedFee = Math.round(dailyRate * body.days * 100) / 100;
+    const weeks = isWeekly
+      ? body.weeks ?? (body.days ? Math.max(1, Math.min(12, Math.round(body.days / 7))) : 1)
+      : 0;
+    const days = isWeekly ? weeks * 7 : Math.min(30, body.days ?? 1);
+    const expectedFee = isWeekly
+      ? Math.round(weeklyRate * weeks * 100) / 100
+      : Math.round(dailyRate * days * 100) / 100;
     if (Math.round(body.amount * 100) < Math.round(expectedFee * 100)) {
       res.status(400).json({
-        error: `Cash amount must cover ${body.days} day${body.days === 1 ? '' : 's'} at ${settings.currencySymbol} ${dailyRate.toFixed(2)}/day (${settings.currencySymbol} ${expectedFee.toFixed(2)} total).`,
+        error: isWeekly
+          ? `Cash amount must cover ${weeks} week${weeks === 1 ? '' : 's'} at ${settings.currencySymbol} ${weeklyRate.toFixed(2)}/week (${settings.currencySymbol} ${expectedFee.toFixed(2)} total).`
+          : `Cash amount must cover ${days} day${days === 1 ? '' : 's'} at ${settings.currencySymbol} ${dailyRate.toFixed(2)}/day (${settings.currencySymbol} ${expectedFee.toFixed(2)} total).`,
       });
       return;
     }
@@ -9755,6 +9795,9 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
     }
 
     const paymentRef = await generateRef('TSC');
+    const periodLabel = isWeekly
+      ? `${weeks} week(s) (${days} days) weekly subscription`
+      : `${days} day(s) daily pay-as-you-go pass`;
     const [payment] = await db
       .insert(payments)
       .values({
@@ -9767,7 +9810,7 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
         amount: body.amount.toFixed(2),
         currencyCode: settings.currencyCode,
         status: 'AWAITING_HEAD_ADMIN_APPROVAL',
-        rawStatusNote: `${body.days} day(s) daily pay-as-you-go pass (${dailyHours}h/day live limit) cash confirmed at ${facility?.collectionCode ?? 'Collection Centre'} (Receipt: ${body.receiptRef.trim()}). ${body.notes?.trim() ?? ''}`.trim(),
+        rawStatusNote: `${periodLabel} (${dailyHours}h/day live limit) cash confirmed at ${facility?.collectionCode ?? 'Collection Centre'} (Receipt: ${body.receiptRef.trim()}). ${body.notes?.trim() ?? ''}`.trim(),
       })
       .returning();
 
@@ -9778,9 +9821,9 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
 
     await db.insert(notifications).values({
       userId: trader.userId,
-      title: 'Daily Pass Cash Logged',
-      message: `Collection Point confirmed ${settings.currencySymbol}${body.amount.toFixed(2)} for ${body.days} day${body.days === 1 ? '' : 's'} (Receipt: ${body.receiptRef.trim()}). Awaiting final Head Admin approval to unlock your account.`,
-      linkPath: '/trader',
+      title: isWeekly ? 'Weekly Subscription Cash Logged' : 'Daily Pass Cash Logged',
+      message: `Collection Point confirmed ${settings.currencySymbol}${body.amount.toFixed(2)} for ${periodLabel} (Receipt: ${body.receiptRef.trim()}). Awaiting final Head Admin approval to unlock your account.`,
+      linkPath: '/trader?tab=subscription',
     });
 
     await logAuditEvent({
@@ -9788,23 +9831,25 @@ app.post('/api/ops/collection/confirm-trader-subscription', requireRoles('COLLEC
       actorEmail: req.actor!.email,
       actorRole: 'COLLECTION_POINT_ADMIN',
       facilityCode: facility?.collectionCode ?? null,
-      action: 'TRADER_DAILY_PASS_CASH_CONFIRMED',
+      action: isWeekly ? 'TRADER_WEEKLY_SUB_CASH_CONFIRMED' : 'TRADER_DAILY_PASS_CASH_CONFIRMED',
       entityType: 'payments',
       entityId: paymentRef,
       newValue: {
         traderMarketId: trader.marketId,
         businessName: trader.businessName,
-        days: body.days,
+        billingMode,
+        ...(isWeekly ? { weeks, weeklyRate: weeklyRate.toFixed(2) } : {}),
+        days,
         dailyRate: dailyRate.toFixed(2),
         amount: body.amount.toFixed(2),
         receiptRef: body.receiptRef.trim(),
       },
-      reason: body.notes?.trim() || 'Collection point daily pass cash confirmation awaiting Head Admin approval',
+      reason: body.notes?.trim() || `Collection point ${isWeekly ? 'weekly subscription' : 'daily pass'} cash confirmation awaiting Head Admin approval`,
     });
 
     res.status(201).json({ payment });
   } catch (err) {
-    handleRouteError(res, err, 'Failed to confirm trader daily pass cash payment.');
+    handleRouteError(res, err, 'Failed to confirm trader subscription cash payment.');
   }
 });
 
@@ -9821,6 +9866,13 @@ app.get('/api/admin/trader-subscriptions', requireRoles('MAIN_HEAD_ADMIN'), asyn
     const userById = new Map(allUsers.map((u) => [u.id, u]));
 
     res.json({
+      billingConfig: {
+        traderBillingMode: getEffectiveBillingMode(settings),
+        traderDailyRate: getEffectiveDailyRate(settings).toFixed(2),
+        traderWeeklyRate: getEffectiveWeeklyRate(settings).toFixed(2),
+        dailyStreamingHours: getEffectiveDailyStreamingHours(settings),
+        currencySymbol: settings.currencySymbol,
+      },
       subscriptions: subPayments.map((p) => {
         const t = traderByUser.get(p.userId);
         const u = userById.get(p.userId);

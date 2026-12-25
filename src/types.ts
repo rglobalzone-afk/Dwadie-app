@@ -7,6 +7,8 @@ export interface PlatformSettings {
   customerActivationFee: string;
   traderSubscriptionFee: string;
   traderDailyRate?: string;
+  traderBillingMode?: 'DAILY' | 'WEEKLY';
+  traderWeeklyRate?: string;
   dailyStreamingHours?: number;
   traderTrialDays: number;
   traderOrderFee: string;
@@ -193,6 +195,8 @@ export interface TraderSubscriptionState {
   inGracePeriod: boolean;
   monthlyFee: string;
   dailyRate?: string;
+  billingMode?: 'DAILY' | 'WEEKLY';
+  weeklyRate?: string;
   dailyStreamingHours?: number;
   streamingMinutesUsedToday?: number;
   streamingMinutesRemainingToday?: number;

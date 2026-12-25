@@ -69,7 +69,9 @@ export function AdminVoiceCostPanel() {
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [settingsForm, setSettingsForm] = useState({
     premiumLiveEnabled: true,
+    traderBillingMode: 'DAILY' as 'DAILY' | 'WEEKLY',
     traderDailyRate: '5.00',
+    traderWeeklyRate: '25.00',
     dailyStreamingHours: '4',
     premiumTraderDailyRate: '15.00',
     premiumStreamingHours: '6',
@@ -121,7 +123,9 @@ export function AdminVoiceCostPanel() {
         const s = sJson.settings || {};
         setSettingsForm({
           premiumLiveEnabled: Boolean(s.premiumLiveEnabled ?? true),
+          traderBillingMode: String(s.traderBillingMode ?? 'DAILY').toUpperCase() === 'WEEKLY' ? 'WEEKLY' : 'DAILY',
           traderDailyRate: String(s.traderDailyRate ?? '5.00'),
+          traderWeeklyRate: String(s.traderWeeklyRate ?? '25.00'),
           dailyStreamingHours: String(s.dailyStreamingHours ?? '4'),
           premiumTraderDailyRate: String(s.premiumTraderDailyRate ?? '15.00'),
           premiumStreamingHours: String(s.premiumStreamingHours ?? '6'),
@@ -157,7 +161,9 @@ export function AdminVoiceCostPanel() {
         method: 'PUT',
         body: JSON.stringify({
           premiumLiveEnabled: settingsForm.premiumLiveEnabled,
+          traderBillingMode: settingsForm.traderBillingMode,
           traderDailyRate: Number(settingsForm.traderDailyRate),
+          traderWeeklyRate: Number(settingsForm.traderWeeklyRate),
           dailyStreamingHours: Number(settingsForm.dailyStreamingHours),
           premiumTraderDailyRate: Number(settingsForm.premiumTraderDailyRate),
           premiumStreamingHours: Number(settingsForm.premiumStreamingHours),
@@ -681,19 +687,41 @@ export function AdminVoiceCostPanel() {
           </label>
         </div>
 
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-900">
-          Preview: <strong>Standard</strong> = {currencySymbol} {Number(settingsForm.traderDailyRate || 0).toFixed(2)}/day for{' '}
-          <strong>{settingsForm.dailyStreamingHours || 4} hrs/day</strong>
-          {' · '}
-          <strong>Premium</strong> = {currencySymbol} {Number(settingsForm.premiumTraderDailyRate || 0).toFixed(2)}{' '}
-          {Number(settingsForm.premiumSubscriptionDays || 30) === 1
-            ? `for ${settingsForm.premiumStreamingHours || 6} hrs streaming (1 day pass)`
-            : `for ${settingsForm.premiumSubscriptionDays || 30} days (${settingsForm.premiumStreamingHours || 6} hrs/day)`}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-900">
+          <span>
+            Preview: <strong>Standard</strong> ={' '}
+            {settingsForm.traderBillingMode === 'WEEKLY'
+              ? `${currencySymbol} ${Number(settingsForm.traderWeeklyRate || 0).toFixed(2)}/week (Weekly Subscription)`
+              : `${currencySymbol} ${Number(settingsForm.traderDailyRate || 0).toFixed(2)}/day (Daily Pay-As-You-Go)`}{' '}
+            for <strong>{settingsForm.dailyStreamingHours || 4} hrs/day</strong>
+            {' · '}
+            <strong>Premium</strong> = {currencySymbol} {Number(settingsForm.premiumTraderDailyRate || 0).toFixed(2)}{' '}
+            {Number(settingsForm.premiumSubscriptionDays || 30) === 1
+              ? `for ${settingsForm.premiumStreamingHours || 6} hrs streaming (1 day pass)`
+              : `for ${settingsForm.premiumSubscriptionDays || 30} days (${settingsForm.premiumStreamingHours || 6} hrs/day)`}
+          </span>
+          <label className="inline-flex items-center gap-1.5 font-bold">
+            <span>Billing:</span>
+            <select
+              value={settingsForm.traderBillingMode}
+              onChange={(e) =>
+                setSettingsForm((s) => ({
+                  ...s,
+                  traderBillingMode: e.target.value === 'WEEKLY' ? 'WEEKLY' : 'DAILY',
+                }))
+              }
+              className="rounded-md border border-emerald-300 bg-white px-2 py-0.5 text-[11px] text-slate-900"
+            >
+              <option value="DAILY">Daily</option>
+              <option value="WEEKLY">Weekly</option>
+            </select>
+          </label>
+        </div>
 
         <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-4">
           {[
             ['traderDailyRate', `Standard Rate (${currencySymbol}/day)`],
+            ['traderWeeklyRate', `Weekly Rate (${currencySymbol}/week)`],
             ['dailyStreamingHours', 'Standard Hrs / Day (1-24)'],
             ['premiumTraderDailyRate', `Premium Price (${currencySymbol})`],
             ['premiumStreamingHours', 'Premium Hrs / Day (1-24)'],

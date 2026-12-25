@@ -8,6 +8,8 @@ const REQUIRED_COLUMNS: Array<{ table: string; column: string; ddl: string }> = 
 
   // platform_settings (daily pay-as-you-go, fees, streaming, voice & Premium Live rates)
   { table: 'platform_settings', column: 'trader_daily_rate', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS trader_daily_rate numeric(10, 2) NOT NULL DEFAULT '5.00'` },
+  { table: 'platform_settings', column: 'trader_billing_mode', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS trader_billing_mode text NOT NULL DEFAULT 'DAILY'` },
+  { table: 'platform_settings', column: 'trader_weekly_rate', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS trader_weekly_rate numeric(10, 2) NOT NULL DEFAULT '25.00'` },
   { table: 'platform_settings', column: 'daily_streaming_hours', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS daily_streaming_hours integer NOT NULL DEFAULT 4` },
   { table: 'platform_settings', column: 'khaya_assistance_fee', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS khaya_assistance_fee numeric(10, 2) NOT NULL DEFAULT '3.00'` },
   { table: 'platform_settings', column: 'products_handling_fee', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS products_handling_fee numeric(10, 2) NOT NULL DEFAULT '2.00'` },

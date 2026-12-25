@@ -22,6 +22,8 @@ export const platformSettings = pgTable('platform_settings', {
   customerActivationFee: numeric('customer_activation_fee', { precision: 10, scale: 2 }).notNull().default('5.00'),
   traderSubscriptionFee: numeric('trader_subscription_fee', { precision: 10, scale: 2 }).notNull().default('50.00'),
   traderDailyRate: numeric('trader_daily_rate', { precision: 10, scale: 2 }).notNull().default('5.00'),
+  traderBillingMode: text('trader_billing_mode').notNull().default('DAILY'), // DAILY | WEEKLY
+  traderWeeklyRate: numeric('trader_weekly_rate', { precision: 10, scale: 2 }).notNull().default('25.00'),
   dailyStreamingHours: integer('daily_streaming_hours').notNull().default(4),
   traderTrialDays: integer('trader_trial_days').notNull().default(7),
   traderOrderFee: numeric('trader_order_fee', { precision: 10, scale: 2 }).notNull().default('3.00'),
