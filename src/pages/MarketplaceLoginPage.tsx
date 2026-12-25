@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, Lock, Mail, Phone, ShoppingBag, Store, Truck, User } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, HelpCircle, KeyRound, Lock, Mail, Phone, ShoppingBag, Store, Truck, User } from 'lucide-react';
 import { saveSessionToken, signInWithGoogle } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -8,7 +8,7 @@ import { DwadieGhanaLogo } from '../components/DwadieGhanaBrand.tsx';
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import type { CategoryRecord } from '../types.ts';
 
-type Mode = 'LOGIN' | 'REGISTER_CUSTOMER' | 'REGISTER_TRADER';
+type Mode = 'LOGIN' | 'REGISTER_CUSTOMER' | 'REGISTER_TRADER' | 'FORGOT_PASSWORD';
 
 function readModeFromQuery(): Mode {
   if (typeof window === 'undefined') return 'LOGIN';
@@ -70,6 +70,18 @@ export function MarketplaceLoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  // Forgot password state
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [resetContactNote, setResetContactNote] = useState('');
+  const [resetMessage, setResetMessage] = useState('');
+  const [otpConfigured, setOtpConfigured] = useState<boolean | null>(null);
+  const [helpSent, setHelpSent] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
+  const [sendingReset, setSendingReset] = useState(false);
+  const [requestingHelp, setRequestingHelp] = useState(false);
+
   useEffect(() => {
     let active = true;
     const loadCategories = async (attempt = 0) => {
@@ -102,8 +114,149 @@ export function MarketplaceLoginPage() {
     };
   }, []);
 
+  const readJsonSafe = async <T,>(res: Response): Promise<T | null> => {
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) return null;
+    try {
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    }
+  };
+
+  const openForgotPassword = () => {
+    setMode('FORGOT_PASSWORD');
+    setError('');
+    setResetMessage('');
+    setResetCode('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setResetContactNote('');
+    setOtpConfigured(null);
+    setHelpSent(false);
+    setResetDone(false);
+  };
+
+  const handleSendResetCode = async () => {
+    const id = identifier.trim();
+    if (id.length < 3) {
+      setError('Enter your registered email address, WhatsApp number, or Market ID first.');
+      return;
+    }
+    setError('');
+    setResetMessage('');
+    setSendingReset(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ identifier: id }),
+      });
+      const data = await readJsonSafe<{ error?: string; message?: string; otpConfigured?: boolean }>(res);
+      if (!res.ok) {
+        setError(data?.error || `Could not send reset code (HTTP ${res.status}).`);
+        return;
+      }
+      setOtpConfigured(typeof data?.otpConfigured === 'boolean' ? data.otpConfigured : null);
+      setResetMessage(
+        data?.message ||
+          'If your account matches, a 6-digit reset code has been sent to your WhatsApp number.',
+      );
+    } catch {
+      setError('Network error. Please check your connection and try again.');
+    } finally {
+      setSendingReset(false);
+    }
+  };
+
+  const handleRequestResetHelp = async () => {
+    const id = identifier.trim();
+    if (id.length < 3) {
+      setError('Enter your registered email address, WhatsApp number, or Market ID first.');
+      return;
+    }
+    setError('');
+    setResetMessage('');
+    setRequestingHelp(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password/request-help', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          identifier: id,
+          contactNote: resetContactNote.trim() || undefined,
+        }),
+      });
+      const data = await readJsonSafe<{ error?: string; message?: string }>(res);
+      if (!res.ok) {
+        setError(data?.error || `Could not submit reset request (HTTP ${res.status}).`);
+        return;
+      }
+      setHelpSent(true);
+      setResetMessage(
+        data?.message ||
+          'If your account exists, Dwadie Head Admin has been notified to issue you a 6-digit reset code.',
+      );
+    } catch {
+      setError('Network error. Please check your connection and try again.');
+    } finally {
+      setRequestingHelp(false);
+    }
+  };
+
+  const handleVerifyPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = identifier.trim();
+    const code = resetCode.trim();
+    if (id.length < 3) {
+      setError('Enter your registered email address, WhatsApp number, or Market ID.');
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      setError('Enter the 6-digit reset code.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError('New password and confirmation do not match.');
+      return;
+    }
+    setError('');
+    setResetMessage('');
+    setBusy(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ identifier: id, code, newPassword }),
+      });
+      const data = await readJsonSafe<{ error?: string; message?: string }>(res);
+      if (!res.ok) {
+        setError(data?.error || `Could not reset password (HTTP ${res.status}).`);
+        return;
+      }
+      setResetDone(true);
+      setPassword('');
+      setResetCode('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setResetMessage(data?.message || 'Your password has been updated. You can sign in now.');
+    } catch {
+      setError('Network error. Please check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mode === 'FORGOT_PASSWORD') return;
     setError('');
     setBusy(true);
     try {
@@ -113,7 +266,7 @@ export function MarketplaceLoginPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ identifier, password }),
+          body: JSON.stringify({ identifier: identifier.trim(), password }),
         });
       } else if (mode === 'REGISTER_CUSTOMER') {
         if (!areaId) {
@@ -126,13 +279,13 @@ export function MarketplaceLoginPage() {
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify({
-            fullName,
-            email,
-            phone,
+            fullName: fullName.trim(),
+            email: email.trim(),
+            phone: phone.trim(),
             password,
             areaId,
-            streetAddress,
-            referralCode,
+            streetAddress: streetAddress.trim(),
+            referralCode: referralCode.trim(),
             avatarUrl: avatarDataUrl || undefined,
           }),
         });
@@ -152,11 +305,11 @@ export function MarketplaceLoginPage() {
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify({
-            fullName,
-            email,
-            phone,
+            fullName: fullName.trim(),
+            email: email.trim(),
+            phone: phone.trim(),
             password,
-            businessName,
+            businessName: businessName.trim(),
             marketLocation: marketLocation.trim(),
             marketCorner: marketCorner.trim(),
             businessAddress: stallLandmark.trim()
@@ -165,23 +318,29 @@ export function MarketplaceLoginPage() {
             description: shopDescription.trim() || undefined,
             categoryId: categoryId || undefined,
             areaId,
-            referralCode,
+            referralCode: referralCode.trim(),
             avatarUrl: avatarDataUrl || undefined,
           }),
         });
       }
 
-      const data = (await res.json()) as {
+      const data = await readJsonSafe<{
         error?: string;
         sessionToken?: string;
         user?: { role: string };
-      };
+      }>(res);
       if (!res.ok) {
-        if (res.status === 409 && mode !== 'LOGIN') {
+        if (!data) {
+          setError(`Server returned an unexpected response (HTTP ${res.status}). Please refresh and try again.`);
+        } else if (res.status === 409 && mode !== 'LOGIN') {
           setError(`${data.error || 'An account with these details already exists.'} Switch to Sign In to access your account.`);
         } else {
-          setError(data.error || 'Request failed.');
+          setError(data.error || `Request failed (HTTP ${res.status}).`);
         }
+        return;
+      }
+      if (!data) {
+        setError('Server returned an unexpected empty response. Please try again.');
         return;
       }
       if (data.sessionToken) {
@@ -195,8 +354,12 @@ export function MarketplaceLoginPage() {
       } else {
         navigate('/', true);
       }
-    } catch {
-      setError('Network error. Please try again.');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message && !/failed to fetch/i.test(err.message)
+          ? err.message
+          : 'Network error. Please check your connection and try again.',
+      );
     } finally {
       setBusy(false);
     }
@@ -214,9 +377,13 @@ export function MarketplaceLoginPage() {
         credentials: 'include',
         body: JSON.stringify({ idToken, portal: 'MARKETPLACE', areaId: areaId || undefined }),
       });
-      const data = (await res.json()) as { error?: string; sessionToken?: string; user?: { role: string } };
+      const data = await readJsonSafe<{ error?: string; sessionToken?: string; user?: { role: string } }>(res);
       if (!res.ok) {
-        setError(data.error || 'Google sign-in failed.');
+        setError(data?.error || `Google sign-in failed (HTTP ${res.status}).`);
+        return;
+      }
+      if (!data) {
+        setError('Google sign-in received an unexpected response. Please try again.');
         return;
       }
       if (data.sessionToken) {
@@ -225,7 +392,16 @@ export function MarketplaceLoginPage() {
       await refreshAuth();
       navigate(data.user?.role === 'TRADER' ? '/trader' : '/', true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-blocked') {
+        setError('Google sign-in popup was blocked by your browser. Allow popups or sign in with your email/WhatsApp and password.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setError('Google sign-in window was closed before completing.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError('This domain is not yet authorized for Google Sign-In. Please sign in with your email or WhatsApp number and password.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      }
     } finally {
       setBusy(false);
     }
@@ -248,49 +424,61 @@ export function MarketplaceLoginPage() {
           <div className="flex flex-col items-center text-center mb-6">
             <DwadieGhanaLogo dark={false} />
             <div className="mt-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#07193f] text-[#f5c418]">
-              {mode === 'REGISTER_TRADER' ? <Store className="h-6 w-6" /> : <ShoppingBag className="h-6 w-6" />}
+              {mode === 'REGISTER_TRADER' ? (
+                <Store className="h-6 w-6" />
+              ) : mode === 'FORGOT_PASSWORD' ? (
+                <KeyRound className="h-6 w-6" />
+              ) : (
+                <ShoppingBag className="h-6 w-6" />
+              )}
             </div>
             <h1 className="mt-3 font-display text-2xl font-extrabold text-[#07193f]">
               {mode === 'LOGIN'
                 ? 'Welcome Back'
-                : mode === 'REGISTER_CUSTOMER'
-                  ? 'Join as a Customer'
-                  : 'Apply as a Trader'}
+                : mode === 'FORGOT_PASSWORD'
+                  ? 'Reset Your Password'
+                  : mode === 'REGISTER_CUSTOMER'
+                    ? 'Join as a Customer'
+                    : 'Apply as a Trader'}
             </h1>
             <p className="mt-1 text-sm text-slate-500">
               {mode === 'LOGIN'
                 ? 'Sign in to shop live markets or manage your store'
-                : mode === 'REGISTER_CUSTOMER'
-                  ? 'Create a customer account and receive a permanent Market ID'
-                  : 'Apply as a verified trader (reviewed before selling privileges unlock)'}
+                : mode === 'FORGOT_PASSWORD'
+                  ? 'Reset your customer or trader password with a 6-digit code'
+                  : mode === 'REGISTER_CUSTOMER'
+                    ? 'Create a customer account and receive a permanent Market ID'
+                    : 'Apply as a verified trader (reviewed before selling privileges unlock)'}
             </p>
           </div>
 
-          <div className="mb-6 grid grid-cols-3 gap-1 rounded-xl bg-[#eef3fb] p-1">
-            <button
-              type="button"
-              onClick={() => { setMode('LOGIN'); setError(''); }}
-              className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'LOGIN' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => { setMode('REGISTER_CUSTOMER'); setError(''); }}
-              className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'REGISTER_CUSTOMER' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
-            >
-              New Customer
-            </button>
-            <button
-              type="button"
-              onClick={() => { setMode('REGISTER_TRADER'); setError(''); }}
-              className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'REGISTER_TRADER' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
-            >
-              Sell as Trader
-            </button>
-          </div>
+          {mode !== 'FORGOT_PASSWORD' && (
+            <div className="mb-6 grid grid-cols-3 gap-1 rounded-xl bg-[#eef3fb] p-1">
+              <button
+                type="button"
+                onClick={() => { setMode('LOGIN'); setError(''); }}
+                className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'LOGIN' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode('REGISTER_CUSTOMER'); setError(''); }}
+                className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'REGISTER_CUSTOMER' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
+              >
+                New Customer
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode('REGISTER_TRADER'); setError(''); }}
+                className={`rounded-lg py-2 text-xs font-semibold transition-colors ${mode === 'REGISTER_TRADER' ? 'bg-[#07193f] text-white shadow-sm' : 'text-slate-600 hover:text-[#07193f]'}`}
+              >
+                Sell as Trader
+              </button>
+            </div>
+          )}
 
-          {reason === 'join-live' && (
+          {reason === 'join-live' && mode !== 'FORGOT_PASSWORD' && (
             <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950">
               <strong className="font-bold">2 quick steps to join the live conversation:</strong>{' '}
               (1) Register below as a <strong>Customer</strong> or choose <strong>Sell as Trader</strong>, then (2) complete{' '}
@@ -303,6 +491,174 @@ export function MarketplaceLoginPage() {
               {error}
             </div>
           )}
+
+          {mode === 'FORGOT_PASSWORD' ? (
+            <div className="space-y-5">
+              {resetMessage && (
+                <div className={`rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed flex items-start gap-2 ${
+                  resetDone
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : otpConfigured === false
+                      ? 'border-amber-200 bg-amber-50 text-amber-950'
+                      : 'border-sky-200 bg-sky-50 text-sky-900'
+                }`}>
+                  {resetDone && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />}
+                  <span>{resetMessage}</span>
+                </div>
+              )}
+
+              {resetDone ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('LOGIN');
+                    setError('');
+                    setResetMessage('');
+                    setResetDone(false);
+                  }}
+                  className="w-full rounded-xl bg-[#f5c418] px-4 py-3 text-sm font-extrabold text-[#07193f] hover:bg-amber-300 transition-colors"
+                >
+                  Back to Sign In
+                </button>
+              ) : (
+                <>
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        Email, WhatsApp Number, or Market ID
+                      </label>
+                      <div className="relative">
+                        <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                        <input
+                          type="text"
+                          value={identifier}
+                          onChange={(e) => setIdentifier(e.target.value)}
+                          placeholder="you@example.com, +233 24 000 0000, or Market ID"
+                          className="w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3 py-2.5 text-sm focus:border-violet-600 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSendResetCode}
+                      disabled={sendingReset || busy}
+                      className="w-full rounded-lg bg-[#07193f] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0e2a66] disabled:opacity-60 transition-colors"
+                    >
+                      {sendingReset ? 'Sending code...' : 'Send Reset Code via WhatsApp'}
+                    </button>
+
+                    <div className="border-t border-slate-200 pt-3">
+                      <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                        <HelpCircle className="h-3.5 w-3.5 text-slate-400" />
+                        {otpConfigured === false
+                          ? 'WhatsApp reset is unavailable — ask Dwadie Head Admin for a reset code:'
+                          : 'No WhatsApp access? Ask Dwadie Head Admin for a reset code:'}
+                      </p>
+                      <input
+                        type="text"
+                        value={resetContactNote}
+                        onChange={(e) => setResetContactNote(e.target.value)}
+                        placeholder="Optional callback phone or note for Head Admin"
+                        className="mb-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-violet-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleRequestResetHelp}
+                        disabled={requestingHelp || busy}
+                        className={`w-full rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                          otpConfigured === false
+                            ? 'border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {requestingHelp
+                          ? 'Sending request...'
+                          : helpSent
+                            ? 'Request Sent Again to Head Admin'
+                            : 'Request Head Admin Reset Help'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleVerifyPasswordReset} className="space-y-3 border-t border-slate-200 pt-4">
+                    <p className="text-xs font-semibold text-[#07193f]">
+                      Already have a 6-digit reset code?
+                    </p>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">6-Digit Reset Code</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="123456"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-center font-mono text-base font-bold tracking-[0.3em] text-[#07193f] focus:border-violet-600 focus:outline-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">New Password</label>
+                        <div className="relative">
+                          <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                          <input
+                            type={showPw ? 'text' : 'password'}
+                            required
+                            minLength={6}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            placeholder="Min 6 characters"
+                            className="w-full rounded-lg border border-slate-200 pl-9 pr-9 py-2 text-sm focus:border-violet-600 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPw(!showPw)}
+                            className="absolute right-2.5 top-2.5 text-slate-400"
+                            aria-label="Toggle password visibility"
+                          >
+                            {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">Confirm Password</label>
+                        <input
+                          type={showPw ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          value={confirmNewPassword}
+                          onChange={(e) => setConfirmNewPassword(e.target.value)}
+                          placeholder="Re-enter password"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="w-full rounded-xl bg-[#f5c418] px-4 py-3 text-sm font-extrabold text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors"
+                    >
+                      {busy ? 'Updating password...' : 'Reset Password'}
+                    </button>
+                  </form>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('LOGIN');
+                      setError('');
+                      setResetMessage('');
+                    }}
+                    className="w-full text-center text-xs font-semibold text-slate-500 hover:text-[#07193f]"
+                  >
+                    Back to Sign In
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === 'LOGIN' ? (
               <div>
@@ -545,7 +901,18 @@ export function MarketplaceLoginPage() {
             )}
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Password</label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-700">Password</label>
+                {mode === 'LOGIN' && (
+                  <button
+                    type="button"
+                    onClick={openForgotPassword}
+                    className="text-xs font-semibold text-violet-700 hover:text-violet-900"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
               <div className="relative">
                 <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                 <input
@@ -581,6 +948,7 @@ export function MarketplaceLoginPage() {
                     : 'Submit Trader Application'}
             </button>
           </form>
+          )}
 
           {mode === 'LOGIN' && (
             <>

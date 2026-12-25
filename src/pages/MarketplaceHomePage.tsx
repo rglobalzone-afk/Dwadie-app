@@ -152,6 +152,9 @@ export function MarketplaceHomePage() {
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    let retryTimer: number | undefined;
+
     setLoadError(null);
     setLoading(true);
     const params = new URLSearchParams();
@@ -168,69 +171,75 @@ export function MarketplaceHomePage() {
     if (availableOnly) params.set('availableOnly', 'true');
     if (liveOnly) params.set('liveOnly', 'true');
 
-    fetch(`/api/marketplace/home?${params.toString()}`)
-      .then(async (r) => {
-        const payload = await r.json().catch(() => null);
+    const loadHome = async (attempt: number) => {
+      try {
+        const r = await fetch(`/api/marketplace/home?${params.toString()}`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        const payload = (await r.json().catch(() => null)) as (HomePayload & { error?: string }) | null;
         if (!r.ok || !payload || !Array.isArray(payload.products)) {
-          throw new Error('Could not load marketplace listings right now.');
+          throw new Error(payload?.error || 'Could not load marketplace listings right now. Please try again.');
         }
-        return payload as HomePayload;
-      })
-      .then((payload) => {
-        if (active) {
-          setData({
-            ...payload,
-            categories: Array.isArray(payload.categories) ? payload.categories : [],
-            traders: Array.isArray(payload.traders) ? payload.traders : [],
-            products: Array.isArray(payload.products) ? payload.products : [],
-            liveSessions: Array.isArray(payload.liveSessions) ? payload.liveSessions : [],
-            sponsorAds: Array.isArray(payload.sponsorAds) ? payload.sponsorAds : [],
-            recentActivity: Array.isArray(payload.recentActivity) ? payload.recentActivity : [],
+        if (!active) return;
+        setData({
+          ...payload,
+          categories: Array.isArray(payload.categories) ? payload.categories : [],
+          traders: Array.isArray(payload.traders) ? payload.traders : [],
+          products: Array.isArray(payload.products) ? payload.products : [],
+          liveSessions: Array.isArray(payload.liveSessions) ? payload.liveSessions : [],
+          sponsorAds: Array.isArray(payload.sponsorAds) ? payload.sponsorAds : [],
+          recentActivity: Array.isArray(payload.recentActivity) ? payload.recentActivity : [],
+        });
+        if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+          setFallbackCategories(payload.categories);
+          setCategoriesLoading(false);
+        }
+        setLoadError(null);
+        setLoading(false);
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        if (attempt < 2) {
+          retryTimer = window.setTimeout(() => {
+            if (active && !controller.signal.aborted) void loadHome(attempt + 1);
+          }, attempt === 0 ? 500 : 1200);
+          return;
+        }
+        const msg =
+          err instanceof Error && err.message && !/failed to fetch/i.test(err.message)
+            ? err.message
+            : 'Could not load marketplace listings right now. Please try again.';
+        setLoadError(msg);
+        setLoading(false);
+        // Only fall back to /api/categories if /api/marketplace/home failed and we have no categories yet
+        setCategoriesLoading(true);
+        const catParams = new URLSearchParams();
+        catParams.set('scope', shopLocation.scope);
+        if (shopLocation.scope === 'location') {
+          if (shopLocation.regionId) catParams.set('regionId', shopLocation.regionId);
+          if (shopLocation.cityId) catParams.set('cityId', shopLocation.cityId);
+        }
+        fetch(`/api/categories?${catParams.toString()}`, { signal: controller.signal, cache: 'no-store' })
+          .then(async (res) => (res.ok ? ((await res.json().catch(() => null)) as { categories?: CategoryRecord[] } | null) : null))
+          .then((catPayload) => {
+            if (active && Array.isArray(catPayload?.categories)) {
+              setFallbackCategories(catPayload.categories);
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (active) setCategoriesLoading(false);
           });
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setLoadError('Could not load marketplace listings right now. Please try again.');
-          setLoading(false);
-        }
-      });
+      }
+    };
+
+    void loadHome(0);
     return () => {
       active = false;
+      controller.abort();
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     };
   }, [shopLocation, selectedCategory, selectedSubcategory, search, listingType, sort, availableOnly, liveOnly, reloadKey]);
-
-  // Load categories independently so Shop by Category always shows all categories even if /api/marketplace/home fails or is slow
-  useEffect(() => {
-    let active = true;
-    setCategoriesLoading(true);
-    const params = new URLSearchParams();
-    params.set('scope', shopLocation.scope);
-    if (shopLocation.scope === 'location') {
-      if (shopLocation.regionId) params.set('regionId', shopLocation.regionId);
-      if (shopLocation.cityId) params.set('cityId', shopLocation.cityId);
-    }
-    fetch(`/api/categories?${params.toString()}`)
-      .then(async (r) => {
-        if (!r.ok) return null;
-        return (await r.json().catch(() => null)) as { categories?: CategoryRecord[] } | null;
-      })
-      .then((payload) => {
-        if (active && Array.isArray(payload?.categories)) {
-          setFallbackCategories(payload.categories);
-        }
-      })
-      .catch(() => {
-        // Ignore; main /api/marketplace/home response or retry button handles display
-      })
-      .finally(() => {
-        if (active) setCategoriesLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [shopLocation, reloadKey]);
 
   const displayedCategories = useMemo(
     () => (data?.categories && data.categories.length > 0 ? data.categories : fallbackCategories),
@@ -267,7 +276,13 @@ export function MarketplaceHomePage() {
     } else {
       setSelectedCategory(catId);
       setSelectedSubcategory('');
-      setTimeout(() => scrollToId('category-detail'), 80);
+      window.setTimeout(() => {
+        if (document.getElementById('category-detail')) {
+          scrollToId('category-detail');
+        } else {
+          scrollToId('products');
+        }
+      }, 100);
     }
   };
 
@@ -1031,10 +1046,26 @@ export function MarketplaceHomePage() {
             </div>
           )}
 
+          {loadError && data && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>{loadError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReloadKey((k) => k + 1)}
+                className="rounded-lg bg-[#07193f] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#102a63]"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {loading && !data ? (
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="h-80 rounded-2xl bg-slate-200/70" />
+                <div key={i} className="h-80 animate-pulse rounded-2xl bg-slate-200/70" />
               ))}
             </div>
           ) : !data && loadError ? (

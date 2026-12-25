@@ -11,18 +11,29 @@ import {
   deliveryPricingRules,
 } from '../db/schema.ts';
 
-export async function seedStarterMarketplaceData() {
-  // 1. Platform Settings
-  await db
-    .insert(platformSettings)
-    .values({ id: 1, brandName: 'Dwadie', traderOrderFee: '3.00', billingDayOfMonth: 29, traderSubscriptionFee: '50.00', traderTrialDays: 7, gracePeriodDays: 3 })
-    .onConflictDoNothing();
+let seedInitialized = false;
+let seedInFlight: Promise<{ seeded: boolean; message: string }> | null = null;
 
-  // Check if locations already seeded
-  const existingCountries = await db.select().from(countries).limit(1);
-  if (existingCountries.length > 0) {
+export async function seedStarterMarketplaceData() {
+  if (seedInitialized) {
     return { seeded: false, message: 'Starter marketplace catalog is already initialized.' };
   }
+  if (seedInFlight) return seedInFlight;
+
+  seedInFlight = (async () => {
+    try {
+      // Check if locations already seeded first (read-only fast path)
+      const existingCountries = await db.select({ id: countries.id }).from(countries).limit(1);
+      if (existingCountries.length > 0) {
+        seedInitialized = true;
+        return { seeded: false, message: 'Starter marketplace catalog is already initialized.' };
+      }
+
+      // 1. Platform Settings
+      await db
+        .insert(platformSettings)
+        .values({ id: 1, brandName: 'Dwadie', traderOrderFee: '3.00', billingDayOfMonth: 29, traderSubscriptionFee: '50.00', traderTrialDays: 7, gracePeriodDays: 3 })
+        .onConflictDoNothing();
 
   // 2. Countries → Regions → Cities → Areas
   const [gh] = await db
@@ -196,5 +207,12 @@ export async function seedStarterMarketplaceData() {
       { slug: 'food-beverages', name: 'Fish & Poultry', description: 'Fresh catch, smoked fish & farm poultry', iconKey: 'fish', subcategories: ['Fresh Fish', 'Poultry', 'Beef & Goat'], sortOrder: 6 },
     ]);
 
-  return { seeded: true, message: 'Platform locations, facilities, pricing rules, and categories initialized.' };
+      seedInitialized = true;
+      return { seeded: true, message: 'Platform locations, facilities, pricing rules, and categories initialized.' };
+    } finally {
+      seedInFlight = null;
+    }
+  })();
+
+  return seedInFlight;
 }

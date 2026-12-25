@@ -178,6 +178,27 @@ app.use('/api', (req, res, next) => {
     next();
     return;
   }
+  // Credential-establishing auth routes authenticate via password, OTP, or ID token — never ambient session cookies.
+  // Exempting them prevents stale cookies or proxy Host mismatches from locking users out of sign-in/registration.
+  const publicAuthPaths = new Set([
+    '/auth/login',
+    '/auth/admin/login',
+    '/auth/ops/login',
+    '/auth/admin/bootstrap',
+    '/auth/register/customer',
+    '/auth/register/trader',
+    '/auth/google-sync',
+    '/auth/whatsapp/login-send',
+    '/auth/whatsapp/login-verify',
+    '/auth/forgot-password/send',
+    '/auth/forgot-password/verify',
+    '/auth/forgot-password/request-help',
+    '/auth/admin/recover-password',
+  ]);
+  if (publicAuthPaths.has(req.path)) {
+    next();
+    return;
+  }
   // Requests authenticated via explicit Bearer header are not vulnerable to ambient cookie CSRF
   if (typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')) {
     next();
@@ -227,11 +248,18 @@ const paymentInitLimiter = createRateLimiter({
   max: 20,
   message: 'Too many payment requests. Please wait a moment and try again.',
 });
+const adminRecoveryLimiter = createRateLimiter({
+  keyPrefix: 'admin_recovery',
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  message: 'Too many recovery attempts. Please wait 15 minutes and try again.',
+});
 
 app.use(['/api/auth/login', '/api/auth/admin/login', '/api/auth/ops/login', '/api/auth/admin/bootstrap'], authLoginLimiter);
 app.use(['/api/auth/register/customer', '/api/auth/register/trader'], authRegisterLimiter);
-app.use(['/api/auth/whatsapp/send-code', '/api/auth/whatsapp/login-send'], otpSendLimiter);
-app.use(['/api/auth/whatsapp/verify-code', '/api/auth/whatsapp/login-verify'], otpVerifyLimiter);
+app.use(['/api/auth/whatsapp/send-code', '/api/auth/whatsapp/login-send', '/api/auth/forgot-password/send', '/api/auth/forgot-password/request-help'], otpSendLimiter);
+app.use(['/api/auth/whatsapp/verify-code', '/api/auth/whatsapp/login-verify', '/api/auth/forgot-password/verify'], otpVerifyLimiter);
+app.use(['/api/auth/admin/recover-password'], adminRecoveryLimiter);
 app.use(['/api/payments/customer-activation', '/api/trader/premium-live/subscribe', '/api/trader/subscription/paystack', '/api/customer/wallet/deposit'], paymentInitLimiter);
 
 // Helper: safe error responder with Drizzle cause unwrapping
@@ -239,7 +267,14 @@ function handleRouteError(res: express.Response, err: unknown, fallback = 'Reque
   const code = extractSafeDbErrorCode(err);
   console.error(`${fallback} (code=${code})`, err);
   if (err instanceof z.ZodError) {
-    res.status(400).json({ error: 'Invalid input data.', details: err.flatten() });
+    const firstIssue = err.issues[0];
+    const fieldName = firstIssue?.path?.length ? String(firstIssue.path[0]) : '';
+    const detailMsg = firstIssue?.message
+      ? fieldName
+        ? `${fieldName}: ${firstIssue.message}`
+        : firstIssue.message
+      : 'Please check your entries and try again.';
+    res.status(400).json({ error: `Invalid input (${detailMsg})`, details: err.flatten() });
     return;
   }
   if (code === '23505') {
@@ -1038,6 +1073,145 @@ app.get('/api/locations/tree', async (_req, res) => {
   }
 });
 
+const MARKETPLACE_CACHE_TTL_MS = 10_000;
+const MARKETPLACE_STALE_FALLBACK_MS = 5 * 60_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface MarketplaceSnapshot {
+  settings: Awaited<ReturnType<typeof getSettings>>;
+  allCategories: (typeof categories.$inferSelect)[];
+  approvedTraders: (typeof traderProfiles.$inferSelect)[];
+  allProducts: (typeof products.$inferSelect)[];
+  activeLives: (typeof liveSessions.$inferSelect)[];
+  allRegions: (typeof regions.$inferSelect)[];
+  allCities: (typeof cities.$inferSelect)[];
+  allAreas: (typeof areas.$inferSelect)[];
+  recentSubs: (typeof traderSubOrders.$inferSelect)[];
+  subItems: (typeof orderItems.$inferSelect)[];
+  livePartRows: Array<{ userId: string | null; sessionId: string }>;
+  activeSponsorAds: Awaited<ReturnType<typeof loadSponsorAds>>;
+  fetchedAt: number;
+}
+
+let cachedMarketplaceSnapshot: MarketplaceSnapshot | null = null;
+let marketplaceFetchInFlight: Promise<MarketplaceSnapshot> | null = null;
+
+function invalidateMarketplaceCache(): void {
+  cachedMarketplaceSnapshot = null;
+}
+
+async function fetchMarketplaceSnapshotFromDb(): Promise<MarketplaceSnapshot> {
+  await seedStarterMarketplaceData();
+
+  // Batch into two small groups so we never saturate the pg pool (max 10 connections)
+  const [settings, allCategories, approvedTraders, allProducts, activeLives] = await Promise.all([
+    getSettings(),
+    db.select().from(categories).where(eq(categories.active, true)).orderBy(asc(categories.sortOrder), asc(categories.name)),
+    db
+      .select()
+      .from(traderProfiles)
+      .where(eq(traderProfiles.verificationStatus, 'APPROVED'))
+      .orderBy(desc(traderProfiles.completedSalesCount), desc(traderProfiles.createdAt)),
+    db
+      .select()
+      .from(products)
+      .where(eq(products.moderationStatus, 'APPROVED'))
+      .orderBy(desc(products.isFeatured), desc(products.createdAt)),
+    db.select().from(liveSessions).where(eq(liveSessions.status, 'LIVE')).orderBy(desc(liveSessions.viewerCount)),
+  ]);
+
+  const [allRegions, allCities, allAreas, recentSubs, livePartRows, activeSponsorAds] = await Promise.all([
+    db.select().from(regions),
+    db.select().from(cities),
+    db.select().from(areas),
+    db.select().from(traderSubOrders).orderBy(desc(traderSubOrders.createdAt)).limit(10),
+    db.select({ userId: liveParticipants.userId, sessionId: liveParticipants.sessionId }).from(liveParticipants),
+    loadSponsorAds(true),
+  ]);
+
+  const subIds = recentSubs.map((s) => s.id);
+  const subItems = subIds.length
+    ? await db.select().from(orderItems).where(inArray(orderItems.subOrderId, subIds))
+    : [];
+
+  return {
+    settings,
+    allCategories,
+    approvedTraders,
+    allProducts,
+    activeLives,
+    allRegions,
+    allCities,
+    allAreas,
+    recentSubs,
+    subItems,
+    livePartRows,
+    activeSponsorAds,
+    fetchedAt: Date.now(),
+  };
+}
+
+async function loadMarketplaceSnapshot(forceRefresh = false): Promise<MarketplaceSnapshot> {
+  const now = Date.now();
+  if (!forceRefresh && cachedMarketplaceSnapshot && now - cachedMarketplaceSnapshot.fetchedAt < MARKETPLACE_CACHE_TTL_MS) {
+    return cachedMarketplaceSnapshot;
+  }
+  if (marketplaceFetchInFlight) return marketplaceFetchInFlight;
+
+  const task = (async () => {
+    const retryDelays = [350, 900];
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        const snap = await fetchMarketplaceSnapshotFromDb();
+        cachedMarketplaceSnapshot = snap;
+        return snap;
+      } catch (err) {
+        lastErr = err;
+        const code = extractSafeDbErrorCode(err);
+        if (code === '42703') {
+          break;
+        }
+        if (attempt < retryDelays.length) {
+          console.warn(`Marketplace snapshot retry ${attempt + 1} (code=${code}) in ${retryDelays[attempt]}ms`);
+          await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+        }
+      }
+    }
+    if (cachedMarketplaceSnapshot && Date.now() - cachedMarketplaceSnapshot.fetchedAt < MARKETPLACE_STALE_FALLBACK_MS) {
+      console.warn('Serving stale marketplace snapshot after transient DB error.');
+      return cachedMarketplaceSnapshot;
+    }
+    throw lastErr;
+  })();
+
+  marketplaceFetchInFlight = task;
+  try {
+    return await task;
+  } finally {
+    if (marketplaceFetchInFlight === task) marketplaceFetchInFlight = null;
+  }
+}
+
+// Keep marketplace cache fresh whenever traders, admins, products, or live rooms mutate data
+app.use('/api', (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+    const p = req.path;
+    if (
+      p.startsWith('/products') ||
+      p.startsWith('/trader/') ||
+      p.startsWith('/live/sessions') ||
+      p.startsWith('/admin/') ||
+      p.startsWith('/orders')
+    ) {
+      res.on('finish', () => {
+        if (res.statusCode < 400) invalidateMarketplaceCache();
+      });
+    }
+  }
+  next();
+});
+
 app.get('/api/categories', async (req, res) => {
   try {
     const regionId = typeof req.query.regionId === 'string' && req.query.regionId ? req.query.regionId : null;
@@ -1045,27 +1219,11 @@ app.get('/api/categories', async (req, res) => {
     const areaId = typeof req.query.areaId === 'string' && req.query.areaId ? req.query.areaId : null;
     const scope = req.query.scope === 'all' ? 'all' : 'location';
 
-    const [catRows, traderRows, productRows, liveRows] = await Promise.all([
-      db.select().from(categories).where(eq(categories.active, true)).orderBy(asc(categories.sortOrder), asc(categories.name)),
-      db.select({
-        id: traderProfiles.id,
-        categoryId: traderProfiles.categoryId,
-        regionId: traderProfiles.regionId,
-        cityId: traderProfiles.cityId,
-        areaId: traderProfiles.areaId,
-      }).from(traderProfiles).where(eq(traderProfiles.verificationStatus, 'APPROVED')),
-      db.select({
-        id: products.id,
-        traderId: products.traderId,
-        categoryId: products.categoryId,
-        available: products.available,
-        moderationStatus: products.moderationStatus,
-      }).from(products).where(and(eq(products.available, true), eq(products.moderationStatus, 'APPROVED'))),
-      db.select({
-        traderId: liveSessions.traderId,
-        activeProductId: liveSessions.activeProductId,
-      }).from(liveSessions).where(eq(liveSessions.status, 'LIVE')),
-    ]);
+    const snap = await loadMarketplaceSnapshot();
+    const catRows = snap.allCategories;
+    const traderRows = snap.approvedTraders;
+    const productRows = snap.allProducts.filter((p) => p.available);
+    const liveRows = snap.activeLives;
 
     const matchesLoc = (t: { regionId: string | null; cityId: string | null; areaId: string | null }) => {
       if (scope === 'all') return true;
@@ -1418,13 +1576,28 @@ app.post('/api/auth/ops/login', async (req, res) => {
 // Helper to locate a user by email or Ghanaian/international WhatsApp/phone number
 async function findUserByPhoneOrWhatsApp(rawPhone: string) {
   const trimmed = rawPhone.trim();
+  const compact = trimmed.replace(/[\s\-().]/g, '');
   const normalized = normalizeWhatsAppNumber(trimmed);
-  const candidates = new Set<string>([trimmed]);
+  const candidates = new Set<string>([trimmed, compact]);
+  const digitsOnly = compact.replace(/\D/g, '');
+  if (digitsOnly) {
+    candidates.add(digitsOnly);
+    if (digitsOnly.length === 9 && /^[1-9]/.test(digitsOnly)) {
+      candidates.add(`0${digitsOnly}`);
+      candidates.add(`+233${digitsOnly}`);
+      candidates.add(`233${digitsOnly}`);
+    } else if (digitsOnly.length === 10 && digitsOnly.startsWith('0')) {
+      candidates.add(digitsOnly.slice(1));
+      candidates.add(`+233${digitsOnly.slice(1)}`);
+      candidates.add(`233${digitsOnly.slice(1)}`);
+    }
+  }
   if (normalized) {
     candidates.add(normalized);
     candidates.add(normalized.slice(1)); // digits without '+'
     if (normalized.startsWith('+233') && normalized.length === 13) {
       candidates.add(`0${normalized.slice(4)}`);
+      candidates.add(normalized.slice(4)); // legacy 9-digit local format
     }
   }
   const list = [...candidates].filter(Boolean);
@@ -1480,7 +1653,9 @@ app.post('/api/auth/login', async (req, res) => {
       user = await findUserByPhoneOrWhatsApp(body.identifier.trim());
     }
     if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
-      res.status(401).json({ error: 'Invalid email, WhatsApp number, or password.' });
+      res.status(401).json({
+        error: 'Invalid email, WhatsApp number, or password. If you signed up with Google, tap Continue with Google below.',
+      });
       return;
     }
     if (user.role === 'MAIN_HEAD_ADMIN') {
@@ -1781,6 +1956,605 @@ app.post('/api/auth/whatsapp/login-verify', async (req, res) => {
   }
 });
 
+// ── Forgot Password (Customers & Traders) & Head Admin Recovery Key ──────────
+function normalizeRecoveryKey(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[\s-]+/g, '');
+}
+
+function timingSafeTextDigestMatch(a: string, b: string): boolean {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+async function findMarketplaceUserByIdentifier(identifier: string) {
+  const trimmed = identifier.trim();
+  const lower = trimmed.toLowerCase();
+  const upper = trimmed.toUpperCase();
+  let user: (typeof users.$inferSelect) | undefined = (
+    await db.select().from(users).where(eq(users.email, lower)).limit(1)
+  )[0];
+  if (!user) {
+    user = await findUserByPhoneOrWhatsApp(trimmed);
+  }
+  if (!user) {
+    const [cust] = await db.select({ userId: customerProfiles.userId }).from(customerProfiles).where(eq(customerProfiles.marketId, upper)).limit(1);
+    if (cust) {
+      [user] = await db.select().from(users).where(eq(users.id, cust.userId)).limit(1);
+    }
+  }
+  if (!user) {
+    const [trad] = await db.select({ userId: traderProfiles.userId }).from(traderProfiles).where(eq(traderProfiles.marketId, upper)).limit(1);
+    if (trad) {
+      [user] = await db.select().from(users).where(eq(users.id, trad.userId)).limit(1);
+    }
+  }
+  return user;
+}
+
+const PASSWORD_RESET_CHANNELS = ['PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU', 'ADMIN_PASSWORD_RESET'] as const;
+
+app.post('/api/auth/forgot-password/send', async (req, res) => {
+  try {
+    const parsed = z.object({ identifier: z.string().trim().min(3).max(160) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter your registered email address, WhatsApp number, or Market ID.' });
+      return;
+    }
+
+    const providerStatus = getWhatsAppOtpProviderStatus();
+    if (!providerStatus.configured) {
+      res.json({
+        ok: true,
+        otpConfigured: false,
+        message: 'WhatsApp reset codes are not active right now. Enter a 6-digit reset code issued by Dwadie Head Admin, or tap "Request Head Admin Reset Help" below.',
+      });
+      return;
+    }
+
+    await ensureDbReady();
+    const user = await findMarketplaceUserByIdentifier(parsed.data.identifier);
+    const neutralMessage = 'If a customer or trader account matches those details, a 6-digit password reset code has been sent to its WhatsApp number.';
+
+    if (!user || (user.role !== 'CUSTOMER' && user.role !== 'TRADER')) {
+      res.json({ ok: true, otpConfigured: true, message: neutralMessage });
+      return;
+    }
+    const targetPhone = user.whatsappNumber || user.phone;
+    const normalizedPhone = targetPhone ? normalizeWhatsAppNumber(targetPhone) : null;
+    if (!normalizedPhone) {
+      res.json({ ok: true, otpConfigured: true, message: neutralMessage });
+      return;
+    }
+
+    const [latest] = await db
+      .select({ createdAt: verificationCodes.createdAt })
+      .from(verificationCodes)
+      .where(
+        and(
+          eq(verificationCodes.userId, user.id),
+          inArray(verificationCodes.channel, ['PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU']),
+        ),
+      )
+      .orderBy(desc(verificationCodes.createdAt))
+      .limit(1);
+    if (latest && Date.now() - new Date(latest.createdAt).getTime() < 60_000) {
+      const retryAfterSeconds = Math.ceil((60_000 - (Date.now() - new Date(latest.createdAt).getTime())) / 1000);
+      res.status(429).json({ error: `Please wait ${retryAfterSeconds}s before requesting another reset code.` });
+      return;
+    }
+
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    await db
+      .update(verificationCodes)
+      .set({ usedAt: new Date() })
+      .where(
+        and(
+          eq(verificationCodes.userId, user.id),
+          inArray(verificationCodes.channel, ['PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU']),
+          isNull(verificationCodes.usedAt),
+        ),
+      );
+
+    if (providerStatus.provider === 'MESSAGE_CENTRAL_NOW') {
+      const otpCode = crypto.randomInt(100000, 1000000).toString();
+      const codeHash = await hashPassword(otpCode);
+      const [created] = await db
+        .insert(verificationCodes)
+        .values({
+          userId: user.id,
+          channel: 'PASSWORD_RESET_WA_NOW',
+          targetPhone: normalizedPhone,
+          targetEmail: user.email,
+          codeHash,
+          expiresAt,
+        })
+        .returning({ id: verificationCodes.id });
+      const delivery = await sendWhatsAppOtpViaMessageCentralNow({ whatsappNumber: normalizedPhone, otpCode });
+      if (!delivery.sent) {
+        await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
+        res.status(502).json({ error: 'Could not deliver the WhatsApp reset code right now. You can request Head Admin Reset Help instead.' });
+        return;
+      }
+    } else if (providerStatus.provider === 'MESSAGE_CENTRAL') {
+      const delivery = await sendWhatsAppOtpViaMessageCentral({ whatsappNumber: normalizedPhone, otpLength: 6 });
+      if (!delivery.sent || !delivery.verificationId) {
+        res.status(502).json({ error: 'Could not deliver the WhatsApp reset code right now. You can request Head Admin Reset Help instead.' });
+        return;
+      }
+      await db.insert(verificationCodes).values({
+        userId: user.id,
+        channel: 'PASSWORD_RESET_MC',
+        targetPhone: normalizedPhone,
+        targetEmail: user.email,
+        codeHash: `mc:${delivery.verificationId}`,
+        expiresAt,
+      });
+    } else {
+      const otpCode = crypto.randomInt(100000, 1000000).toString();
+      const codeHash = await hashPassword(otpCode);
+      const [created] = await db
+        .insert(verificationCodes)
+        .values({
+          userId: user.id,
+          channel: 'PASSWORD_RESET_NOVU',
+          targetPhone: normalizedPhone,
+          targetEmail: user.email,
+          codeHash,
+          expiresAt,
+        })
+        .returning({ id: verificationCodes.id });
+      const delivery = await sendWhatsAppOtpViaNovu({
+        subscriberId: user.id,
+        whatsappNumber: normalizedPhone,
+        email: user.email,
+        fullName: user.fullName,
+        otpCode,
+        expiresInMinutes: 10,
+      });
+      if (!delivery.sent) {
+        await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
+        res.status(502).json({ error: 'Could not deliver the WhatsApp reset code right now. You can request Head Admin Reset Help instead.' });
+        return;
+      }
+    }
+
+    res.json({ ok: true, otpConfigured: true, message: neutralMessage });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not start password reset.');
+  }
+});
+
+app.post('/api/auth/forgot-password/request-help', async (req, res) => {
+  try {
+    const parsed = z.object({
+      identifier: z.string().trim().min(3).max(160),
+      contactNote: z.string().trim().max(240).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter your registered email address, WhatsApp number, or Market ID.' });
+      return;
+    }
+
+    await ensureDbReady();
+    const user = await findMarketplaceUserByIdentifier(parsed.data.identifier);
+    if (user && (user.role === 'CUSTOMER' || user.role === 'TRADER')) {
+      await logAuditEvent({
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: user.role,
+        action: 'PASSWORD_RESET_HELP_REQUEST',
+        entityType: 'password_reset_request',
+        entityId: user.id,
+        newValue: {
+          identifier: parsed.data.identifier,
+          fullName: user.fullName,
+          email: user.email,
+          phone: user.whatsappNumber || user.phone || null,
+          role: user.role,
+          contactNote: parsed.data.contactNote || '',
+          requestedAt: new Date().toISOString(),
+        },
+      });
+      const headAdmins = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.role, 'MAIN_HEAD_ADMIN'), eq(users.status, 'ACTIVE')));
+      for (const admin of headAdmins) {
+        await db.insert(notifications).values({
+          userId: admin.id,
+          title: `Password reset request (${user.role})`,
+          message: `${user.fullName} requested a password reset code. Open Settings → Account Recovery to issue one.`,
+          linkPath: '/admin',
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      message: 'If your account exists, the Dwadie Head Admin office has been notified. Enter the 6-digit reset code they share with you below to set your new password.',
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Could not submit password reset request.');
+  }
+});
+
+app.post('/api/auth/forgot-password/verify', async (req, res) => {
+  try {
+    const parsed = z.object({
+      identifier: z.string().trim().min(3).max(160),
+      code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit reset code.'),
+      newPassword: z.string().min(6, 'New password must be at least 6 characters.').max(128),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check your inputs and try again.' });
+      return;
+    }
+
+    await ensureDbReady();
+    const user = await findMarketplaceUserByIdentifier(parsed.data.identifier);
+    if (!user || (user.role !== 'CUSTOMER' && user.role !== 'TRADER')) {
+      res.status(400).json({ error: 'Invalid or expired reset code.' });
+      return;
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const [record] = await tx
+        .select()
+        .from(verificationCodes)
+        .where(
+          and(
+            eq(verificationCodes.userId, user.id),
+            inArray(verificationCodes.channel, [...PASSWORD_RESET_CHANNELS]),
+            isNull(verificationCodes.usedAt),
+            gt(verificationCodes.expiresAt, new Date()),
+          ),
+        )
+        .orderBy(desc(verificationCodes.createdAt))
+        .limit(1)
+        .for('update');
+
+      if (!record) {
+        return { ok: false as const, status: 400, error: 'No active reset code found or it has expired. Request a new code.' };
+      }
+      if (record.attempts >= 5) {
+        await tx.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, record.id));
+        return { ok: false as const, status: 429, error: 'Too many incorrect attempts. Request a new reset code.' };
+      }
+
+      let matched = false;
+      let invalidateNow = false;
+      if (record.channel === 'PASSWORD_RESET_MC' || record.codeHash.startsWith('mc:')) {
+        const check = await verifyWhatsAppOtpViaMessageCentral({
+          verificationId: record.codeHash.replace(/^mc:/, ''),
+          code: parsed.data.code,
+          whatsappNumber: record.targetPhone,
+        });
+        matched = check.verified;
+        if (!check.verified && (check.reason === 'EXPIRED' || check.reason === 'ALREADY_USED')) {
+          invalidateNow = true;
+        }
+      } else {
+        matched = await verifyPassword(parsed.data.code, record.codeHash);
+      }
+
+      if (!matched) {
+        const nextAttempts = record.attempts + 1;
+        await tx
+          .update(verificationCodes)
+          .set({ attempts: nextAttempts, ...(invalidateNow || nextAttempts >= 5 ? { usedAt: new Date() } : {}) })
+          .where(eq(verificationCodes.id, record.id));
+        const left = Math.max(0, 5 - nextAttempts);
+        return {
+          ok: false as const,
+          status: nextAttempts >= 5 ? 429 : 400,
+          error: left > 0
+            ? `Incorrect reset code. ${left} attempt${left === 1 ? '' : 's'} remaining.`
+            : 'Too many incorrect attempts. Request a new reset code.',
+        };
+      }
+
+      const now = new Date();
+      const newHash = await hashPassword(parsed.data.newPassword);
+      await tx.update(verificationCodes).set({ usedAt: now }).where(eq(verificationCodes.id, record.id));
+      await tx.update(users).set({ passwordHash: newHash, updatedAt: now }).where(eq(users.id, user.id));
+      return { ok: true as const };
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    await logAuditEvent({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'PASSWORD_RESET_COMPLETED',
+      entityType: 'users',
+      entityId: user.id,
+    });
+
+    res.json({ ok: true, message: 'Your password has been updated. You can sign in now with your new password.' });
+  } catch (err) {
+    handleRouteError(res, err, 'Password reset failed.');
+  }
+});
+
+// Head Admin Recovery Key Status, Generation & Assisted Customer/Trader Reset Code
+app.get('/api/admin/recovery-key/status', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res) => {
+  try {
+    const envRaw = (process.env['HEAD_ADMIN_RECOVERY_KEY'] || '').trim();
+    const envConfigured = envRaw.length >= 12;
+
+    const [latestKeyEvent] = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.entityType, 'head_admin_recovery_key'))
+      .orderBy(desc(auditEvents.createdAt))
+      .limit(1);
+
+    const keyVal = (latestKeyEvent?.newValue as Record<string, unknown> | null) || null;
+    const hasStoredKey = Boolean(keyVal?.keyHash);
+    const storedKeyActive = Boolean(hasStoredKey && keyVal?.active === true);
+
+    const recentResetRequests = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.entityType, 'password_reset_request'))
+      .orderBy(desc(auditEvents.createdAt))
+      .limit(15);
+
+    res.json({
+      envConfigured,
+      hasStoredKey,
+      storedKeyActive,
+      keyHint: typeof keyVal?.keyHint === 'string' ? keyVal.keyHint : null,
+      lastRotatedAt: typeof keyVal?.rotatedAt === 'string' ? keyVal.rotatedAt : latestKeyEvent?.createdAt ?? null,
+      lastUsedAt: typeof keyVal?.usedAt === 'string' ? keyVal.usedAt : null,
+      resetRequests: recentResetRequests.map((r) => {
+        const v = (r.newValue as Record<string, unknown> | null) || {};
+        return {
+          id: r.id,
+          userId: r.entityId,
+          fullName: String(v.fullName || 'Unknown'),
+          role: String(v.role || r.actorRole),
+          email: String(v.email || r.actorEmail || ''),
+          phone: typeof v.phone === 'string' ? v.phone : null,
+          contactNote: typeof v.contactNote === 'string' ? v.contactNote : '',
+          createdAt: r.createdAt,
+        };
+      }),
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load recovery key status.');
+  }
+});
+
+app.post('/api/admin/recovery-key/generate', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const actor = req.actor!;
+    const bytes = crypto.randomBytes(8).toString('hex').toUpperCase();
+    const formattedKey = `DWADIE-${bytes.slice(0, 4)}-${bytes.slice(4, 8)}-${bytes.slice(8, 12)}-${bytes.slice(12, 16)}`;
+    const normalizedKey = normalizeRecoveryKey(formattedKey);
+    const keyHash = await hashPassword(normalizedKey);
+    const keyHint = bytes.slice(12, 16);
+    const rotatedAt = new Date().toISOString();
+
+    await logAuditEvent({
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'HEAD_ADMIN_RECOVERY_KEY_ROTATED',
+      entityType: 'head_admin_recovery_key',
+      entityId: actor.userId,
+      newValue: { keyHash, keyHint, active: true, rotatedAt },
+    });
+
+    res.json({
+      ok: true,
+      recoveryKey: formattedKey,
+      keyHint,
+      rotatedAt,
+      message: 'Save this recovery key in a safe place now. For security, it will never be shown again.',
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to generate recovery key.');
+  }
+});
+
+app.post('/api/admin/users/issue-reset-code', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const parsed = z.object({ identifier: z.string().trim().min(3).max(160) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter the customer or trader email, WhatsApp number, or Market ID.' });
+      return;
+    }
+    const user = await findMarketplaceUserByIdentifier(parsed.data.identifier);
+    if (!user || (user.role !== 'CUSTOMER' && user.role !== 'TRADER')) {
+      res.status(404).json({ error: 'No customer or trader account matched that email, WhatsApp number, or Market ID.' });
+      return;
+    }
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = await hashPassword(code);
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    await db
+      .update(verificationCodes)
+      .set({ usedAt: new Date() })
+      .where(
+        and(
+          eq(verificationCodes.userId, user.id),
+          eq(verificationCodes.channel, 'ADMIN_PASSWORD_RESET'),
+          isNull(verificationCodes.usedAt),
+        ),
+      );
+
+    await db.insert(verificationCodes).values({
+      userId: user.id,
+      channel: 'ADMIN_PASSWORD_RESET',
+      targetPhone: user.whatsappNumber || user.phone || '',
+      targetEmail: user.email,
+      codeHash,
+      expiresAt,
+    });
+
+    await logAuditEvent({
+      actorUserId: req.actor!.userId,
+      actorEmail: req.actor!.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'ADMIN_ISSUED_PASSWORD_RESET_CODE',
+      entityType: 'users',
+      entityId: user.id,
+      newValue: { targetRole: user.role, targetEmail: user.email, expiresAt: expiresAt.toISOString() },
+    });
+
+    res.json({
+      ok: true,
+      code,
+      expiresAt: expiresAt.toISOString(),
+      account: {
+        fullName: user.fullName,
+        role: user.role,
+        email: user.email,
+        phone: user.whatsappNumber || user.phone || null,
+      },
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to issue password reset code.');
+  }
+});
+
+app.post('/api/auth/admin/recover-password', async (req, res) => {
+  try {
+    const parsed = z.object({
+      identifier: z.string().trim().min(3).max(160),
+      recoveryKey: z.string().trim().min(8).max(128),
+      newPassword: z.string().min(8, 'New password must be at least 8 characters.').max(128),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check your inputs and try again.' });
+      return;
+    }
+
+    const lockoutKey = `admin_recover_id:${parsed.data.identifier.toLowerCase()}`;
+    const limit = checkInMemoryAttemptLimit(lockoutKey, 5, 15 * 60 * 1000);
+    if (!limit.allowed) {
+      res.status(429).json({ error: 'Too many failed recovery attempts. Please wait 15 minutes and try again.' });
+      return;
+    }
+
+    await ensureDbReady();
+    const idLower = parsed.data.identifier.toLowerCase();
+    let [user] = await db.select().from(users).where(eq(users.email, idLower)).limit(1);
+    if (!user) {
+      const [adm] = await db
+        .select()
+        .from(adminAccounts)
+        .where(eq(adminAccounts.staffCode, parsed.data.identifier.toUpperCase()))
+        .limit(1);
+      if (adm) {
+        [user] = await db.select().from(users).where(eq(users.id, adm.userId)).limit(1);
+      }
+    }
+
+    if (!user || user.role !== 'MAIN_HEAD_ADMIN') {
+      recordInMemoryFailure(lockoutKey, 15 * 60 * 1000);
+      res.status(401).json({ error: 'Invalid administrator credentials or recovery key.' });
+      return;
+    }
+    const [admAcct] = await db.select().from(adminAccounts).where(eq(adminAccounts.userId, user.id)).limit(1);
+    if (!admAcct || !admAcct.active) {
+      recordInMemoryFailure(lockoutKey, 15 * 60 * 1000);
+      res.status(401).json({ error: 'Invalid administrator credentials or recovery key.' });
+      return;
+    }
+
+    const normalizedInput = normalizeRecoveryKey(parsed.data.recoveryKey);
+    const envRaw = (process.env['HEAD_ADMIN_RECOVERY_KEY'] || '').trim();
+    let matchedEnv = false;
+    if (envRaw.length >= 12) {
+      matchedEnv = timingSafeTextDigestMatch(normalizedInput, normalizeRecoveryKey(envRaw));
+    }
+
+    let matchedStored = false;
+    let storedHint: string | null = null;
+    let storedRotatedAt: string | null = null;
+    if (!matchedEnv) {
+      const [latestKeyEvent] = await db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.entityType, 'head_admin_recovery_key'))
+        .orderBy(desc(auditEvents.createdAt))
+        .limit(1);
+      const keyVal = (latestKeyEvent?.newValue as Record<string, unknown> | null) || null;
+      if (keyVal?.active === true && typeof keyVal?.keyHash === 'string') {
+        matchedStored = await verifyPassword(normalizedInput, keyVal.keyHash);
+        storedHint = typeof keyVal.keyHint === 'string' ? keyVal.keyHint : null;
+        storedRotatedAt = typeof keyVal.rotatedAt === 'string' ? keyVal.rotatedAt : null;
+      }
+    }
+
+    if (!matchedEnv && !matchedStored) {
+      recordInMemoryFailure(lockoutKey, 15 * 60 * 1000);
+      await logAuditEvent({
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: 'MAIN_HEAD_ADMIN',
+        action: 'HEAD_ADMIN_RECOVERY_FAILED',
+        entityType: 'admin_accounts',
+        entityId: admAcct.staffCode,
+      });
+      res.status(401).json({ error: 'Invalid administrator credentials or recovery key.' });
+      return;
+    }
+
+    clearInMemoryFailures(lockoutKey);
+    const now = new Date();
+    const newHash = await hashPassword(parsed.data.newPassword);
+    await db.update(users).set({ passwordHash: newHash, updatedAt: now }).where(eq(users.id, user.id));
+
+    if (matchedStored) {
+      // Consume single-use DB-stored recovery key so it cannot be replayed
+      await logAuditEvent({
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: 'MAIN_HEAD_ADMIN',
+        action: 'HEAD_ADMIN_RECOVERY_KEY_USED',
+        entityType: 'head_admin_recovery_key',
+        entityId: user.id,
+        newValue: {
+          active: false,
+          keyHint: storedHint,
+          rotatedAt: storedRotatedAt,
+          usedAt: now.toISOString(),
+        },
+      });
+    }
+
+    await logAuditEvent({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: 'MAIN_HEAD_ADMIN',
+      action: 'HEAD_ADMIN_PASSWORD_RECOVERED',
+      entityType: 'admin_accounts',
+      entityId: admAcct.staffCode,
+      reason: matchedEnv ? 'Recovered via HEAD_ADMIN_RECOVERY_KEY secret' : 'Recovered via one-time dashboard recovery key',
+    });
+
+    res.json({
+      ok: true,
+      usedOneTimeKey: matchedStored,
+      message: matchedStored
+        ? 'Password updated! That one-time recovery key has been retired—sign in now and generate a fresh key under Settings.'
+        : 'Password updated! You can sign in now with your new Head Admin password.',
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Head Admin recovery failed.');
+  }
+});
+
 // Google Sign-In Verification & Portal-Aware Sync
 app.post('/api/auth/google-sync', async (req, res) => {
   try {
@@ -1932,9 +2706,9 @@ function validateSafeAvatarDataUrl(input: unknown): { ok: true; value: string | 
 app.post('/api/auth/register/customer', async (req, res) => {
   try {
     const schema = z.object({
-      fullName: z.string().min(2).max(120),
-      email: z.string().email().optional().or(z.literal('')),
-      phone: z.string().min(7).max(25),
+      fullName: z.string().trim().min(2).max(120),
+      email: z.string().trim().email().optional().or(z.literal('')),
+      phone: z.string().trim().min(7).max(25),
       password: z.string().min(6).max(128),
       areaId: z.string().uuid(),
       streetAddress: z.string().max(240).optional(),
@@ -2065,11 +2839,11 @@ app.post('/api/auth/register/customer', async (req, res) => {
 app.post('/api/auth/register/trader', async (req, res) => {
   try {
     const schema = z.object({
-      fullName: z.string().min(2).max(120),
-      email: z.string().email().optional().or(z.literal('')),
-      phone: z.string().min(7).max(25),
+      fullName: z.string().trim().min(2).max(120),
+      email: z.string().trim().email().optional().or(z.literal('')),
+      phone: z.string().trim().min(7).max(25),
       password: z.string().min(6).max(128),
-      businessName: z.string().min(2).max(140),
+      businessName: z.string().trim().min(2).max(140),
       description: z.string().max(600).optional(),
       categoryId: z.string().uuid().optional(),
       areaId: z.string().uuid(),
@@ -2802,8 +3576,6 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
 // ── Customer Marketplace & Storefront Endpoints ──────────────────────────────
 app.get('/api/marketplace/home', async (req, res) => {
   try {
-    await seedStarterMarketplaceData();
-
     const regionId = typeof req.query.regionId === 'string' && req.query.regionId ? req.query.regionId : null;
     const cityId = typeof req.query.cityId === 'string' && req.query.cityId ? req.query.cityId : null;
     const areaId = typeof req.query.areaId === 'string' && req.query.areaId ? req.query.areaId : null;
@@ -2816,7 +3588,7 @@ app.get('/api/marketplace/home', async (req, res) => {
     const availableOnly = req.query.availableOnly === 'true' || req.query.availableOnly === '1';
     const liveOnly = req.query.liveOnly === 'true' || req.query.liveOnly === '1';
 
-    const [
+    const {
       settings,
       allCategories,
       approvedTraders,
@@ -2826,29 +3598,10 @@ app.get('/api/marketplace/home', async (req, res) => {
       allCities,
       allAreas,
       recentSubs,
+      subItems,
       livePartRows,
       activeSponsorAds,
-    ] = await Promise.all([
-      getSettings(),
-      db.select().from(categories).where(eq(categories.active, true)).orderBy(asc(categories.sortOrder), asc(categories.name)),
-      db
-        .select()
-        .from(traderProfiles)
-        .where(eq(traderProfiles.verificationStatus, 'APPROVED'))
-        .orderBy(desc(traderProfiles.completedSalesCount), desc(traderProfiles.createdAt)),
-      db
-        .select()
-        .from(products)
-        .where(eq(products.moderationStatus, 'APPROVED'))
-        .orderBy(desc(products.isFeatured), desc(products.createdAt)),
-      db.select().from(liveSessions).where(eq(liveSessions.status, 'LIVE')).orderBy(desc(liveSessions.viewerCount)),
-      db.select().from(regions),
-      db.select().from(cities),
-      db.select().from(areas),
-      db.select().from(traderSubOrders).orderBy(desc(traderSubOrders.createdAt)).limit(10),
-      db.select({ userId: liveParticipants.userId, sessionId: liveParticipants.sessionId }).from(liveParticipants),
-      loadSponsorAds(true),
-    ]);
+    } = await loadMarketplaceSnapshot();
 
     const regionMap = new Map(allRegions.map((r) => [r.id, r]));
     const cityMap = new Map(allCities.map((c) => [c.id, c]));
@@ -3045,10 +3798,6 @@ app.get('/api/marketplace/home', async (req, res) => {
       livePartRows.filter((p) => activeSessionIds.has(p.sessionId)).map((p) => p.userId),
     ).size;
 
-    const subIds = recentSubs.map((s) => s.id);
-    const subItems = subIds.length
-      ? await db.select().from(orderItems).where(inArray(orderItems.subOrderId, subIds))
-      : [];
     const recentActivity = recentSubs.map((s) => {
       const items = subItems.filter((it) => it.subOrderId === s.id);
       const first = items[0];
@@ -3175,6 +3924,10 @@ app.post('/api/products/:id/report', requireAuth, async (req: AuthRequest, res) 
 
 app.get('/api/traders/:id', async (req, res) => {
   try {
+    if (!UUID_RE.test(req.params.id)) {
+      res.status(404).json({ error: 'Trader not found.' });
+      return;
+    }
     const [trader] = await db
       .select()
       .from(traderProfiles)

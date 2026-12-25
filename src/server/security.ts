@@ -143,8 +143,23 @@ export function isAllowedOriginHeader(originHeader: string | undefined, hostHead
   try {
     const parsed = new URL(originHeader);
     const originHost = parsed.host.toLowerCase();
-    const expectedHost = (hostHeader || '').split(',')[0].trim().toLowerCase();
-    if (expectedHost && originHost === expectedHost) return true;
+    const expectedHosts = (hostHeader || '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean);
+    if (expectedHosts.includes(originHost)) return true;
+
+    const appUrlRaw = (process.env['APP_URL'] || '').trim();
+    if (appUrlRaw && appUrlRaw !== 'MY_APP_URL' && /^https?:\/\//i.test(appUrlRaw)) {
+      try {
+        if (new URL(appUrlRaw).origin.toLowerCase() === parsed.origin.toLowerCase()) {
+          return true;
+        }
+      } catch {
+        // Ignore malformed APP_URL
+      }
+    }
+
     const extraAllowed = (process.env['ALLOWED_ORIGINS'] || '')
       .split(',')
       .map((s) => s.trim().toLowerCase())

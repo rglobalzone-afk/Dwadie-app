@@ -32,16 +32,68 @@ interface StorefrontData {
 export function TraderStorefrontPage({ traderId }: { traderId: string }) {
   const { settings, user } = useAuth();
   const [data, setData] = useState<StorefrontData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [tab, setTab] = useState<'PRODUCTS' | 'LIVE' | 'ABOUT'>('PRODUCTS');
   const [following, setFollowing] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
 
   useEffect(() => {
-    fetch(`/api/traders/${traderId}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((payload: StorefrontData | null) => setData(payload))
-      .catch(() => {});
-  }, [traderId]);
+    let active = true;
+    const controller = new AbortController();
+    let retryTimer: number | undefined;
+
+    setLoading(true);
+    setLoadError(null);
+
+    const loadTrader = async (attempt: number) => {
+      try {
+        const r = await fetch(`/api/traders/${traderId}`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        const payload = (await r.json().catch(() => null)) as (StorefrontData & { error?: string }) | null;
+        if (!r.ok || !payload?.trader) {
+          if (r.status === 404) {
+            if (active) {
+              setData(null);
+              setLoadError('This trader shop could not be found.');
+              setLoading(false);
+            }
+            return;
+          }
+          throw new Error(payload?.error || 'Could not load trader storefront right now.');
+        }
+        if (active) {
+          setData(payload);
+          setLoadError(null);
+          setLoading(false);
+        }
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        if (attempt < 1) {
+          retryTimer = window.setTimeout(() => {
+            if (active && !controller.signal.aborted) void loadTrader(attempt + 1);
+          }, 600);
+          return;
+        }
+        setLoadError(
+          err instanceof Error && err.message && !/failed to fetch/i.test(err.message)
+            ? err.message
+            : 'Could not load trader storefront right now. Please try again.',
+        );
+        setLoading(false);
+      }
+    };
+
+    void loadTrader(0);
+    return () => {
+      active = false;
+      controller.abort();
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    };
+  }, [traderId, reloadKey]);
 
   const isPrivileged = Boolean(
     user && (user.role === 'TRADER' || user.role === 'MAIN_HEAD_ADMIN' || user.customerProfile?.isActivated),
@@ -70,12 +122,49 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
     }
   };
 
+  if (loading && !data) {
+    return (
+      <div className="min-h-screen bg-[#f6f5fa]">
+        <CustomerHeader />
+        <div className="mx-auto max-w-5xl px-4 py-12 space-y-4">
+          <div className="h-56 animate-pulse rounded-3xl bg-slate-200/80" />
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-52 animate-pulse rounded-2xl bg-slate-200/70" />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!data) {
     return (
       <div className="min-h-screen bg-[#f6f5fa]">
         <CustomerHeader />
-        <div className="mx-auto max-w-5xl px-4 py-12 text-center text-sm text-slate-500">
-          Loading trader storefront...
+        <div className="mx-auto max-w-lg px-4 py-20 text-center">
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-xs">
+            <AlertCircle className="mx-auto h-8 w-8 text-amber-600" />
+            <p className="mt-3 text-sm font-semibold text-slate-900">
+              {loadError || 'Could not load trader storefront right now.'}
+            </p>
+            <div className="mt-5 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setReloadKey((k) => k + 1)}
+                className="rounded-xl bg-[#07193f] px-4 py-2 text-xs font-bold text-white hover:bg-[#102a63]"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Back to Market
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     );

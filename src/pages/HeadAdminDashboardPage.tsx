@@ -31,6 +31,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { AdminMarketplaceManager } from '../components/AdminMarketplaceManager.tsx';
 import { AdminVoiceCostPanel } from '../components/AdminVoiceCostPanel.tsx';
 import { AdminCustomersPanel } from '../components/AdminCustomersPanel.tsx';
+import { AdminSecurityRecoveryPanel } from '../components/AdminSecurityRecoveryPanel.tsx';
 import { VerifiedTag } from '../components/VerificationTag.tsx';
 import type { FacilityRecord, LocationTree, PlatformSettings, SponsorAdRecord, TraderRecord } from '../types.ts';
 
@@ -2051,6 +2052,12 @@ export function HeadAdminDashboardPage() {
                   Add Delivery Fare Rule
                 </button>
               </form>
+            </div>
+          )}
+
+          {tab === 'SETTINGS' && (
+            <div className="mt-6">
+              <AdminSecurityRecoveryPanel />
             </div>
           )}
 

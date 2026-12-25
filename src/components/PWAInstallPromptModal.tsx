@@ -14,7 +14,7 @@ export function PWAInstallPromptModal() {
   const { isInstallable, isInstalled, isIOS, install, markInstalled } = usePWAInstall();
   const [open, setOpen] = useState(false);
 
-  const isStaffPortal = path.startsWith('/admin') || path.startsWith('/ops');
+  const isStaffPortal = path.startsWith('/admin') || path.startsWith('/ops') || path === '/login';
   const appUrl = useMemo(() => {
     if (typeof window === 'undefined') return 'https://dwadie.com';
     return window.location.origin;

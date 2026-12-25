@@ -187,6 +187,7 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const [reportReason, setReportReason] = useState<'OFF_APP_CONTACT' | 'SPAM' | 'HARASSMENT' | 'SCAM_FRAUD' | 'COUNTERFEIT' | 'INAPPROPRIATE' | 'OTHER'>('OFF_APP_CONTACT');
   const [reportDetails, setReportDetails] = useState('');
   const [reportBusy, setReportBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
@@ -194,11 +195,18 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const isActivatedCustomer = Boolean(isCustomer && user?.customerProfile?.isActivated);
   const canConverse = Boolean(user && (user.role === 'TRADER' || user.role === 'MAIN_HEAD_ADMIN' || isActivatedCustomer));
 
-  const loadSession = useCallback(async () => {
+  const loadSession = useCallback(async (attempt = 0) => {
     try {
       const r = await apiFetch(`/api/live/sessions/${sessionId}`);
-      if (!r.ok) return;
+      if (!r.ok) {
+        if (r.status === 404) {
+          setLoadError('This live market session was not found or has been removed.');
+          return;
+        }
+        throw new Error(`HTTP ${r.status}`);
+      }
       const payload = (await r.json()) as SessionPayload;
+      setLoadError(null);
       setData(payload);
       setMessages(payload.messages || []);
       setParticipants(payload.participants || []);
@@ -214,7 +222,11 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
       setPinnedAnnouncement(payload.session.pinnedAnnouncement || payload.session.announcement || '');
       setPinDraft(payload.session.pinnedAnnouncement || payload.session.announcement || '');
     } catch {
-      // leave previous state untouched on transient error
+      if (attempt < 1) {
+        window.setTimeout(() => void loadSession(attempt + 1), 650);
+        return;
+      }
+      setLoadError((prev) => prev || 'Could not load this live market session right now. Please try again.');
     }
   }, [sessionId]);
 
@@ -747,8 +759,33 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
 
   if (!data) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#032818] text-sm font-semibold text-emerald-100">
-        Loading Dwadie live market…
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#032818] px-4 text-center text-emerald-100">
+        {loadError ? (
+          <div className="max-w-md rounded-2xl border border-emerald-700/60 bg-[#043620] p-6 shadow-xl">
+            <p className="text-sm font-semibold text-white">{loadError}</p>
+            <div className="mt-4 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoadError(null);
+                  void loadSession(0);
+                }}
+                className="rounded-xl bg-[#f5c418] px-4 py-2 text-xs font-extrabold text-[#07193f] hover:bg-amber-300"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="rounded-xl border border-emerald-500/50 px-4 py-2 text-xs font-bold text-emerald-100 hover:bg-white/10"
+              >
+                Back to Market
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm font-semibold">Loading Dwadie live market…</p>
+        )}
       </div>
     );
   }
