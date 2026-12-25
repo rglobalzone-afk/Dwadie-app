@@ -17,6 +17,7 @@ import { navigate } from '../lib/router.ts';
 import { QrCodeCard } from './QrCodeCard.tsx';
 import { DwadieGhanaLogo } from './DwadieGhanaBrand.tsx';
 import { PWAInstallButton } from './PWAControls.tsx';
+import { CustomerCareContactCard } from './CustomerCareContactCard.tsx';
 
 interface DwadieCompanyShareCardProps {
   accountType: 'CUSTOMER' | 'TRADER';
@@ -240,6 +241,8 @@ export function DwadieCompanyShareCard({
           />
         </div>
       </div>
+
+      <CustomerCareContactCard variant="compact" />
     </section>
   );
 }

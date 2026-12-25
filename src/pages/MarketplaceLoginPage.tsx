@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { DynamicLocationSelect } from '../components/DynamicLocationSelect.tsx';
 import { DwadieGhanaLogo } from '../components/DwadieGhanaBrand.tsx';
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
-import type { CategoryRecord } from '../types.ts';
+import type { AuthUser, CategoryRecord } from '../types.ts';
 
 type Mode = 'LOGIN' | 'REGISTER_CUSTOMER' | 'REGISTER_TRADER' | 'FORGOT_PASSWORD';
 
@@ -29,7 +29,7 @@ function readRefFromQuery(): string {
 }
 
 export function MarketplaceLoginPage() {
-  const { settings, refreshAuth } = useAuth();
+  const { user, settings, setAuthUser, refreshAuth, logout } = useAuth();
   const [mode, setMode] = useState<Mode>(() => readModeFromQuery());
   const [reason, setReason] = useState<string>(() => readReasonFromQuery());
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
@@ -69,6 +69,7 @@ export function MarketplaceLoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [authSuccess, setAuthSuccess] = useState('');
 
   // Forgot password state
   const [resetCode, setResetCode] = useState('');
@@ -327,7 +328,7 @@ export function MarketplaceLoginPage() {
       const data = await readJsonSafe<{
         error?: string;
         sessionToken?: string;
-        user?: { role: string };
+        user?: AuthUser;
       }>(res);
       if (!res.ok) {
         if (!data) {
@@ -346,14 +347,34 @@ export function MarketplaceLoginPage() {
       if (data.sessionToken) {
         saveSessionToken(data.sessionToken);
       }
-      await refreshAuth();
-      if (mode === 'REGISTER_TRADER' || data.user?.role === 'TRADER') {
-        navigate('/trader', true);
-      } else if (mode === 'REGISTER_CUSTOMER') {
-        navigate('/account?activate=1', true);
-      } else {
-        navigate('/', true);
+      const signedInUser = data.user ?? (await refreshAuth());
+      if (data.user) {
+        setAuthUser(data.user);
       }
+      try {
+        window.sessionStorage.setItem('dwadie_entered_market', '1');
+      } catch {
+        // ignore storage errors
+      }
+      const role = signedInUser?.role;
+      const target =
+        mode === 'REGISTER_TRADER' || role === 'TRADER'
+          ? '/trader'
+          : mode === 'REGISTER_CUSTOMER'
+            ? '/account?activate=1'
+            : role === 'MAIN_HEAD_ADMIN'
+              ? '/admin'
+              : role === 'COLLECTION_POINT_ADMIN' || role === 'DELIVERY_POINT_ADMIN'
+                ? '/ops'
+                : '/account';
+      const label =
+        target === '/trader'
+          ? 'Trader Studio'
+          : target === '/account?activate=1'
+            ? 'Account Activation'
+            : 'your account';
+      setAuthSuccess(`Welcome${signedInUser?.fullName ? `, ${signedInUser.fullName.split(' ')[0]}` : ''}! Opening ${label}...`);
+      navigate(target, true);
     } catch (err) {
       setError(
         err instanceof Error && err.message && !/failed to fetch/i.test(err.message)
@@ -377,7 +398,7 @@ export function MarketplaceLoginPage() {
         credentials: 'include',
         body: JSON.stringify({ idToken, portal: 'MARKETPLACE', areaId: areaId || undefined }),
       });
-      const data = await readJsonSafe<{ error?: string; sessionToken?: string; user?: { role: string } }>(res);
+      const data = await readJsonSafe<{ error?: string; sessionToken?: string; user?: AuthUser }>(res);
       if (!res.ok) {
         setError(data?.error || `Google sign-in failed (HTTP ${res.status}).`);
         return;
@@ -389,8 +410,26 @@ export function MarketplaceLoginPage() {
       if (data.sessionToken) {
         saveSessionToken(data.sessionToken);
       }
-      await refreshAuth();
-      navigate(data.user?.role === 'TRADER' ? '/trader' : '/', true);
+      const signedInUser = data.user ?? (await refreshAuth());
+      if (data.user) {
+        setAuthUser(data.user);
+      }
+      try {
+        window.sessionStorage.setItem('dwadie_entered_market', '1');
+      } catch {
+        // ignore storage errors
+      }
+      const role = signedInUser?.role;
+      const target =
+        role === 'TRADER'
+          ? '/trader'
+          : role === 'MAIN_HEAD_ADMIN'
+            ? '/admin'
+            : role === 'COLLECTION_POINT_ADMIN' || role === 'DELIVERY_POINT_ADMIN'
+              ? '/ops'
+              : '/account';
+      setAuthSuccess(`Welcome${signedInUser?.fullName ? `, ${signedInUser.fullName.split(' ')[0]}` : ''}! Opening your account...`);
+      navigate(target, true);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-blocked') {
@@ -407,20 +446,114 @@ export function MarketplaceLoginPage() {
     }
   };
 
+  if (user && !authSuccess) {
+    const dashboardPath =
+      user.role === 'TRADER'
+        ? '/trader'
+        : user.role === 'MAIN_HEAD_ADMIN'
+          ? '/admin'
+          : user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN'
+            ? '/ops'
+            : '/account';
+    const dashboardLabel =
+      user.role === 'TRADER'
+        ? 'Open Trader Studio'
+        : user.role === 'MAIN_HEAD_ADMIN'
+          ? 'Open Head Admin Console'
+          : user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN'
+            ? 'Open Operations Portal'
+            : 'Open My Customer Account';
+    return (
+      <div className="min-h-screen bg-[#eef3fb] text-[#07193f] flex flex-col justify-between px-4 py-8">
+        <div className="mx-auto w-full max-w-5xl flex items-center justify-between">
+          <button
+            onClick={() => navigate('/?view=market')}
+            className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-[#07193f]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Explore Marketplace
+          </button>
+        </div>
+
+        <div className="mx-auto w-full max-w-md my-auto py-8">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-8 shadow-sm text-center">
+            <div className="flex justify-center">
+              <DwadieGhanaLogo dark={false} />
+            </div>
+            <div className="mx-auto mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="h-6 w-6" />
+            </div>
+            <h1 className="mt-3 font-display text-2xl font-extrabold text-[#07193f]">
+              You&apos;re Signed In
+            </h1>
+            <p className="mt-1.5 text-sm text-slate-600">
+              Signed in as <strong>{user.fullName}</strong>
+              {(user.customerProfile?.marketId || user.traderProfile?.marketId) && (
+                <>
+                  {' '}
+                  (<span className="font-mono font-semibold text-[#07193f]">
+                    {user.customerProfile?.marketId || user.traderProfile?.marketId}
+                  </span>)
+                </>
+              )}
+            </p>
+            <div className="mt-6 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => navigate(dashboardPath, true)}
+                className="w-full rounded-xl bg-[#f5c418] px-4 py-3 text-sm font-extrabold text-[#07193f] hover:bg-amber-300 transition-colors"
+              >
+                {dashboardLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/?view=market', true)}
+                className="w-full rounded-xl bg-[#07193f] px-4 py-3 text-sm font-semibold text-white hover:bg-[#102a63] transition-colors"
+              >
+                Explore Marketplace
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await logout();
+                  setError('');
+                  setAuthSuccess('');
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+              >
+                Sign Out &amp; Switch Account
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-center text-xs text-slate-500">
+          {settings?.brandName || 'Dwadie'} · {settings?.tagline || 'Trade. Connect. Discover.'}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#eef3fb] text-[#07193f] flex flex-col justify-between px-4 py-8">
       <div className="mx-auto w-full max-w-5xl flex items-center justify-between">
         <button
-          onClick={() => navigate('/')}
+          onClick={() => navigate('/?view=market')}
           className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-[#07193f]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Marketplace
+          Explore Marketplace
         </button>
       </div>
 
       <div className="mx-auto w-full max-w-xl my-auto py-8">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-8 shadow-sm">
+          {authSuccess && (
+            <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <span>{authSuccess}</span>
+            </div>
+          )}
           <div className="flex flex-col items-center text-center mb-6">
             <DwadieGhanaLogo dark={false} />
             <div className="mt-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#07193f] text-[#f5c418]">

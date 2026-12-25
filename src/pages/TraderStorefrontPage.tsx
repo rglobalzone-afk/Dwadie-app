@@ -158,7 +158,7 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/')}
+                onClick={() => navigate('/?view=market')}
                 className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
               >
                 Back to Market
@@ -181,7 +181,7 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
 
       <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 space-y-6">
         <button
-          onClick={() => navigate('/')}
+          onClick={() => navigate('/?view=market')}
           className="inline-flex items-center gap-1.5 text-sm text-slate-600 hover:text-violet-900"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -291,8 +291,8 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
                   Browsing in preview mode. You can view products, online customers, and live activity. Activate once ({sym} {Number(activationFee).toFixed(2)}) to join and place orders.
                 </span>
                 <button
-                  onClick={() => setGateOpen(true)}
-                  className="font-semibold text-violet-950 underline hover:text-violet-700 whitespace-nowrap"
+                  onClick={() => navigate('/account?activate=1')}
+                  className="rounded-lg bg-[#07193f] px-3.5 py-1.5 font-bold text-white hover:bg-[#102a63] whitespace-nowrap"
                 >
                   Activate Account
                 </button>

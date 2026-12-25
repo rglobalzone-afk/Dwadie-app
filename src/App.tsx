@@ -40,7 +40,7 @@ function AppRoutes() {
   if (path === '/orders') return <CustomerOrdersPage />;
   if (path === '/wallet' || path === '/balance') return <CustomerWalletPage />;
   if (path === '/payment/callback') return <PaymentCallbackPage />;
-  if (path === '/account') return <CustomerAccountPage />;
+  if (path === '/account' || path === '/activate') return <CustomerAccountPage />;
 
   if (path.startsWith('/trader/')) {
     const id = path.slice('/trader/'.length).split('/')[0];

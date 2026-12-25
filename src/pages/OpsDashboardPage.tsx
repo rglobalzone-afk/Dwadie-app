@@ -608,7 +608,7 @@ export function OpsDashboardPage() {
       <header className="border-b border-slate-200/80 bg-white">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <button onClick={() => navigate('/')} className="focus:outline-none">
+            <button onClick={() => navigate('/?view=market')} className="focus:outline-none">
               <DwadieGhanaLogo dark={false} />
             </button>
             <span

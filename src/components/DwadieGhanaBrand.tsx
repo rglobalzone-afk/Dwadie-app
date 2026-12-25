@@ -1,5 +1,7 @@
-import { Headphones, MapPin, ShieldCheck, Zap } from 'lucide-react';
+import { Building2, Headphones, Mail, MapPin, MessageCircle, Phone, ShieldCheck, Zap } from 'lucide-react';
 import { navigate } from '../lib/router.ts';
+import { useAuth } from '../context/AuthContext.tsx';
+import { buildWhatsAppUrl } from '../lib/whatsapp.ts';
 import { PWAInstallButton } from './PWAControls.tsx';
 
 export function DwadieGhanaLogo({ dark = true }: { dark?: boolean }) {
@@ -131,15 +133,33 @@ export function DwadieGhanaHeroBanner({ compact = false }: { compact?: boolean }
 }
 
 export function DwadieTrustFooter() {
+  const { settings } = useAuth();
+  const brand = settings?.brandName || 'Dwadie';
+  const contact = settings?.customerCare;
+  const waUrl = contact?.whatsapp
+    ? buildWhatsAppUrl(contact.whatsapp, `Hello ${brand} Customer Care, I need assistance.`)
+    : null;
+  const telClean = contact?.phone?.trim().replace(/[^\d+]/g, '') || '';
+  const hasContact = Boolean(
+    contact?.whatsapp?.trim() ||
+      contact?.phone?.trim() ||
+      contact?.email?.trim() ||
+      contact?.officeAddress?.trim(),
+  );
+
   return (
     <footer className="mt-8 border-t border-slate-200/80 bg-white pb-safe">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 py-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-5 text-xs font-medium text-slate-600">
-            <span className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => navigate('/support')}
+              className="inline-flex items-center gap-1.5 hover:text-[#07193f] transition-colors"
+            >
               <Headphones className="h-4 w-4 text-[#07193f]" />
-              24/7 Support
-            </span>
+              Customer Care
+            </button>
             <span className="inline-flex items-center gap-1.5">
               <GhanaFlagIcon />
               Local Marketplace
@@ -158,11 +178,51 @@ export function DwadieTrustFooter() {
             <PWAInstallButton compact />
             <div className="inline-flex items-center gap-2 rounded-full bg-[#07193f] px-4 py-1.5 text-xs font-semibold text-white">
               <MapPin className="h-3.5 w-3.5 text-[#f5c418]" />
-              <span className="text-[#f5c418]">Dwadie</span>
+              <span className="text-[#f5c418]">{brand}</span>
               <span className="text-slate-300">— Bringing Ghana Closer Together</span>
             </div>
           </div>
         </div>
+
+        {hasContact && (
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-xs text-slate-700">
+            {contact?.whatsapp?.trim() && (
+              <a
+                href={waUrl || '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 font-semibold text-[#066e5e] hover:underline"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                WhatsApp: {contact.whatsapp}
+              </a>
+            )}
+            {contact?.phone?.trim() && (
+              <a
+                href={telClean.length >= 6 ? `tel:${telClean}` : '#'}
+                className="inline-flex items-center gap-1.5 font-semibold text-[#07193f] hover:underline"
+              >
+                <Phone className="h-3.5 w-3.5" />
+                Tel: {contact.phone}
+              </a>
+            )}
+            {contact?.email?.trim() && (
+              <a
+                href={`mailto:${contact.email.trim()}`}
+                className="inline-flex items-center gap-1.5 font-semibold text-blue-700 hover:underline"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                {contact.email}
+              </a>
+            )}
+            {contact?.officeAddress?.trim() && (
+              <span className="inline-flex items-center gap-1.5 text-slate-600">
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span>Head Office: {contact.officeAddress}</span>
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-500">
           <div className="flex flex-wrap items-center gap-5">

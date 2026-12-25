@@ -24,6 +24,8 @@ import {
   Loader2,
   RefreshCw,
   UserCheck,
+  Megaphone,
+  Headphones,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
@@ -32,6 +34,8 @@ import { AdminMarketplaceManager } from '../components/AdminMarketplaceManager.t
 import { AdminVoiceCostPanel } from '../components/AdminVoiceCostPanel.tsx';
 import { AdminCustomersPanel } from '../components/AdminCustomersPanel.tsx';
 import { AdminSecurityRecoveryPanel } from '../components/AdminSecurityRecoveryPanel.tsx';
+import { AdminAnnouncementsPanel } from '../components/AdminAnnouncementsPanel.tsx';
+import { AdminCustomerCarePanel } from '../components/AdminCustomerCarePanel.tsx';
 import { VerifiedTag } from '../components/VerificationTag.tsx';
 import type { FacilityRecord, LocationTree, PlatformSettings, SponsorAdRecord, TraderRecord } from '../types.ts';
 
@@ -48,6 +52,8 @@ type AdminTab =
   | 'STAFF'
   | 'FLEET'
   | 'DISPUTES'
+  | 'ANNOUNCEMENTS'
+  | 'CUSTOMER_CARE'
   | 'SETTINGS'
   | 'AUDIT';
 
@@ -684,6 +690,8 @@ export function HeadAdminDashboardPage() {
     { id: 'FACILITIES', label: 'Facilities', icon: Warehouse },
     { id: 'STAFF', label: 'Staff & URLs', icon: Users },
     { id: 'FLEET', label: 'Fleet Centre', icon: Truck },
+    { id: 'ANNOUNCEMENTS', label: 'Announcements', icon: Megaphone },
+    { id: 'CUSTOMER_CARE', label: 'Customer Care', icon: Headphones },
     { id: 'DISPUTES', label: 'Disputes', icon: AlertTriangle },
     { id: 'SETTINGS', label: 'Settings', icon: Settings },
     { id: 'AUDIT', label: 'Audit Trail', icon: ClipboardList },
@@ -1282,6 +1290,10 @@ export function HeadAdminDashboardPage() {
           )}
 
           {tab === 'CUSTOMERS' && <AdminCustomersPanel currencySymbol={sym} />}
+
+          {tab === 'ANNOUNCEMENTS' && <AdminAnnouncementsPanel />}
+
+          {tab === 'CUSTOMER_CARE' && <AdminCustomerCarePanel />}
 
           {tab === 'TRADERS' && (
             <div className="space-y-3">

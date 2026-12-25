@@ -128,7 +128,7 @@ export function CustomerWalletPage() {
         <div className="mx-auto max-w-2xl px-4 py-20 text-center">
           <p className="text-sm text-slate-600">Funding balance is available for Customer accounts only.</p>
           <button
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/?view=market')}
             className="mt-5 rounded-lg bg-violet-950 px-5 py-2.5 text-sm font-semibold text-white"
           >
             Back to Market

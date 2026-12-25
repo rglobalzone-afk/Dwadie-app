@@ -3,11 +3,12 @@ import { ArrowLeft, Eye, EyeOff, Lock, MapPin, User, Warehouse } from 'lucide-re
 import { saveSessionToken, signInWithGoogle } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import type { AuthUser } from '../types.ts';
 
 type OpsTab = 'ANY' | 'COLLECTION_POINT_ADMIN' | 'DELIVERY_POINT_ADMIN';
 
 export function OpsLoginPage() {
-  const { settings, refreshAuth } = useAuth();
+  const { settings, setAuthUser, refreshAuth } = useAuth();
   const [selectedRole, setSelectedRole] = useState<OpsTab>('ANY');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -30,7 +31,7 @@ export function OpsLoginPage() {
           expectedRole: selectedRole,
         }),
       });
-      const data = (await res.json()) as { error?: string; sessionToken?: string };
+      const data = (await res.json()) as { error?: string; sessionToken?: string; user?: AuthUser };
       if (!res.ok) {
         setError(data.error || 'Unable to sign in to facility portal.');
         return;
@@ -38,7 +39,11 @@ export function OpsLoginPage() {
       if (data.sessionToken) {
         saveSessionToken(data.sessionToken);
       }
-      await refreshAuth();
+      if (data.user) {
+        setAuthUser(data.user);
+      } else {
+        await refreshAuth();
+      }
       navigate('/ops', true);
     } catch {
       setError('Network error. Please try again.');
@@ -59,7 +64,7 @@ export function OpsLoginPage() {
         credentials: 'include',
         body: JSON.stringify({ idToken, portal: 'OPS' }),
       });
-      const data = (await res.json()) as { error?: string; sessionToken?: string };
+      const data = (await res.json()) as { error?: string; sessionToken?: string; user?: AuthUser };
       if (!res.ok) {
         setError(data.error || 'This Google account is not assigned to a facility.');
         return;
@@ -67,7 +72,11 @@ export function OpsLoginPage() {
       if (data.sessionToken) {
         saveSessionToken(data.sessionToken);
       }
-      await refreshAuth();
+      if (data.user) {
+        setAuthUser(data.user);
+      } else {
+        await refreshAuth();
+      }
       navigate('/ops', true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');

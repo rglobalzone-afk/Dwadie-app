@@ -6,7 +6,8 @@ interface AuthContextValue {
   user: AuthUser | null;
   settings: PlatformSettings | null;
   loading: boolean;
-  refreshAuth: () => Promise<void>;
+  setAuthUser: (user: AuthUser | null) => void;
+  refreshAuth: () => Promise<AuthUser | null>;
   refreshSettings: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -15,7 +16,8 @@ const AuthContext = createContext<AuthContextValue>({
   user: null,
   settings: null,
   loading: true,
-  refreshAuth: async () => {},
+  setAuthUser: () => {},
+  refreshAuth: async () => null,
   refreshSettings: async () => {},
   logout: async () => {},
 });
@@ -24,6 +26,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const setAuthUser = useCallback((next: AuthUser | null) => {
+    setUser(next);
+    setLoading(false);
+  }, []);
 
   const refreshSettings = useCallback(async () => {
     try {
@@ -37,7 +44,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshAuth = useCallback(async () => {
+  const refreshAuth = useCallback(async (): Promise<AuthUser | null> => {
     try {
       const res = await apiFetch('/api/auth/me');
       if (res.ok) {
@@ -46,14 +53,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           clearSessionToken();
         }
         setUser(data.user);
-      } else {
-        if (res.status === 401) {
-          clearSessionToken();
-        }
-        setUser(null);
+        return data.user;
       }
+      if (res.status === 401) {
+        clearSessionToken();
+        setUser(null);
+        return null;
+      }
+      return null;
     } catch {
-      setUser(null);
+      // Keep current in-memory user on transient network errors
+      return null;
     } finally {
       setLoading(false);
     }
@@ -65,6 +75,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await logOutFirebase().catch(() => {});
     } finally {
       clearSessionToken();
+      try {
+        window.sessionStorage.removeItem('dwadie_entered_market');
+      } catch {
+        // ignore storage errors
+      }
       setUser(null);
     }
   }, []);
@@ -75,7 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAuth, refreshSettings]);
 
   return (
-    <AuthContext.Provider value={{ user, settings, loading, refreshAuth, refreshSettings, logout }}>
+    <AuthContext.Provider value={{ user, settings, loading, setAuthUser, refreshAuth, refreshSettings, logout }}>
       {children}
     </AuthContext.Provider>
   );

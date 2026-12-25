@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Bell,
   CheckCircle2,
   ClipboardList,
   Crown,
@@ -33,9 +32,10 @@ import { DynamicLocationSelect } from '../components/DynamicLocationSelect.tsx';
 import { DeleteAccountSection } from '../components/DeleteAccountSection.tsx';
 import { WhatsAppVerificationCard } from '../components/WhatsAppVerificationCard.tsx';
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
-import { ActivationGateModal } from '../components/ActivationGateModal.tsx';
+import { CustomerActivationSection } from '../components/CustomerActivationSection.tsx';
 import { ActivatedTag } from '../components/VerificationTag.tsx';
 import { DwadieCompanyShareCard } from '../components/DwadieCompanyShareCard.tsx';
+import { NotificationBoxButton } from '../components/NotificationBoxButton.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -63,11 +63,17 @@ interface LiveSessionBrief {
   trader?: { businessName: string } | null;
 }
 
-type CustNav = 'DASHBOARD' | 'SETTINGS';
+type CustNav = 'DASHBOARD' | 'ACTIVATE' | 'SETTINGS';
+
+function shouldOpenActivateView(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.location.pathname.replace(/\/+$/, '') === '/activate') return true;
+  return new URLSearchParams(window.location.search).get('activate') === '1';
+}
 
 export function CustomerAccountPage() {
   const { user, settings, refreshAuth, logout } = useAuth();
-  const [nav, setNav] = useState<CustNav>('DASHBOARD');
+  const [nav, setNav] = useState<CustNav>(() => (shouldOpenActivateView() ? 'ACTIVATE' : 'DASHBOARD'));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
 
@@ -82,17 +88,17 @@ export function CustomerAccountPage() {
   const [previewDp, setPreviewDp] = useState('');
   const [busy, setBusy] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
-  const [activateOpen, setActivateOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (typeof window === 'undefined' || !user || user.role !== 'CUSTOMER') return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('activate') === '1' && !user.customerProfile?.isActivated) {
-      setActivateOpen(true);
+    if (shouldOpenActivateView() && !user.customerProfile?.isActivated) {
+      setNav('ACTIVATE');
+    } else if (user.customerProfile?.isActivated && nav === 'ACTIVATE') {
+      setNav('DASHBOARD');
     }
-  }, [user?.userId, user?.role, user?.customerProfile?.isActivated]);
+  }, [user?.userId, user?.role, user?.customerProfile?.isActivated, nav]);
 
   const handleAvatarChange = async (dataUrl: string | null) => {
     setAvatarBusy(true);
@@ -153,7 +159,8 @@ export function CustomerAccountPage() {
   const handleActivateRequest = () => {
     setError('');
     setMessage('');
-    setActivateOpen(true);
+    setNav('ACTIVATE');
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleLocationSave = async (e: React.FormEvent) => {
@@ -203,21 +210,23 @@ export function CustomerAccountPage() {
   const latestActiveOrder =
     orders.find((o) => o.status !== 'DELIVERY_COMPLETED' && o.status !== 'CANCELLED') || orders[0] || null;
   const primaryLive = liveRooms[0] || null;
-  const unread = user.unreadNotifications ?? 0;
 
   const sidebarItems = [
     { id: 'DASHBOARD', label: 'Dashboard', icon: Home, active: nav === 'DASHBOARD', action: () => setNav('DASHBOARD') },
+    ...(!user.customerProfile?.isActivated && user.role === 'CUSTOMER'
+      ? [{ id: 'ACTIVATE', label: 'Activate Account', icon: Lock, active: nav === 'ACTIVATE', action: () => setNav('ACTIVATE') }]
+      : []),
     { id: 'ORDERS', label: 'My Orders', icon: ClipboardList, badge: orders.length || undefined, action: () => navigate('/orders') },
     { id: 'WALLET', label: 'My Wallet', icon: Wallet, action: () => navigate('/wallet') },
     { id: 'TRACKING', label: 'Live Tracking', icon: MapPin, action: () => navigate('/orders') },
-    { id: 'LIVE', label: 'Video Calls & Live', icon: Video, badge: liveRooms.length || undefined, action: () => (primaryLive ? navigate(`/live/${primaryLive.id}`) : navigate('/')) },
-    { id: 'MARKET', label: 'Browse Market', icon: Store, action: () => navigate('/') },
+    { id: 'LIVE', label: 'Video Calls & Live', icon: Video, badge: liveRooms.length || undefined, action: () => (primaryLive ? navigate(`/live/${primaryLive.id}`) : navigate('/?view=market')) },
+    { id: 'MARKET', label: 'Browse Market', icon: Store, action: () => navigate('/?view=market') },
     { id: 'SETTINGS', label: 'Location & Profile', icon: Settings, active: nav === 'SETTINGS', action: () => { setNav('SETTINGS'); setEditingLocation(true); } },
   ];
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    navigate('/');
+    navigate('/?view=market');
   };
 
   const stepIndexForStatus = (status: string): number => {
@@ -235,7 +244,7 @@ export function CustomerAccountPage() {
         {/* Desktop Navy Sidebar matching Image 1 */}
         <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-[#07193f] text-white">
           <button
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/?view=market')}
             className="px-5 pt-6 pb-5 text-left hover:opacity-95 transition-opacity"
           >
             <DwadieGhanaLogo dark />
@@ -369,18 +378,7 @@ export function CustomerAccountPage() {
                   {user.defaultDeliveryPoint?.name || 'Set Location'}
                 </button>
 
-                <button
-                  onClick={() => navigate('/orders')}
-                  className="relative rounded-full border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50"
-                  aria-label="Notifications"
-                >
-                  <Bell className="h-4 w-4" />
-                  {unread > 0 && (
-                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#e53935] px-1 text-[10px] font-bold text-white">
-                      {unread}
-                    </span>
-                  )}
-                </button>
+                <NotificationBoxButton variant="light" />
 
                 <button
                   onClick={() => setNav(nav === 'SETTINGS' ? 'DASHBOARD' : 'SETTINGS')}
@@ -409,8 +407,28 @@ export function CustomerAccountPage() {
               </div>
             )}
 
-            {/* DWADIE GHANA Hero Banner */}
-            <DwadieGhanaHeroBanner compact />
+            {/* DWADIE GHANA Hero Banner (hidden during focused Activation flow) */}
+            {nav !== 'ACTIVATE' && <DwadieGhanaHeroBanner compact />}
+
+            {/* Structured Inline Account Activation Page */}
+            {nav === 'ACTIVATE' && !user.customerProfile?.isActivated && (
+              <CustomerActivationSection
+                activationFee={fee}
+                onBackToDashboard={() => {
+                  setNav('DASHBOARD');
+                  if (typeof window !== 'undefined' && (window.location.search.includes('activate=1') || window.location.pathname === '/activate')) {
+                    window.history.replaceState({}, '', '/account');
+                  }
+                }}
+                onActivated={() => {
+                  setNav('DASHBOARD');
+                  setMessage('Account activated! Your delivery location and WhatsApp number are verified — you can now join live market rooms and place orders.');
+                  if (typeof window !== 'undefined' && (window.location.search.includes('activate=1') || window.location.pathname === '/activate')) {
+                    window.history.replaceState({}, '', '/account');
+                  }
+                }}
+              />
+            )}
 
             {nav === 'DASHBOARD' && (
               <>
@@ -529,7 +547,7 @@ export function CustomerAccountPage() {
                   </button>
 
                   <button
-                    onClick={() => (primaryLive ? navigate(`/live/${primaryLive.id}`) : navigate('/'))}
+                    onClick={() => (primaryLive ? navigate(`/live/${primaryLive.id}`) : navigate('/?view=market'))}
                     className="relative flex flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white px-4 py-4 text-center shadow-sm hover:border-[#07193f]/40 transition-colors"
                   >
                     {(liveRooms.length > 0 || requestsCount > 0) && (
@@ -617,7 +635,7 @@ export function CustomerAccountPage() {
                           When you order from a live trader, step-by-step inspection and delivery tracking appear here.
                         </p>
                         <button
-                          onClick={() => navigate('/')}
+                          onClick={() => navigate('/?view=market')}
                           className="mt-3 rounded-lg bg-[#f5c418] px-4 py-1.5 text-xs font-bold text-[#07193f]"
                         >
                           Browse Marketplace
@@ -643,7 +661,7 @@ export function CustomerAccountPage() {
                         <ShoppingBag className="h-7 w-7 text-slate-300" />
                         <p className="mt-2 text-xs font-medium text-slate-600">You haven&apos;t placed an order yet.</p>
                         <button
-                          onClick={() => navigate('/')}
+                          onClick={() => navigate('/?view=market')}
                           className="mt-3 rounded-lg bg-[#07193f] px-4 py-1.5 text-xs font-semibold text-white"
                         >
                           Explore Live Shops
@@ -686,7 +704,7 @@ export function CustomerAccountPage() {
                     <h2 className="font-display text-sm font-bold text-[#07193f] mb-3">Quick Access</h2>
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                       <button
-                        onClick={() => navigate('/')}
+                        onClick={() => navigate('/?view=market')}
                         className="flex flex-col items-center rounded-xl bg-[#eff4ff] px-3 py-3.5 text-center hover:bg-[#e1ebff] transition-colors"
                       >
                         <ShoppingBag className="h-5 w-5 text-[#1d4ed8]" />
@@ -707,7 +725,7 @@ export function CustomerAccountPage() {
                         <span className="mt-1.5 text-[11px] font-bold text-[#07193f]">Orders &amp; PIN</span>
                       </button>
                       <button
-                        onClick={() => (primaryLive ? navigate(`/live/${primaryLive.id}`) : navigate('/'))}
+                        onClick={() => (primaryLive ? navigate(`/live/${primaryLive.id}`) : navigate('/?view=market'))}
                         className="flex flex-col items-center rounded-xl bg-[#f3efff] px-3 py-3.5 text-center hover:bg-[#e6ddff] transition-colors"
                       >
                         <MessageSquare className="h-5 w-5 text-[#5b2fc2]" />
@@ -726,7 +744,7 @@ export function CustomerAccountPage() {
                       </p>
                     </div>
                     <button
-                      onClick={() => navigate('/')}
+                      onClick={() => navigate('/?view=market')}
                       className="mt-4 w-fit rounded-xl bg-[#07193f] px-4 py-2 text-xs font-bold text-white hover:bg-[#12337d]"
                     >
                       Explore Live Shops →
@@ -838,16 +856,6 @@ export function CustomerAccountPage() {
           <DwadieTrustFooter />
         </div>
       </div>
-
-      <ActivationGateModal
-        open={activateOpen}
-        onClose={() => setActivateOpen(false)}
-        activationFee={fee}
-        previewButtonLabel="Close for Now"
-        onActivated={() => {
-          setMessage('Account activated! Your location and WhatsApp number are saved — you can now join live market rooms.');
-        }}
-      />
     </div>
   );
 }

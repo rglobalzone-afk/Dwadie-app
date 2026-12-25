@@ -814,14 +814,62 @@ async function confirmVerifiedPayment(params: {
   return txResult;
 }
 
+interface CustomerCareContactPayload {
+  whatsapp: string;
+  phone: string;
+  email: string;
+  officeAddress: string;
+  officeHours: string;
+  updatedAt: string | null;
+  updatedByEmail?: string | null;
+}
+
+async function getCustomerCareContact(): Promise<CustomerCareContactPayload> {
+  const [latest] = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.entityType, 'customer_care_contact'))
+    .orderBy(desc(auditEvents.createdAt))
+    .limit(1);
+
+  if (!latest) {
+    return {
+      whatsapp: '',
+      phone: '',
+      email: '',
+      officeAddress: '',
+      officeHours: '',
+      updatedAt: null,
+      updatedByEmail: null,
+    };
+  }
+
+  const nv = (latest.newValue || {}) as Record<string, unknown>;
+  return {
+    whatsapp: typeof nv.whatsapp === 'string' ? nv.whatsapp : '',
+    phone: typeof nv.phone === 'string' ? nv.phone : '',
+    email: typeof nv.email === 'string' ? nv.email : '',
+    officeAddress: typeof nv.officeAddress === 'string' ? nv.officeAddress : '',
+    officeHours: typeof nv.officeHours === 'string' ? nv.officeHours : '',
+    updatedAt: latest.createdAt ? new Date(latest.createdAt).toISOString() : null,
+    updatedByEmail: latest.actorEmail || null,
+  };
+}
+
 // ── Public Platform Settings & Dynamic Locations ─────────────────────────────
 app.get('/api/settings/public', async (_req, res) => {
   try {
-    const settings = await getSettings();
+    const [settings, customerCare] = await Promise.all([
+      getSettings(),
+      getCustomerCareContact(),
+    ]);
     const video = getLiveVideoProviderStatus();
     const paystack = getPaystackStatus();
     res.json({
-      settings,
+      settings: {
+        ...settings,
+        customerCare,
+      },
       providers: {
         video,
         payments: paystack,
@@ -829,6 +877,108 @@ app.get('/api/settings/public', async (_req, res) => {
     });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load settings.');
+  }
+});
+
+app.get('/api/support/contact', async (_req, res) => {
+  try {
+    const customerCare = await getCustomerCareContact();
+    res.json({ customerCare });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load customer care contact details.');
+  }
+});
+
+app.get('/api/admin/customer-care', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res) => {
+  try {
+    const [customerCare, historyRows] = await Promise.all([
+      getCustomerCareContact(),
+      db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.entityType, 'customer_care_contact'))
+        .orderBy(desc(auditEvents.createdAt))
+        .limit(10),
+    ]);
+    res.json({
+      customerCare,
+      history: historyRows.map((row) => ({
+        id: row.id,
+        updatedAt: row.createdAt,
+        updatedByEmail: row.actorEmail || 'Head Admin',
+      })),
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load customer care contact settings.');
+  }
+});
+
+app.put('/api/admin/customer-care', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const phonePattern = /^[+0-9\s\-()]*$/;
+    const schema = z.object({
+      whatsapp: z
+        .string()
+        .trim()
+        .max(32, 'WhatsApp number is too long.')
+        .regex(phonePattern, 'Enter a valid WhatsApp phone number.'),
+      phone: z
+        .string()
+        .trim()
+        .max(32, 'Telephone number is too long.')
+        .regex(phonePattern, 'Enter a valid telephone number.'),
+      email: z
+        .string()
+        .trim()
+        .max(120, 'Email address is too long.')
+        .refine((v) => v === '' || z.string().email().safeParse(v).success, 'Enter a valid email address.'),
+      officeAddress: z.string().trim().max(400, 'Office address must be 400 characters or fewer.'),
+      officeHours: z.string().trim().max(160, 'Office hours must be 160 characters or fewer.').optional().default(''),
+    });
+    const body = schema.parse(req.body ?? {});
+    const previous = await getCustomerCareContact();
+
+    const [created] = await db
+      .insert(auditEvents)
+      .values({
+        actorUserId: req.actor!.userId,
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        action: 'CUSTOMER_CARE_CONTACT_UPDATED',
+        entityType: 'customer_care_contact',
+        entityId: 'primary',
+        previousValue: {
+          whatsapp: previous.whatsapp,
+          phone: previous.phone,
+          email: previous.email,
+          officeAddress: previous.officeAddress,
+          officeHours: previous.officeHours,
+        },
+        newValue: {
+          whatsapp: body.whatsapp,
+          phone: body.phone,
+          email: body.email,
+          officeAddress: body.officeAddress,
+          officeHours: body.officeHours,
+        },
+        reason: 'Head Admin updated customer care and head office details',
+      })
+      .returning();
+
+    res.json({
+      ok: true,
+      customerCare: {
+        whatsapp: body.whatsapp,
+        phone: body.phone,
+        email: body.email,
+        officeAddress: body.officeAddress,
+        officeHours: body.officeHours,
+        updatedAt: created.createdAt ? new Date(created.createdAt).toISOString() : new Date().toISOString(),
+        updatedByEmail: req.actor!.email || 'Head Admin',
+      },
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to save customer care contact details.');
   }
 });
 
@@ -4280,15 +4430,48 @@ app.post('/api/customer/disputes', requireRoles('CUSTOMER'), async (req: AuthReq
 
 app.get('/api/notifications', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const rows = await db
-      .select()
-      .from(notifications)
-      .where(eq(notifications.userId, req.actor!.userId))
-      .orderBy(desc(notifications.createdAt))
-      .limit(30);
-    res.json({ notifications: rows });
+    const [rows, unreadRows] = await Promise.all([
+      db
+        .select()
+        .from(notifications)
+        .where(eq(notifications.userId, req.actor!.userId))
+        .orderBy(desc(notifications.createdAt))
+        .limit(50),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(notifications)
+        .where(and(eq(notifications.userId, req.actor!.userId), eq(notifications.read, false))),
+    ]);
+    res.json({
+      notifications: rows,
+      unreadCount: unreadRows[0]?.count ?? 0,
+    });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load notifications.');
+  }
+});
+
+app.post('/api/notifications/:id/read', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const idParam = z.string().uuid().safeParse(req.params.id);
+    if (!idParam.success) {
+      res.status(400).json({ error: 'Invalid notification id.' });
+      return;
+    }
+
+    await db
+      .update(notifications)
+      .set({ read: true })
+      .where(and(eq(notifications.id, idParam.data), eq(notifications.userId, req.actor!.userId)));
+
+    const unreadRows = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(notifications)
+      .where(and(eq(notifications.userId, req.actor!.userId), eq(notifications.read, false)));
+
+    res.json({ ok: true, unreadCount: unreadRows[0]?.count ?? 0 });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to mark notification read.');
   }
 });
 
@@ -4298,9 +4481,123 @@ app.post('/api/notifications/read-all', requireAuth, async (req: AuthRequest, re
       .update(notifications)
       .set({ read: true })
       .where(eq(notifications.userId, req.actor!.userId));
-    res.json({ ok: true });
+    res.json({ ok: true, unreadCount: 0 });
   } catch (err) {
     handleRouteError(res, err, 'Failed to mark notifications read.');
+  }
+});
+
+// ── Head Admin Announcements (Traders Only / Customers Only / Entire App) ───
+const ANNOUNCEMENT_AUDIENCE_SCHEMA = z.enum(['TRADERS', 'CUSTOMERS', 'ALL']);
+
+app.get('/api/admin/announcements', requireRoles('MAIN_HEAD_ADMIN'), async (_req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.entityType, 'platform_announcement'))
+      .orderBy(desc(auditEvents.createdAt))
+      .limit(60);
+
+    const announcements = rows.map((row) => {
+      const nv = (row.newValue || {}) as Record<string, unknown>;
+      const audience =
+        nv.audience === 'TRADERS' || nv.audience === 'CUSTOMERS' || nv.audience === 'ALL'
+          ? nv.audience
+          : 'ALL';
+      return {
+        id: row.id,
+        audience,
+        title: typeof nv.title === 'string' ? nv.title : 'Announcement',
+        message: typeof nv.message === 'string' ? nv.message : '',
+        recipientCount: typeof nv.recipientCount === 'number' ? nv.recipientCount : 0,
+        sentByEmail: row.actorEmail || 'Head Admin',
+        createdAt: row.createdAt,
+      };
+    });
+
+    res.json({ announcements });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to load announcements.');
+  }
+});
+
+app.post('/api/admin/announcements', requireRoles('MAIN_HEAD_ADMIN'), async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      audience: ANNOUNCEMENT_AUDIENCE_SCHEMA,
+      title: z.string().trim().min(2, 'Please enter a short headline.').max(120, 'Title must be 120 characters or fewer.'),
+      message: z.string().trim().min(3, 'Please enter the announcement message.').max(1500, 'Message must be 1500 characters or fewer.'),
+    });
+    const body = schema.parse(req.body ?? {});
+
+    const targetRoles: Array<'TRADER' | 'CUSTOMER'> =
+      body.audience === 'TRADERS'
+        ? ['TRADER']
+        : body.audience === 'CUSTOMERS'
+          ? ['CUSTOMER']
+          : ['TRADER', 'CUSTOMER'];
+
+    const channel =
+      body.audience === 'TRADERS'
+        ? 'ANNOUNCEMENT_TRADERS'
+        : body.audience === 'CUSTOMERS'
+          ? 'ANNOUNCEMENT_CUSTOMERS'
+          : 'ANNOUNCEMENT_ALL';
+
+    const recipients = await db
+      .select({ id: users.id, role: users.role })
+      .from(users)
+      .where(and(eq(users.status, 'ACTIVE'), inArray(users.role, targetRoles)));
+
+    const notifValues = recipients.map((u) => ({
+      userId: u.id,
+      title: body.title,
+      message: body.message,
+      channel,
+      linkPath: u.role === 'TRADER' ? '/trader' : '/account',
+      read: false,
+    }));
+
+    const BATCH_SIZE = 200;
+    for (let i = 0; i < notifValues.length; i += BATCH_SIZE) {
+      await db.insert(notifications).values(notifValues.slice(i, i + BATCH_SIZE));
+    }
+
+    const [auditRow] = await db
+      .insert(auditEvents)
+      .values({
+        actorUserId: req.actor!.userId,
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        action: 'HEAD_ADMIN_ANNOUNCEMENT_SENT',
+        entityType: 'platform_announcement',
+        entityId: body.audience,
+        newValue: {
+          audience: body.audience,
+          title: body.title,
+          message: body.message,
+          recipientCount: recipients.length,
+        },
+        reason: `Head Admin announcement to ${body.audience}`,
+      })
+      .returning();
+
+    res.status(201).json({
+      ok: true,
+      recipientCount: recipients.length,
+      announcement: {
+        id: auditRow.id,
+        audience: body.audience,
+        title: body.title,
+        message: body.message,
+        recipientCount: recipients.length,
+        sentByEmail: req.actor!.email || 'Head Admin',
+        createdAt: auditRow.createdAt,
+      },
+    });
+  } catch (err) {
+    handleRouteError(res, err, 'Failed to send announcement.');
   }
 });
 

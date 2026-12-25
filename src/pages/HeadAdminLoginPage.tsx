@@ -3,9 +3,10 @@ import { Crown, Eye, EyeOff, Lock, ShieldCheck, UserCheck, ArrowLeft, KeyRound, 
 import { saveSessionToken, signInWithGoogle } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import type { AuthUser } from '../types.ts';
 
 export function HeadAdminLoginPage() {
-  const { settings, refreshAuth } = useAuth();
+  const { settings, setAuthUser, refreshAuth } = useAuth();
   const [bootstrapNeeded, setBootstrapNeeded] = useState<boolean | null>(null);
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [fullName, setFullName] = useState('');
@@ -90,7 +91,7 @@ export function HeadAdminLoginPage() {
         credentials: 'include',
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { error?: string; sessionToken?: string };
+      const data = (await res.json()) as { error?: string; sessionToken?: string; user?: AuthUser };
       if (!res.ok) {
         setError(data.error || 'Authentication failed.');
         return;
@@ -98,7 +99,11 @@ export function HeadAdminLoginPage() {
       if (data.sessionToken) {
         saveSessionToken(data.sessionToken);
       }
-      await refreshAuth();
+      if (data.user) {
+        setAuthUser(data.user);
+      } else {
+        await refreshAuth();
+      }
       navigate('/admin', true);
     } catch {
       setError('Network error. Please try again.');
@@ -119,7 +124,7 @@ export function HeadAdminLoginPage() {
         credentials: 'include',
         body: JSON.stringify({ idToken, portal: 'ADMIN' }),
       });
-      const data = (await res.json()) as { error?: string; sessionToken?: string };
+      const data = (await res.json()) as { error?: string; sessionToken?: string; user?: AuthUser };
       if (!res.ok) {
         setError(data.error || 'Google sign-in denied for Head Admin portal.');
         return;
@@ -127,7 +132,11 @@ export function HeadAdminLoginPage() {
       if (data.sessionToken) {
         saveSessionToken(data.sessionToken);
       }
-      await refreshAuth();
+      if (data.user) {
+        setAuthUser(data.user);
+      } else {
+        await refreshAuth();
+      }
       navigate('/admin', true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');

@@ -18,8 +18,10 @@ export function saveSessionToken(token?: string | null): void {
   try {
     if (normalized) {
       window.sessionStorage.setItem(SESSION_TOKEN_KEY, normalized);
+      window.localStorage.setItem(SESSION_TOKEN_KEY, normalized);
     } else {
       window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      window.localStorage.removeItem(SESSION_TOKEN_KEY);
     }
   } catch {
     // Fallback to memory only if storage is restricted
@@ -29,7 +31,9 @@ export function saveSessionToken(token?: string | null): void {
 export function getSessionToken(): string | null {
   if (memorySessionToken) return memorySessionToken;
   try {
-    const stored = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+    const stored =
+      window.sessionStorage.getItem(SESSION_TOKEN_KEY) ||
+      window.localStorage.getItem(SESSION_TOKEN_KEY);
     if (stored) {
       memorySessionToken = stored;
       return stored;

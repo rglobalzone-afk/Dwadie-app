@@ -561,6 +561,25 @@ export function ActivationGateModal({
                   </button>
                 </div>
 
+                {!otpSentTo && (
+                  <button
+                    type="button"
+                    disabled={otpSending || otpCooldown > 0}
+                    onClick={() => {
+                      setError('');
+                      setFeedback('');
+                      void sendWhatsAppOtp(user.whatsappNumber || user.phone || whatsappNumber);
+                    }}
+                    className="w-full rounded-xl bg-[#f5c418] py-3 text-xs font-extrabold text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors"
+                  >
+                    {otpSending
+                      ? 'Sending Verification Code...'
+                      : otpCooldown > 0
+                        ? `Wait ${otpCooldown}s to Resend Code`
+                        : 'Send WhatsApp Code to Activate'}
+                  </button>
+                )}
+
                 <form onSubmit={handleVerifyOtp} className="space-y-2.5">
                   <div>
                     <label htmlFor="activation-whatsapp-otp" className="mb-1 block text-xs font-semibold text-slate-700">

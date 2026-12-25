@@ -1,6 +1,7 @@
 import { ArrowLeft, FileText, HelpCircle, Mail, MapPin, ShieldCheck, Trash2 } from 'lucide-react';
 import { DwadieGhanaLogo, DwadieTrustFooter } from '../components/DwadieGhanaBrand.tsx';
 import { DeleteAccountSection } from '../components/DeleteAccountSection.tsx';
+import { CustomerCareContactCard } from '../components/CustomerCareContactCard.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { navigate } from '../lib/router.ts';
 
@@ -44,7 +45,7 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-6 px-4 py-3 sm:px-6">
           <button
             type="button"
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/?view=market')}
             className="flex items-center gap-2 text-left shrink-0 whitespace-nowrap"
           >
             <DwadieGhanaLogo dark={false} />
@@ -76,7 +77,7 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
 
           <button
             type="button"
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/?view=market')}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#07193f] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#102a63] whitespace-nowrap shrink-0 min-h-[38px]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -146,8 +147,9 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
 
               <SectionBlock title="6. Contact">
                 <p>
-                  For privacy questions or data requests, reach Dwadie Ghana Support through your nearest verified Delivery Point or via the Help &amp; Support page.
+                  For privacy questions or data requests, reach Dwadie Ghana Customer Care below or through your nearest verified Delivery Point.
                 </p>
+                <CustomerCareContactCard variant="full" />
               </SectionBlock>
             </>
           )}
@@ -200,9 +202,24 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
           {view === 'support' && (
             <>
               <SectionBlock title="How Dwadie Works">
-                <ul className="list-disc pl-5 space-y-1.5">
+                <ul className="list-disc pl-5 space-y-2">
                   <li><strong>Browse &amp; Join Live Rooms:</strong> Explore verified traders and join live video rooms to inspect fresh stock and ask questions.</li>
-                  <li><strong>Fund Your Shopping Balance:</strong> Visit any verified Delivery Point with your permanent Market ID to deposit cash; once confirmed by the Head Admin, your balance is credited.</li>
+                  <li>
+                    <strong>Fund Your Shopping Balance:</strong> Top up in two convenient ways:
+                    <ul className="list-disc pl-5 mt-1.5 space-y-1 text-slate-600">
+                      <li><strong>MoMo, Mobile Transfer &amp; Card (Online via Paystack):</strong> Fund your wallet anytime directly from <strong>My Wallet</strong> using Mobile Money, mobile/bank transfer, or card through Paystack Ghana. Your balance updates automatically once payment is confirmed.</li>
+                      <li><strong>Physical Payment at a Delivery Point:</strong> Visit the nearest verified Dwadie Delivery Point with your permanent Market ID to make a physical cash payment; once confirmed by the Head Admin, your balance is credited.</li>
+                    </ul>
+                    {user?.role === 'CUSTOMER' && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/wallet')}
+                        className="mt-2.5 inline-flex items-center gap-2 rounded-xl bg-[#07193f] px-4 py-2 text-xs font-bold text-white hover:bg-[#102a63] min-h-[38px]"
+                      >
+                        Fund My Wallet
+                      </button>
+                    )}
+                  </li>
                   <li><strong>Safe Collection &amp; Delivery:</strong> Orders are checked at Collection Centres before dispatch. Keep your pickup PIN private until collection.</li>
                 </ul>
               </SectionBlock>
@@ -222,8 +239,9 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
                 )}
               </SectionBlock>
 
-              <SectionBlock title="Contact & Local Points">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <SectionBlock title="Customer Care & Head Office">
+                <CustomerCareContactCard variant="full" />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-2">
                   <div className="rounded-xl bg-[#eef3fb] p-4">
                     <p className="flex items-center gap-2 text-xs font-bold text-[#07193f]">
                       <MapPin className="h-4 w-4 text-[#066e5e]" />

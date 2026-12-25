@@ -41,6 +41,17 @@ export interface PlatformSettings {
   cloudflareStreamRatePer1kMinUsd?: string;
   cloudflareStorageRatePer1kMinUsd?: string;
   usdToGhsRate?: string;
+  customerCare?: CustomerCareContact;
+}
+
+export interface CustomerCareContact {
+  whatsapp: string;
+  phone: string;
+  email: string;
+  officeAddress: string;
+  officeHours: string;
+  updatedAt: string | null;
+  updatedByEmail?: string | null;
 }
 
 export interface LocationTree {

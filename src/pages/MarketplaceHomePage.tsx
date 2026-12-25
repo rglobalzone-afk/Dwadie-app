@@ -15,6 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { CustomerHeader } from '../components/CustomerHeader.tsx';
 import { DwadieTrustFooter } from '../components/DwadieGhanaBrand.tsx';
 import { LocationSelectorModal } from '../components/LocationSelectorModal.tsx';
 import { ProductDetailModal } from '../components/ProductDetailModal.tsx';
@@ -113,12 +114,50 @@ function scrollToId(id: string) {
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+function shouldStartInMarket(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('view') === 'market') return true;
+  if (window.location.hash && window.location.hash.length > 1) return true;
+  try {
+    return window.sessionStorage.getItem('dwadie_entered_market') === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function MarketplaceHomePage() {
   const { user } = useAuth();
+  const [enteredMarket, setEnteredMarket] = useState<boolean>(() => shouldStartInMarket());
   const [data, setData] = useState<HomePayload | null>(null);
   const [shopLocation, setShopLocation] = useState<ShopLocation>(() => loadSavedLocation());
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
+
+  useEffect(() => {
+    const syncMarketFlag = () => {
+      setEnteredMarket(shouldStartInMarket());
+    };
+    window.addEventListener('popstate', syncMarketFlag);
+    return () => window.removeEventListener('popstate', syncMarketFlag);
+  }, []);
+
+  const enterMarketplace = (targetId?: string) => {
+    try {
+      window.sessionStorage.setItem('dwadie_entered_market', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setEnteredMarket(true);
+    if (window.location.search !== '?view=market') {
+      window.history.replaceState({}, '', '/?view=market');
+    }
+    if (targetId) {
+      window.setTimeout(() => scrollToId(targetId), 80);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
 
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -259,8 +298,16 @@ export function MarketplaceHomePage() {
   const sym = data?.settings?.currencySymbol || 'GH₵';
   const activationFee = data?.settings?.customerActivationFee || '5.00';
 
+  const getDashboardPath = () => {
+    if (!user) return '/login';
+    if (user.role === 'TRADER') return '/trader';
+    if (user.role === 'MAIN_HEAD_ADMIN') return '/admin';
+    if (user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN') return '/ops';
+    return '/account';
+  };
+
   const handleContinueCustomer = () => {
-    if (user?.role === 'CUSTOMER') navigate('/account');
+    if (user) navigate(getDashboardPath());
     else navigate('/login?mode=register-customer');
   };
 
@@ -286,11 +333,16 @@ export function MarketplaceHomePage() {
     }
   };
 
+  const showWelcomePoster = !user && !enteredMarket;
+
   return (
     <div className="min-h-screen bg-[#eef3fb] text-[#07193f]">
+      {!showWelcomePoster && <CustomerHeader />}
+
       {/* ================================================================= */}
-      {/* FULL-PAGE EXACT DWADIE GHANA WELCOME SCREEN (No blur, clean sky)  */}
+      {/* FULL-PAGE EXACT DWADIE GHANA WELCOME SCREEN (Visitors only)       */}
       {/* ================================================================= */}
+      {showWelcomePoster && (
       <section className="relative flex min-h-[100dvh] w-full flex-col items-center justify-center overflow-hidden bg-[linear-gradient(180deg,#0877e1_0%,#5bb2f6_32%,#cce7fe_55%,#0a2c6b_62%,#06183f_84%,#030e27_100%)]">
         <div className="relative w-full max-w-full sm:w-auto sm:h-[100dvh] aspect-[2/3]">
           <img
@@ -303,7 +355,7 @@ export function MarketplaceHomePage() {
           {/* Interactive hit targets locked 1:1 over the 4 feature icons */}
           <button
             type="button"
-            onClick={() => scrollToId('products')}
+            onClick={() => enterMarketplace('products')}
             aria-label="Shop Smart"
             className="absolute left-[4%] top-[61%] h-[10%] w-[23%] rounded-xl cursor-pointer hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-[#f5c418] focus:outline-none transition-colors"
           />
@@ -315,13 +367,13 @@ export function MarketplaceHomePage() {
           />
           <button
             type="button"
-            onClick={() => scrollToId('activity')}
+            onClick={() => enterMarketplace('activity')}
             aria-label="Chat and Video Call"
             className="absolute left-[50%] top-[61%] h-[10%] w-[23%] rounded-xl cursor-pointer hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-[#f5c418] focus:outline-none transition-colors"
           />
           <button
             type="button"
-            onClick={() => scrollToId('activity')}
+            onClick={() => enterMarketplace('activity')}
             aria-label="Fast Delivery"
             className="absolute left-[73%] top-[61%] h-[10%] w-[23%] rounded-xl cursor-pointer hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-[#f5c418] focus:outline-none transition-colors"
           />
@@ -341,33 +393,34 @@ export function MarketplaceHomePage() {
           />
           <button
             type="button"
-            onClick={() => navigate('/login?mode=register-customer')}
+            onClick={() => (user ? navigate(getDashboardPath()) : navigate('/login?mode=register-customer'))}
             aria-label="Create Account"
             className="absolute left-[20%] top-[89.2%] h-[5.2%] w-[29%] rounded-lg cursor-pointer hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus:outline-none transition-colors"
           />
           <button
             type="button"
-            onClick={() => navigate('/login?mode=login')}
+            onClick={() => (user ? navigate(getDashboardPath()) : navigate('/login?mode=login'))}
             aria-label="Login"
             className="absolute left-[54%] top-[89.2%] h-[5.2%] w-[24%] rounded-lg cursor-pointer hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus:outline-none transition-colors"
           />
         </div>
 
-        {/* Quiet scroll-down cue to reach Sponsor Ads, Live Market, Products & Traders */}
+        {/* Enter Marketplace button leaves the welcome poster behind cleanly */}
         <button
           type="button"
-          onClick={() => scrollToId('discover')}
-          className="absolute bottom-3 right-3 sm:bottom-5 sm:right-6 mb-safe z-20 inline-flex items-center gap-1.5 rounded-full bg-[#07193f]/85 border border-white/25 px-3.5 py-2 text-xs font-bold text-white hover:bg-[#07193f] transition-colors"
+          onClick={() => enterMarketplace()}
+          className="absolute bottom-3 right-3 sm:bottom-5 sm:right-6 mb-safe z-20 inline-flex items-center gap-1.5 rounded-full bg-[#07193f]/90 border border-white/25 px-4 py-2.5 text-xs font-bold text-white hover:bg-[#07193f] transition-colors shadow-lg"
         >
-          {user ? 'Explore Marketplace' : 'Browse Market'}
-          <ArrowRight className="h-3.5 w-3.5 rotate-90 text-[#f5c418]" />
+          Explore Marketplace
+          <ArrowRight className="h-3.5 w-3.5 text-[#f5c418]" />
         </button>
       </section>
+      )}
 
       {/* ================================================================= */}
-      {/* BELOW THE FOLD: REAL MARKETPLACE, SPONSORS, PRODUCTS & TRADERS    */}
+      {/* MARKETPLACE, SPONSORS, PRODUCTS & TRADERS                         */}
       {/* ================================================================= */}
-      <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-12">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-12">
         {/* =============================================================== */}
         {/* GHANA LOCATION SELECTOR & GLOBAL MARKETPLACE SEARCH             */}
         {/* =============================================================== */}

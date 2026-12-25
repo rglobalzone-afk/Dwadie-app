@@ -4,7 +4,6 @@ import {
   ArrowRight,
   BadgeCheck,
   BarChart3,
-  Bell,
   Box,
   Check,
   CheckCircle2,
@@ -40,6 +39,7 @@ import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import { PremiumLiveTraderCard } from '../components/PremiumLiveTraderCard.tsx';
 import { VerifiedTag } from '../components/VerificationTag.tsx';
 import { DwadieCompanyShareCard } from '../components/DwadieCompanyShareCard.tsx';
+import { NotificationBoxButton } from '../components/NotificationBoxButton.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { isSafeEvidenceUrl } from '../lib/whatsapp.ts';
@@ -507,7 +507,6 @@ export function TraderDashboardPage() {
   const activeSession = data?.sessions?.find((s) => s.status === 'LIVE');
   const waitingCount = data?.waitingCustomers?.length ?? 0;
   const ratingValue = Number(data?.profile?.ratingAvg ?? 0);
-  const alertBadgeCount = waitingCount + (isRestricted || subState?.showMonthlyReminder ? 1 : 0);
 
   const navItems: Array<{ id: TraderTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number; alert?: boolean }> = [
     { id: 'DASHBOARD', label: 'Dashboard', icon: Store },
@@ -527,7 +526,7 @@ export function TraderDashboardPage() {
     <div className="flex h-full flex-col justify-between bg-[#07193f] text-white">
       <div>
         <div className="flex items-center justify-between px-5 pt-6 pb-5">
-          <button onClick={() => navigate('/')} className="text-left focus:outline-none">
+          <button onClick={() => navigate('/?view=market')} className="text-left focus:outline-none">
             <DwadieGhanaLogo dark />
           </button>
           <button
@@ -575,7 +574,7 @@ export function TraderDashboardPage() {
           <div className="my-3 border-t border-white/10" />
 
           <button
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/?view=market')}
             className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-blue-100/80 hover:bg-white/10 hover:text-white"
           >
             <Globe className="h-4 w-4 text-blue-200" />
@@ -647,18 +646,7 @@ export function TraderDashboardPage() {
                   <span>{data?.profile.areaName || 'Ghana'}</span>
                 </div>
 
-                <button
-                  onClick={() => setTab(isRestricted || subState?.showMonthlyReminder ? 'SUBSCRIPTION' : 'LIVE')}
-                  className="relative rounded-xl bg-[#eef3fb] p-2 text-[#07193f] hover:bg-slate-200/70"
-                  aria-label="Alerts"
-                >
-                  <Bell className="h-4 w-4" />
-                  {alertBadgeCount > 0 && (
-                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
-                      {alertBadgeCount}
-                    </span>
-                  )}
-                </button>
+                <NotificationBoxButton variant="subtle" />
 
                 <div className="flex items-center gap-2 pl-1">
                   <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#07193f] text-xs font-bold text-[#f5c418]">

@@ -776,7 +776,7 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/')}
+                onClick={() => navigate('/?view=market')}
                 className="rounded-xl border border-emerald-500/50 px-4 py-2 text-xs font-bold text-emerald-100 hover:bg-white/10"
               >
                 Back to Market
@@ -802,7 +802,7 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              onClick={() => navigate('/')}
+              onClick={() => navigate('/?view=market')}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-emerald-100 transition hover:bg-white/20"
               aria-label="Back to marketplace"
             >
