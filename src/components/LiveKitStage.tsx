@@ -19,6 +19,8 @@ import {
   Eye,
   AlertCircle,
   ShieldAlert,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 
@@ -104,6 +106,8 @@ interface LiveKitStageProps {
   isObserver: boolean;
   permissionKey: string;
   onNotice?: (msg: string) => void;
+  fullStage?: boolean;
+  viewerMode?: boolean;
 }
 
 export function LiveKitStage({
@@ -115,6 +119,8 @@ export function LiveKitStage({
   isObserver,
   permissionKey,
   onNotice,
+  fullStage = false,
+  viewerMode = false,
 }: LiveKitStageProps) {
   const roomRef = useRef<Room | null>(null);
   const audioContainerRef = useRef<HTMLDivElement | null>(null);
@@ -132,6 +138,7 @@ export function LiveKitStage({
 
   const [tiles, setTiles] = useState<TileItem[]>([]);
   const [reconnectTick, setReconnectTick] = useState(0);
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
 
   const rebuildTiles = (room: Room) => {
     const items: TileItem[] = [];
@@ -198,7 +205,7 @@ export function LiveKitStage({
         if (!json.configured || !json.url || !json.token) {
           setStatus('UNCONFIGURED');
           setStatusNote(
-            json.note || 'WebSocket signaling active. Add LiveKit keys in Secrets to enable live video & audio.',
+            json.note || 'Real-time chat active. Live video & audio server is not configured yet.',
           );
           return;
         }
@@ -285,7 +292,7 @@ export function LiveKitStage({
       } catch (err) {
         if (!cancelled) {
           setStatus('ERROR');
-          setStatusNote(err instanceof Error ? err.message : 'Unable to connect to LiveKit video server.');
+          setStatusNote(err instanceof Error ? err.message : 'Unable to connect to the live video server.');
         }
       }
     };
@@ -380,18 +387,24 @@ export function LiveKitStage({
   const sideTiles = tiles.filter((t) => t !== hostTile && (t.videoTrack || t.hasAudio));
 
   return (
-    <div className="space-y-3">
+    <div className={fullStage ? 'relative h-full w-full' : 'space-y-3'}>
       {/* Hidden container for LiveKit remote audio playback */}
       <div ref={audioContainerRef} className="hidden" aria-hidden="true" />
 
       {/* Main Live Broadcast Stage */}
-      <div className="relative overflow-hidden rounded-2xl border border-violet-500/25 bg-[#090616] aspect-[16/10] sm:aspect-[16/9]">
+      <div
+        className={
+          fullStage
+            ? 'relative h-full w-full overflow-hidden bg-[#05080f]'
+            : 'relative overflow-hidden rounded-2xl border border-violet-500/25 bg-[#090616] aspect-[16/10] sm:aspect-[16/9]'
+        }
+      >
         {hostTile?.videoTrack ? (
           <AttachedVideo
             track={hostTile.videoTrack}
             muted={hostTile.isLocal}
             mirror={hostTile.isLocal && facingMode === 'user'}
-            className="h-full w-full object-cover"
+            className={`h-full w-full ${fitMode === 'contain' ? 'object-contain bg-black' : 'object-cover'}`}
           />
         ) : (
           <img
@@ -405,40 +418,44 @@ export function LiveKitStage({
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/40" />
 
         {/* Top Status Badges */}
-        <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm">
-              <Radio
-                className={`h-3.5 w-3.5 ${
-                  status === 'CONNECTED'
-                    ? 'text-emerald-400'
-                    : status === 'CONNECTING' || status === 'RECONNECTING'
-                      ? 'text-amber-400 animate-pulse'
-                      : 'text-slate-400'
-                }`}
-              />
-              {status === 'CONNECTED'
-                ? 'LiveKit Connected'
-                : status === 'CONNECTING'
-                  ? 'Connecting video...'
-                  : status === 'RECONNECTING'
-                    ? 'Reconnecting...'
-                    : status === 'UNCONFIGURED'
-                      ? 'Signaling Only'
-                      : 'Video Offline'}
-            </span>
-            {isObserver && (
-              <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 backdrop-blur-sm">
-                <Eye className="h-3.5 w-3.5" />
-                Watching Live · Read Only
+        <div className={`absolute left-3 right-3 flex flex-wrap items-center justify-between gap-2 ${viewerMode ? 'top-16 z-20' : 'top-3'}`}>
+          {!viewerMode ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm">
+                <Radio
+                  className={`h-3.5 w-3.5 ${
+                    status === 'CONNECTED'
+                      ? 'text-emerald-400'
+                      : status === 'CONNECTING' || status === 'RECONNECTING'
+                        ? 'text-amber-400 animate-pulse'
+                        : 'text-slate-400'
+                  }`}
+                />
+                {status === 'CONNECTED'
+                  ? 'Live Video Connected'
+                  : status === 'CONNECTING'
+                    ? 'Connecting video...'
+                    : status === 'RECONNECTING'
+                      ? 'Reconnecting...'
+                      : status === 'UNCONFIGURED'
+                        ? 'Signaling Only'
+                        : 'Video Offline'}
               </span>
-            )}
-          </div>
+              {isObserver && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 backdrop-blur-sm">
+                  <Eye className="h-3.5 w-3.5" />
+                  Watching Live · Read Only
+                </span>
+              )}
+            </div>
+          ) : (
+            <div />
+          )}
 
           {audioBlocked && status === 'CONNECTED' && (
             <button
               onClick={() => void enableAudio()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white shadow-lg hover:bg-emerald-400 animate-pulse"
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white shadow-lg hover:bg-emerald-400 motion-safe:animate-pulse"
             >
               <Volume2 className="h-4 w-4" />
               Tap to Hear Live Audio
@@ -453,7 +470,7 @@ export function LiveKitStage({
               {isHost
                 ? isRestricted
                   ? 'Publishing paused until your monthly subscription is settled.'
-                  : 'Connected to LiveKit — tap "Turn Camera On" below to start broadcasting.'
+                  : 'Connected to live stream — tap "Turn Camera On" below to start broadcasting.'
                 : `Waiting for ${traderName} to turn on their camera...`}
             </p>
           </div>
@@ -479,64 +496,124 @@ export function LiveKitStage({
         )}
 
         {/* Bottom Host / Approved Speaker Media Controls */}
-        <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-medium text-white drop-shadow">
-            {hostTile ? `${hostTile.displayName} ${hostTile.role === 'HOST' ? '(Host)' : ''}` : traderName}
+        {viewerMode ? (
+          <div className="absolute right-3 top-16 z-20 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => setFitMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/65"
+              title={fitMode === 'cover' ? 'Fit full frame' : 'Fill screen'}
+              aria-label={fitMode === 'cover' ? 'Fit full frame' : 'Fill screen'}
+            >
+              {fitMode === 'cover' ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+            {status === 'CONNECTED' && canPublishAudio && !isRestricted && (
+              <button
+                disabled={mediaBusy}
+                onClick={() => void toggleMic()}
+                className={`flex h-10 w-10 items-center justify-center rounded-full text-white shadow transition disabled:opacity-50 ${
+                  micOn
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'border border-white/25 bg-black/55 hover:bg-black/75'
+                }`}
+                title={micOn ? 'Mute mic' : 'Unmute mic'}
+                aria-label={micOn ? 'Mute mic' : 'Unmute mic'}
+              >
+                {micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+              </button>
+            )}
           </div>
-
-          {status === 'CONNECTED' && (canPublishVideo || canPublishAudio) && !isRestricted && (
-            <div className="flex flex-wrap items-center gap-2">
-              {canPublishAudio && (
-                <button
-                  disabled={mediaBusy}
-                  onClick={() => void toggleMic()}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                    micOn
-                      ? 'bg-emerald-600 text-white hover:bg-emerald-500'
-                      : 'bg-black/70 border border-white/25 text-white hover:bg-white/20'
-                  }`}
-                >
-                  {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-                  {micOn ? 'Mic Live' : 'Unmute Mic'}
-                </button>
-              )}
-
-              {canPublishVideo && (
-                <button
-                  disabled={mediaBusy}
-                  onClick={() => void toggleCamera()}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                    camOn
-                      ? 'bg-rose-600 text-white hover:bg-rose-500'
-                      : 'bg-violet-600 text-white hover:bg-violet-500'
-                  }`}
-                >
-                  {camOn ? <Camera className="h-3.5 w-3.5" /> : <CameraOff className="h-3.5 w-3.5" />}
-                  {camOn ? 'Camera On' : 'Turn Camera On'}
-                </button>
-              )}
-
-              {canPublishVideo && camOn && (
-                <button
-                  disabled={mediaBusy}
-                  onClick={() => void flipCamera()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-black/70 border border-white/25 px-2.5 py-2 text-xs text-white hover:bg-white/20"
-                  title="Switch front/rear camera"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Flip
-                </button>
-              )}
+        ) : (
+          <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-white drop-shadow">
+              {hostTile ? `${hostTile.displayName} ${hostTile.role === 'HOST' ? '(Host)' : ''}` : traderName}
             </div>
-          )}
-        </div>
+
+            {status === 'CONNECTED' && (canPublishVideo || canPublishAudio) && !isRestricted && (
+              <div className="flex flex-wrap items-center gap-2">
+                {canPublishAudio && (
+                  <button
+                    disabled={mediaBusy}
+                    onClick={() => void toggleMic()}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      micOn
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                        : 'bg-black/70 border border-white/25 text-white hover:bg-white/20'
+                    }`}
+                  >
+                    {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+                    {micOn ? 'Mic Live' : 'Unmute Mic'}
+                  </button>
+                )}
+
+                {canPublishVideo && (
+                  <button
+                    disabled={mediaBusy}
+                    onClick={() => void toggleCamera()}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      camOn
+                        ? 'bg-rose-600 text-white hover:bg-rose-500'
+                        : 'bg-violet-600 text-white hover:bg-violet-500'
+                    }`}
+                  >
+                    {camOn ? <Camera className="h-3.5 w-3.5" /> : <CameraOff className="h-3.5 w-3.5" />}
+                    {camOn ? 'Camera On' : 'Turn Camera On'}
+                  </button>
+                )}
+
+                {canPublishVideo && camOn && (
+                  <button
+                    disabled={mediaBusy}
+                    onClick={() => void flipCamera()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-black/70 border border-white/25 px-2.5 py-2 text-xs text-white hover:bg-white/20"
+                    title="Switch front/rear camera"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Flip
+                  </button>
+                )}
+
+                {fullStage && (
+                  <button
+                    type="button"
+                    onClick={() => setFitMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
+                    className="inline-flex items-center justify-center rounded-lg border border-white/25 bg-black/60 p-2 text-white hover:bg-white/20"
+                    title={fitMode === 'cover' ? 'Fit full frame' : 'Fill screen'}
+                  >
+                    {fitMode === 'cover' ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {fullStage && !(status === 'CONNECTED' && (canPublishVideo || canPublishAudio) && !isRestricted) && (
+              <button
+                type="button"
+                onClick={() => setFitMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
+                className="inline-flex items-center justify-center rounded-lg border border-white/25 bg-black/60 p-2 text-white hover:bg-white/20"
+                title={fitMode === 'cover' ? 'Fit full frame' : 'Fill screen'}
+              >
+                {fitMode === 'cover' ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Co-Speakers / Approved Customer Video Strip */}
       {sideTiles.length > 0 && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div
+          className={
+            fullStage
+              ? 'pointer-events-none absolute right-3 top-14 z-10 flex flex-col gap-2 w-28 sm:w-36'
+              : 'grid grid-cols-2 gap-3 sm:grid-cols-4'
+          }
+        >
           {sideTiles.map((tile) => (
-            <div key={tile.identity} className="relative overflow-hidden rounded-xl border border-white/15 bg-[#15102c] aspect-video">
+            <div
+              key={tile.identity}
+              className="pointer-events-auto relative overflow-hidden rounded-xl border border-white/20 bg-[#15102c] aspect-video shadow-lg"
+            >
               {tile.videoTrack ? (
                 <AttachedVideo
                   track={tile.videoTrack}
@@ -546,10 +623,10 @@ export function LiveKitStage({
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-900/60 to-indigo-900/60">
-                  <Mic className="h-6 w-6 text-emerald-400" />
+                  <Mic className="h-5 w-5 text-emerald-400" />
                 </div>
               )}
-              <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between rounded-md bg-black/65 px-2 py-0.5 text-[10px] text-white backdrop-blur-sm">
+              <div className="absolute bottom-1 left-1 right-1 flex items-center justify-between rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] text-white backdrop-blur-sm">
                 <span className="truncate">{tile.displayName}</span>
                 {tile.hasAudio && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0 ml-1" />}
               </div>
@@ -557,15 +634,17 @@ export function LiveKitStage({
           ))}
         </div>
       )}
-      {/* Always-visible Audio & Video Safe Stream Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-950/45 px-3.5 py-2 text-[11px] text-amber-100">
-        <span className="inline-flex items-center gap-2">
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-          <span>
-            <strong className="text-amber-200">Safe Stream Guard:</strong> Never say or show phone numbers, WhatsApp, MoMo, bank details, or home/shop addresses on live audio, video, or chat.
+      {/* Always-visible Audio & Video Safe Stream Bar (only in non-fullStage mode; in fullStage it lives inside the Controls/Safety tab) */}
+      {!fullStage && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-950/45 px-3.5 py-2 text-[11px] text-amber-100">
+          <span className="inline-flex items-center gap-2">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>
+              <strong className="text-amber-200">Safe Stream Guard:</strong> Never say or show phone numbers, WhatsApp, MoMo, bank details, or home/shop addresses on live audio, video, or chat.
+            </span>
           </span>
-        </span>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

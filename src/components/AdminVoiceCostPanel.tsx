@@ -325,7 +325,7 @@ export function AdminVoiceCostPanel() {
                 : 'bg-amber-100 text-amber-800'
             }`}
           >
-            Cloudflare: {streamingStatus.cloudflare.configured ? 'Configured' : 'Not Configured'}
+            Broadcast: {streamingStatus.cloudflare.configured ? 'Configured' : 'Not Configured'}
           </span>
           <span
             className={`rounded-full px-3 py-1 ${
@@ -334,7 +334,7 @@ export function AdminVoiceCostPanel() {
                 : 'bg-rose-100 text-rose-800'
             }`}
           >
-            LiveKit: {streamingStatus.livekit.configured ? 'Configured' : 'Missing'}
+            Voice Bridge: {streamingStatus.livekit.configured ? 'Configured' : 'Missing'}
           </span>
         </div>
       </div>
@@ -380,7 +380,7 @@ export function AdminVoiceCostPanel() {
             ${totals.estimatedTotalUsd.toFixed(4)}
           </p>
           <p className="text-[10px] text-amber-800">
-            ≈ {currencySymbol} {totals.estimatedTotalGhs.toFixed(2)} (LK ${totals.estimatedLivekitUsd.toFixed(3)} · CF ${totals.estimatedCloudflareUsd.toFixed(3)})
+            ≈ {currencySymbol} {totals.estimatedTotalGhs.toFixed(2)} (Voice ${totals.estimatedLivekitUsd.toFixed(3)} · Broadcast ${totals.estimatedCloudflareUsd.toFixed(3)})
           </p>
         </div>
 
@@ -461,7 +461,7 @@ export function AdminVoiceCostPanel() {
             <p className="text-[10px] text-blue-700">Invoice actuals for {actualTarget.monthKey}</p>
           </div>
           <label className="space-y-1">
-            <span className="block text-[10px] font-bold uppercase text-blue-800">LiveKit USD</span>
+            <span className="block text-[10px] font-bold uppercase text-blue-800">Voice Bridge USD</span>
             <input
               type="number"
               step="any"
@@ -473,7 +473,7 @@ export function AdminVoiceCostPanel() {
             />
           </label>
           <label className="space-y-1">
-            <span className="block text-[10px] font-bold uppercase text-blue-800">Cloudflare USD</span>
+            <span className="block text-[10px] font-bold uppercase text-blue-800">Broadcast USD</span>
             <input
               type="number"
               step="any"
@@ -572,7 +572,7 @@ export function AdminVoiceCostPanel() {
               placeholder="Optional note sent to trader (e.g., Complimentary 6h showcase pass)"
               value={grantForm.note}
               onChange={(e) => setGrantForm((prev) => ({ ...prev, note: e.target.value }))}
-              className="min-w-[200px] flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              className="min-w-0 w-full sm:min-w-[200px] flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
             />
             <div className="flex items-center gap-1">
               {['1', '7', '30'].map((d) => (
@@ -732,9 +732,9 @@ export function AdminVoiceCostPanel() {
             ['standardVoiceMonthlyMinutes', 'Standard Min/Month'],
             ['premiumVoiceMonthlyMinutes', 'Premium Min/Month'],
             ['voiceIdleGraceSeconds', 'Idle Grace (sec)'],
-            ['livekitRatePerParticipantMinUsd', 'LiveKit USD/p-min'],
-            ['cloudflareStreamRatePer1kMinUsd', 'CF Delivery $/1k min'],
-            ['cloudflareStorageRatePer1kMinUsd', 'CF Storage $/1k min'],
+            ['livekitRatePerParticipantMinUsd', 'Voice USD/p-min'],
+            ['cloudflareStreamRatePer1kMinUsd', 'Broadcast Delivery $/1k min'],
+            ['cloudflareStorageRatePer1kMinUsd', 'Broadcast Storage $/1k min'],
             ['usdToGhsRate', 'USD → GHS Rate'],
           ].map(([key, label]) => (
             <label key={key} className="space-y-1">

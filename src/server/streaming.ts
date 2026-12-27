@@ -74,8 +74,8 @@ export function getCloudflareStreamStatus() {
     customerSubdomain: customerSubdomain || null,
     missingEnv,
     note: configured
-      ? 'Cloudflare Stream configured for scalable live broadcasting (viewers consume zero LiveKit participant minutes).'
-      : 'Cloudflare Stream is not configured yet. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_STREAM_API_TOKEN in Settings → Secrets to offload live viewers from WebRTC.',
+      ? 'Broadcast streaming configured for scalable live video (viewers consume zero voice-bridge minutes).'
+      : 'Broadcast streaming is not configured yet. Live rooms will use standard interactive video.',
   };
 }
 
@@ -298,10 +298,10 @@ export function getHybridStreamingStatus() {
     livekit: lk,
     note:
       mode === 'HYBRID_CLOUDFLARE'
-        ? 'Hybrid mode active: Cloudflare Stream delivers live video to all viewers; LiveKit activates strictly on demand for approved voice speakers.'
+        ? 'Hybrid mode active: Broadcast streaming delivers live video to all viewers; Live Voice activates strictly on demand for approved speakers.'
         : mode === 'LIVEKIT_FALLBACK'
-          ? 'LiveKit SFU active for video & voice. Add Cloudflare Stream credentials to offload viewers and cut WebRTC participant costs.'
-          : 'WebSocket chat, voice queue, and product orders are active. Add Cloudflare Stream & LiveKit credentials to enable live video and voice.',
+          ? 'Interactive live video & voice active. Add broadcast streaming credentials to offload viewers and reduce costs.'
+          : 'Live chat, voice queue, and product orders are active. Configure streaming credentials to enable live video and voice.',
   };
 }
 
@@ -428,7 +428,7 @@ export async function startLiveKitEgressToCloudflare(params: {
 }): Promise<{ egressId: string | null; error?: string }> {
   const cfg = getLiveKitEnv();
   if (!cfg.configured) {
-    return { egressId: null, error: 'LiveKit is not configured.' };
+    return { egressId: null, error: 'Live audio relay is not configured.' };
   }
   try {
     const egressClient = new EgressClient(cfg.httpUrl, cfg.apiKey, cfg.apiSecret);

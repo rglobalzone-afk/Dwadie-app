@@ -6,7 +6,9 @@ import {
   Clock,
   Crown,
   Eye,
+  EyeOff,
   Flag,
+  Heart,
   HelpCircle,
   Lock,
   MessageSquare,
@@ -15,6 +17,7 @@ import {
   Pin,
   Radio,
   Send,
+  Share2,
   Shield,
   ShieldAlert,
   ShoppingBag,
@@ -26,6 +29,7 @@ import {
   AlertCircle,
   StopCircle,
   Handshake,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { ActivationGateModal } from '../components/ActivationGateModal.tsx';
 import { CloudflareStreamPlayer } from '../components/CloudflareStreamPlayer.tsx';
@@ -48,6 +52,7 @@ import type {
 
 interface LiveMessage {
   id: string;
+  clientMessageId?: string;
   senderName: string;
   senderRole: string;
   senderMarketId?: string | null;
@@ -111,7 +116,8 @@ interface SessionPayload {
   politeReminderText?: string;
 }
 
-type ChatTab = 'ALL' | 'QUESTIONS' | 'OFFERS' | 'PRODUCTS';
+type ChatTab = 'ALL' | 'QUESTIONS' | 'OFFERS';
+type StageTab = 'CHAT' | 'SHOP' | 'PEOPLE' | 'CONTROLS' | null;
 
 const AVATAR_PALETTE = [
   'bg-blue-600',
@@ -166,6 +172,13 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const [pinnedAnnouncement, setPinnedAnnouncement] = useState('');
   const [pinDraft, setPinDraft] = useState('');
   const [chatTab, setChatTab] = useState<ChatTab>('ALL');
+  const [stageTab, setStageTab] = useState<StageTab>(null);
+  const [unreadCustomerMessages, setUnreadCustomerMessages] = useState(0);
+  const [latestCustomerToast, setLatestCustomerToast] = useState<LiveMessage | null>(null);
+  const [viewerSheet, setViewerSheet] = useState<'SHOP' | 'PEOPLE' | 'SAFETY' | null>(null);
+  const [chatOverlayOpen, setChatOverlayOpen] = useState(true);
+  const [likeCount, setLikeCount] = useState(0);
+  const [floatingHearts, setFloatingHearts] = useState<Array<{ id: number; color: string; dx: number; dxEnd: number }>>([]);
   const [chatText, setChatText] = useState('');
   const [bargainMode, setBargainMode] = useState(false);
   const [incomingRequest, setIncomingRequest] = useState<{ requestRef: string; productName: string; quantity: number; agreedUnitPrice: string } | null>(null);
@@ -190,6 +203,11 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const viewerChatScrollRef = useRef<HTMLDivElement>(null);
+  const heartIdRef = useRef(0);
+  const stageTabRef = useRef<StageTab>(null);
+  const isHostTraderRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
 
   const isCustomer = user?.role === 'CUSTOMER';
   const isActivatedCustomer = Boolean(isCustomer && user?.customerProfile?.isActivated);
@@ -199,11 +217,12 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
     try {
       const r = await apiFetch(`/api/live/sessions/${sessionId}`);
       if (!r.ok) {
+        const errJson = (await r.json().catch(() => ({}))) as { error?: string };
         if (r.status === 404) {
-          setLoadError('This live market session was not found or has been removed.');
+          setLoadError(errJson.error || 'This live market session was not found or has been removed.');
           return;
         }
-        throw new Error(`HTTP ${r.status}`);
+        throw new Error(errJson.error || `HTTP ${r.status}`);
       }
       const payload = (await r.json()) as SessionPayload;
       setLoadError(null);
@@ -221,12 +240,13 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
       setActiveProduct(payload.activeProduct);
       setPinnedAnnouncement(payload.session.pinnedAnnouncement || payload.session.announcement || '');
       setPinDraft(payload.session.pinnedAnnouncement || payload.session.announcement || '');
-    } catch {
+    } catch (err) {
       if (attempt < 1) {
         window.setTimeout(() => void loadSession(attempt + 1), 650);
         return;
       }
-      setLoadError((prev) => prev || 'Could not load this live market session right now. Please try again.');
+      const msg = err instanceof Error && err.message ? err.message : 'Could not load this live market session right now. Please try again.';
+      setLoadError((prev) => prev || msg);
     }
   }, [sessionId]);
 
@@ -241,12 +261,63 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   }, [data?.session.status]);
 
   useEffect(() => {
-    chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages.length, chatTab]);
+    stageTabRef.current = stageTab;
+    if (stageTab === 'CHAT') {
+      setUnreadCustomerMessages(0);
+      setLatestCustomerToast(null);
+    }
+  }, [stageTab]);
 
-  // WebSocket signaling & live market chat (independent of Cloudflare & LiveKit!)
+  useEffect(() => {
+    isHostTraderRef.current = Boolean(user?.role === 'TRADER' && data && user.traderProfile?.id === data.trader?.id);
+  }, [user?.role, user?.traderProfile?.id, data]);
+
+  useEffect(() => {
+    chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: 'smooth' });
+    viewerChatScrollRef.current?.scrollTo({ top: viewerChatScrollRef.current.scrollHeight, behavior: 'smooth' });
+  }, [messages.length, chatTab, stageTab, chatOverlayOpen]);
+
+  const handleSendLike = useCallback(() => {
+    setLikeCount((c) => c + 1);
+    const palette = ['#fb7185', '#facc15', '#34d399', '#f43f5e', '#fde047'];
+    const id = ++heartIdRef.current;
+    const dx = Math.round((Math.random() - 0.5) * 26);
+    const dxEnd = Math.round((Math.random() - 0.5) * 48);
+    const color = palette[id % palette.length];
+    setFloatingHearts((prev) => [...prev.slice(-14), { id, color, dx, dxEnd }]);
+    window.setTimeout(() => {
+      setFloatingHearts((prev) => prev.filter((h) => h.id !== id));
+    }, 1850);
+  }, []);
+
+  const handleShareLive = useCallback(async () => {
+    const shareUrl = window.location.href;
+    const shareTitle = data?.session.title || 'Dwadie Live Market';
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: shareTitle, url: shareUrl });
+        return;
+      }
+      await navigator.clipboard?.writeText(shareUrl);
+      setNotice('Live link copied! Share it with friends.');
+    } catch {
+      // User cancelled share or clipboard blocked
+      try {
+        await navigator.clipboard?.writeText(shareUrl);
+        setNotice('Live link copied! Share it with friends.');
+      } catch {
+        setNotice('Copy the page address from your browser to share this live market.');
+      }
+    }
+  }, [data?.session.title]);
+
+  // WebSocket signaling & live market chat with instant auto-reconnect & keepalive
   useEffect(() => {
     let closed = false;
+    let reconnectAttempt = 0;
+    let reconnectTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let activeWs: WebSocket | null = null;
 
     if (user && canConverse) {
       void apiFetch(`/api/live/sessions/${sessionId}/join`, { method: 'POST' }).then(async (r) => {
@@ -257,140 +328,191 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
       });
     }
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/live`);
-    wsRef.current = ws;
+    const connectWs = () => {
+      if (closed) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws/live`);
+      activeWs = ws;
+      wsRef.current = ws;
 
-    ws.onopen = async () => {
-      if (user && canConverse) {
-        let authToken = getSessionToken();
-        if (!authToken && auth.currentUser) {
-          try {
-            authToken = await auth.currentUser.getIdToken();
-          } catch {
-            // Fall back to HttpOnly cookie when available
+      ws.onopen = async () => {
+        reconnectAttempt = 0;
+        if (pingTimer) window.clearInterval(pingTimer);
+        pingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
           }
-        }
-        if (closed || ws.readyState !== WebSocket.OPEN) return;
-        ws.send(
-          JSON.stringify({
-            type: 'room:join',
-            sessionId,
-            authToken: authToken || undefined,
-          }),
-        );
-      } else {
-        ws.send(JSON.stringify({ type: 'room:observe', sessionId }));
-      }
-    };
+        }, 25000);
 
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as { event: string; payload: unknown };
-        if (msg.event === 'room:error') {
-          const errPayload = msg.payload as { code?: string; message?: string };
-          if (errPayload.code === 'ACTIVATION_REQUIRED') {
-            if (!user) redirectToRegisterCustomer();
-            else setGateOpen(true);
-          } else if (errPayload.code === 'CONTACT_BLOCKED') {
-            setSafetyAlert(
-              errPayload.message ||
-                'Blocked: phone numbers, emails, addresses, and off-app contact details cannot be shared in live rooms.',
-            );
-          } else if (errPayload.message) {
-            setNotice(errPayload.message);
+        if (user && canConverse) {
+          let authToken = getSessionToken();
+          if (!authToken && auth.currentUser) {
+            try {
+              authToken = await auth.currentUser.getIdToken();
+            } catch {
+              // Fall back to HttpOnly cookie when available
+            }
           }
-        } else if (msg.event === 'presence:updated') {
-          const p = msg.payload as {
-            viewerCount: number;
-            registeredViewerCount?: number;
-            guestViewerCount?: number;
-            participants: LiveParticipant[];
-          };
-          setViewerCount(p.viewerCount);
-          if (typeof p.registeredViewerCount === 'number') setRegisteredViewerCount(p.registeredViewerCount);
-          if (typeof p.guestViewerCount === 'number') setGuestViewerCount(p.guestViewerCount);
-          if (p.participants) setParticipants(p.participants);
-        } else if (msg.event === 'message:created') {
-          const m = msg.payload as LiveMessage;
-          setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
-        } else if (msg.event === 'product:featured') {
-          const p = msg.payload as { product: ProductRecord };
-          if (p.product) setActiveProduct(p.product);
-        } else if (msg.event === 'announcement:pinned') {
-          const p = msg.payload as { text: string };
-          setPinnedAnnouncement(p.text || '');
-        } else if (msg.event === 'purchase_request:created') {
-          setIncomingRequest(msg.payload as { requestRef: string; productName: string; quantity: number; agreedUnitPrice: string });
-        } else if (msg.event === 'participant:updated') {
-          const u = msg.payload as Partial<LiveParticipant> & { userId: string };
-          setParticipants((prev) => prev.map((x) => (x.userId === u.userId ? { ...x, ...u } : x)));
-        } else if (msg.event === 'session:status') {
-          const s = msg.payload as { status: string };
-          setData((prev) => (prev ? { ...prev, session: { ...prev.session, status: s.status } } : prev));
-          if (s.status === 'ENDED') {
-            setActiveVoiceSessions([]);
-            setMyVoiceSession(null);
-            setNotice('This live market session has ended.');
-          }
-        } else if (msg.event === 'voice:queue_updated') {
-          const q = (msg.payload as { queue: VoiceRequestRecord[] }).queue || [];
-          setVoiceRequests(q);
-          if (user) {
-            setMyVoiceRequest(q.find((r) => r.userId === user.userId) ?? null);
-          }
-        } else if (msg.event === 'voice:request_created') {
-          void loadSession();
-        } else if (msg.event === 'voice:approved') {
-          const payload = msg.payload as { voiceSession: VoiceSessionRecord; mode: 'PRIVATE' | 'PUBLIC' };
-          setMyVoiceSession(payload.voiceSession);
-          setMyVoiceRequest(null);
-          setNotice(
-            payload.mode === 'PUBLIC'
-              ? 'Your request was approved in PUBLIC voice mode. Everyone watching can hear you once the trader unmutes your mic.'
-              : 'Your request was approved in PRIVATE voice mode. Only you and the trader can hear each other.',
+          if (closed || ws.readyState !== WebSocket.OPEN) return;
+          ws.send(
+            JSON.stringify({
+              type: 'room:join',
+              sessionId,
+              authToken: authToken || undefined,
+            }),
           );
-        } else if (msg.event === 'voice:declined') {
-          const p = msg.payload as { reason?: string };
-          setMyVoiceRequest(null);
-          setNotice(p.reason || 'Your request to speak was declined by the trader.');
-        } else if (msg.event === 'voice:session_started') {
-          const vs = (msg.payload as { voiceSession: VoiceSessionRecord }).voiceSession;
-          if (vs) {
-            setActiveVoiceSessions((prev) => (prev.some((x) => x.id === vs.id) ? prev : [...prev, vs]));
-            if (user && vs.customerUserId === user.userId) setMyVoiceSession(vs);
-          }
-        } else if (msg.event === 'voice:mode_changed') {
-          const p = msg.payload as { voiceSessionId: string; customerUserId: string; mode: 'PRIVATE' | 'PUBLIC'; notice?: string };
-          setActiveVoiceSessions((prev) => prev.map((x) => (x.id === p.voiceSessionId ? { ...x, mode: p.mode } : x)));
-          setMyVoiceSession((prev) => (prev && prev.id === p.voiceSessionId ? { ...prev, mode: p.mode } : prev));
-          if (p.notice && user?.userId === p.customerUserId) setNotice(p.notice);
-        } else if (msg.event === 'voice:mic_updated') {
-          const p = msg.payload as { voiceSessionId: string; isMuted: boolean; status: VoiceSessionRecord['status'] };
-          setActiveVoiceSessions((prev) => prev.map((x) => (x.id === p.voiceSessionId ? { ...x, isMuted: p.isMuted, status: p.status } : x)));
-          setMyVoiceSession((prev) => (prev && prev.id === p.voiceSessionId ? { ...prev, isMuted: p.isMuted, status: p.status } : prev));
-        } else if (msg.event === 'voice:reminder_sent') {
-          const p = msg.payload as { message: string };
-          setNotice(`Trader reminder: ${p.message}`);
-        } else if (msg.event === 'voice:session_ended') {
-          const p = msg.payload as { voiceSessionId: string; customerUserId: string; politeMessage?: string };
-          setActiveVoiceSessions((prev) => prev.filter((x) => x.id !== p.voiceSessionId));
-          if (user && p.customerUserId === user.userId) {
-            setMyVoiceSession(null);
-            setNotice(p.politeMessage || 'Your voice conversation has ended. Thank you for speaking!');
-          }
-        } else if (msg.event === 'voice:capacity_updated') {
-          const p = msg.payload as { voiceMaxParticipants: number };
-          setData((prev) => (prev ? { ...prev, session: { ...prev.session, voiceMaxParticipants: p.voiceMaxParticipants } } : prev));
+        } else {
+          ws.send(JSON.stringify({ type: 'room:observe', sessionId }));
         }
-      } catch {
-        // ignore malformed frame
-      }
+      };
+
+      ws.onclose = () => {
+        if (pingTimer) {
+          window.clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (closed) return;
+        const delay = Math.min(5000, 700 * Math.pow(1.6, reconnectAttempt));
+        reconnectAttempt += 1;
+        reconnectTimer = window.setTimeout(connectWs, delay);
+      };
+
+      ws.onerror = () => {
+        // onclose handles fast reconnect
+      };
+
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as { event: string; payload: unknown };
+          if (msg.event === 'pong') return;
+          if (msg.event === 'room:error') {
+            const errPayload = msg.payload as { code?: string; message?: string };
+            if (errPayload.code === 'ACTIVATION_REQUIRED') {
+              if (!user) redirectToRegisterCustomer();
+              else setGateOpen(true);
+            } else if (errPayload.code === 'CONTACT_BLOCKED') {
+              setSafetyAlert(
+                errPayload.message ||
+                  'Blocked: phone numbers, emails, addresses, and off-app contact details cannot be shared in live rooms.',
+              );
+            } else if (errPayload.message) {
+              setNotice(errPayload.message);
+            }
+          } else if (msg.event === 'presence:updated') {
+            const p = msg.payload as {
+              viewerCount: number;
+              registeredViewerCount?: number;
+              guestViewerCount?: number;
+              participants: LiveParticipant[];
+            };
+            setViewerCount(p.viewerCount);
+            if (typeof p.registeredViewerCount === 'number') setRegisteredViewerCount(p.registeredViewerCount);
+            if (typeof p.guestViewerCount === 'number') setGuestViewerCount(p.guestViewerCount);
+            if (p.participants) setParticipants(p.participants);
+          } else if (msg.event === 'message:created') {
+            const m = msg.payload as LiveMessage;
+            setMessages((prev) => {
+              // Replace optimistic echo with authoritative server message without duplicating
+              if (m.clientMessageId) {
+                const optIdx = prev.findIndex((x) => x.id === m.clientMessageId || x.clientMessageId === m.clientMessageId);
+                if (optIdx >= 0) {
+                  const next = [...prev];
+                  next[optIdx] = m;
+                  return next;
+                }
+              }
+              return prev.some((x) => x.id === m.id) ? prev : [...prev, m];
+            });
+            // Show red unread indicator & instant floating preview when a customer messages the host trader
+            if (isHostTraderRef.current && m.senderRole !== 'TRADER' && stageTabRef.current !== 'CHAT') {
+              setUnreadCustomerMessages((c) => c + 1);
+              setLatestCustomerToast(m);
+              if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+              toastTimerRef.current = window.setTimeout(() => setLatestCustomerToast(null), 7000);
+            }
+          } else if (msg.event === 'product:featured') {
+            const p = msg.payload as { product: ProductRecord };
+            if (p.product) setActiveProduct(p.product);
+          } else if (msg.event === 'announcement:pinned') {
+            const p = msg.payload as { text: string };
+            setPinnedAnnouncement(p.text || '');
+          } else if (msg.event === 'purchase_request:created') {
+            setIncomingRequest(msg.payload as { requestRef: string; productName: string; quantity: number; agreedUnitPrice: string });
+          } else if (msg.event === 'participant:updated') {
+            const u = msg.payload as Partial<LiveParticipant> & { userId: string };
+            setParticipants((prev) => prev.map((x) => (x.userId === u.userId ? { ...x, ...u } : x)));
+          } else if (msg.event === 'session:status') {
+            const s = msg.payload as { status: string };
+            setData((prev) => (prev ? { ...prev, session: { ...prev.session, status: s.status } } : prev));
+            if (s.status === 'ENDED') {
+              setActiveVoiceSessions([]);
+              setMyVoiceSession(null);
+              setNotice('This live market session has ended.');
+            }
+          } else if (msg.event === 'voice:queue_updated') {
+            const q = (msg.payload as { queue: VoiceRequestRecord[] }).queue || [];
+            setVoiceRequests(q);
+            if (user) {
+              setMyVoiceRequest(q.find((r) => r.userId === user.userId) ?? null);
+            }
+          } else if (msg.event === 'voice:request_created') {
+            void loadSession();
+          } else if (msg.event === 'voice:approved') {
+            const payload = msg.payload as { voiceSession: VoiceSessionRecord; mode: 'PRIVATE' | 'PUBLIC' };
+            setMyVoiceSession(payload.voiceSession);
+            setMyVoiceRequest(null);
+            setNotice(
+              payload.mode === 'PUBLIC'
+                ? 'Your request was approved in PUBLIC voice mode. Everyone watching can hear you once the trader unmutes your mic.'
+                : 'Your request was approved in PRIVATE voice mode. Only you and the trader can hear each other.',
+            );
+          } else if (msg.event === 'voice:declined') {
+            const p = msg.payload as { reason?: string };
+            setMyVoiceRequest(null);
+            setNotice(p.reason || 'Your request to speak was declined by the trader.');
+          } else if (msg.event === 'voice:session_started') {
+            const vs = (msg.payload as { voiceSession: VoiceSessionRecord }).voiceSession;
+            if (vs) {
+              setActiveVoiceSessions((prev) => (prev.some((x) => x.id === vs.id) ? prev : [...prev, vs]));
+              if (user && vs.customerUserId === user.userId) setMyVoiceSession(vs);
+            }
+          } else if (msg.event === 'voice:mode_changed') {
+            const p = msg.payload as { voiceSessionId: string; customerUserId: string; mode: 'PRIVATE' | 'PUBLIC'; notice?: string };
+            setActiveVoiceSessions((prev) => prev.map((x) => (x.id === p.voiceSessionId ? { ...x, mode: p.mode } : x)));
+            setMyVoiceSession((prev) => (prev && prev.id === p.voiceSessionId ? { ...prev, mode: p.mode } : prev));
+            if (p.notice && user?.userId === p.customerUserId) setNotice(p.notice);
+          } else if (msg.event === 'voice:mic_updated') {
+            const p = msg.payload as { voiceSessionId: string; isMuted: boolean; status: VoiceSessionRecord['status'] };
+            setActiveVoiceSessions((prev) => prev.map((x) => (x.id === p.voiceSessionId ? { ...x, isMuted: p.isMuted, status: p.status } : x)));
+            setMyVoiceSession((prev) => (prev && prev.id === p.voiceSessionId ? { ...prev, isMuted: p.isMuted, status: p.status } : prev));
+          } else if (msg.event === 'voice:reminder_sent') {
+            const p = msg.payload as { message: string };
+            setNotice(`Trader reminder: ${p.message}`);
+          } else if (msg.event === 'voice:session_ended') {
+            const p = msg.payload as { voiceSessionId: string; customerUserId: string; politeMessage?: string };
+            setActiveVoiceSessions((prev) => prev.filter((x) => x.id !== p.voiceSessionId));
+            if (user && p.customerUserId === user.userId) {
+              setMyVoiceSession(null);
+              setNotice(p.politeMessage || 'Your voice conversation has ended. Thank you for speaking!');
+            }
+          } else if (msg.event === 'voice:capacity_updated') {
+            const p = msg.payload as { voiceMaxParticipants: number };
+            setData((prev) => (prev ? { ...prev, session: { ...prev.session, voiceMaxParticipants: p.voiceMaxParticipants } } : prev));
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      };
     };
+
+    connectWs();
 
     return () => {
       closed = true;
-      ws.close();
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (pingTimer) window.clearInterval(pingTimer);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      activeWs?.close();
       wsRef.current = null;
     };
   }, [sessionId, user?.userId, canConverse, loadSession]);
@@ -424,7 +546,28 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const sendAction = (type: string, body?: string, kind?: string) => {
     requireActivationOrRun(() => {
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        setNotice('Connecting to live market chat...');
+        setNotice('Reconnecting to live market chat… please tap send again in a second.');
+        return;
+      }
+      if (type === 'room:chat' && body && body.trim() && user) {
+        const cleanBody = body.trim();
+        const clientMessageId = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        // Show message immediately to sender while server broadcasts in parallel
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: clientMessageId,
+            clientMessageId,
+            senderName: user.fullName,
+            senderRole: user.role === 'TRADER' ? 'TRADER' : 'CUSTOMER',
+            senderMarketId: user.customerProfile?.marketId || null,
+            kind: kind || 'CHAT',
+            body: cleanBody,
+            isPrivateToHost: kind === 'BARGAIN_OFFER',
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        wsRef.current.send(JSON.stringify({ type, body: cleanBody, kind, clientMessageId }));
         return;
       }
       wsRef.current.send(JSON.stringify({ type, body, kind }));
@@ -637,6 +780,9 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
     if (res.ok) {
       setNotice(`Voice guest limit updated to ${nextMax}.`);
       await loadSession();
+    } else {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      setNotice(json.error || 'Could not update voice guest limit.');
     }
   };
 
@@ -661,6 +807,9 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
     });
     if (res.ok) {
       setNotice('Featured product updated live for all viewers.');
+    } else {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      setNotice(json.error || 'Could not update featured product.');
     }
   };
 
@@ -674,7 +823,12 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
       if (res.ok) {
         setNotice('Live broadcast ended. All guest voice sessions have been released.');
         await loadSession();
+      } else {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        setNotice(json.error || 'Could not end the live broadcast right now.');
       }
+    } catch {
+      setNotice('Network error while ending live broadcast. Please try again.');
     } finally {
       setVoiceBusy(false);
     }
@@ -793,168 +947,810 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const traderLocationLabel = [data.trader?.marketLocation, data.trader?.marketCorner].filter(Boolean).join(' · ') || 'Ghana';
   const monthlyVoiceUsed = Number(data.traderVoiceUsage?.totalMinutes || 0);
 
-  return (
-    <div className="flex min-h-screen flex-col bg-gradient-to-b from-[#032818] via-[#04301c] to-[#021c11] text-white">
-      {/* ── Top Dwadie Broadcast Header ─────────────────────────────────────── */}
-      <header className="sticky top-0 z-30 border-b border-[#145935] bg-[#042d1a]/95 px-3 py-2.5 backdrop-blur sm:px-5">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
-          {/* Left: Back + Dwadie logo + Live + Title */}
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              onClick={() => navigate('/?view=market')}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-emerald-100 transition hover:bg-white/20"
-              aria-label="Back to marketplace"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-            <div className="hidden items-center gap-2 sm:flex">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#facc15] text-[#052917] shadow">
-                <ShoppingBag className="h-5 w-5" />
-              </div>
-              <div className="leading-none">
-                <span className="font-display text-lg font-black tracking-tight text-white">Dwadie</span>
-                <span className="block text-[9px] font-semibold uppercase tracking-widest text-[#facc15]">
-                  Shop • Chat • Buy
-                </span>
-              </div>
-            </div>
+  const toggleStageTab = (next: Exclude<StageTab, null>) => {
+    setStageTab((prev) => (prev === next ? null : next));
+  };
 
-            <div className="flex min-w-0 items-center gap-2 rounded-full border border-[#1a6e43] bg-[#063b22] px-3 py-1.5">
-              <span
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase text-white ${
-                  data.session.status === 'LIVE' ? 'bg-[#ef4444]' : 'bg-slate-600'
-                }`}
-              >
-                {data.session.status === 'LIVE' && <span className="h-2 w-2 animate-pulse rounded-full bg-white" />}
-                {data.session.status}
-              </span>
-              <span className="truncate text-xs font-bold text-white sm:text-sm">
-                {data.session.title}
-              </span>
-              {data.session.streamTier === 'PREMIUM' && (
-                <span className="hidden items-center gap-1 rounded-full bg-[#facc15] px-2 py-0.5 text-[10px] font-extrabold text-[#052917] md:inline-flex">
-                  <Crown className="h-3 w-3" /> Premium
-                </span>
-              )}
-            </div>
+  return (
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#02140c] text-white">
+      {!isHostTrader ? (
+        /* ── TIKTOK LIVE–STYLE CUSTOMER / VIEWER EXPERIENCE ───────────────────── */
+        <main className="relative h-full w-full flex-1 overflow-hidden bg-[#02140c]">
+          {/* Full-bleed uninterrupted live video */}
+          <div className="absolute inset-0">
+            {isHybridCloudflare ? (
+              <CloudflareStreamPlayer
+                fullStage
+                viewerMode
+                sessionId={sessionId}
+                title={data.session.title}
+                traderName={data.trader?.businessName || 'Dwadie Trader'}
+                traderLocation={traderLocationLabel}
+                verified={data.trader?.verificationStatus === 'APPROVED'}
+                isHost={false}
+                isLive={data.session.status === 'LIVE'}
+                streamTier={data.session.streamTier}
+                audioMixStatus={data.session.audioMixStatus}
+                hlsUrl={data.cloudflarePlayback?.hlsUrl}
+                whepUrl={data.cloudflarePlayback?.whepUrl}
+                publicGuestAudioTracks={publicGuestTracks}
+              />
+            ) : (
+              <LiveKitStage
+                fullStage
+                viewerMode
+                sessionId={sessionId}
+                traderName={data.trader?.businessName || 'Dwadie Trader'}
+                bannerUrl={data.trader?.bannerUrl}
+                isHost={false}
+                isRestricted={isTraderRestricted}
+                isObserver={!canConverse}
+                permissionKey={permissionKey}
+                onNotice={setNotice}
+              />
+            )}
           </div>
 
-          {/* Right: Viewers + Timer + End Live / Register */}
-          <div className="flex shrink-0 items-center gap-2 text-xs">
-            <div className="flex items-center gap-2 rounded-full border border-[#1a6e43] bg-[#063b22] px-3 py-1.5">
-              <span className="inline-flex items-center gap-1.5 font-bold text-white tabular-nums">
-                <Eye className="h-3.5 w-3.5 text-[#10b981]" />
-                {viewerCount} <span className="hidden sm:inline text-emerald-200/80">Viewers</span>
-              </span>
-              {isHostTrader && (
-                <span className="hidden border-l border-[#1f7547] pl-2 text-[10px] text-emerald-200/80 lg:inline">
-                  {registeredViewerCount} reg · {guestViewerCount} guest
-                </span>
-              )}
-              <span className="flex items-center gap-1 border-l border-[#1f7547] pl-2 font-mono text-white tabular-nums">
-                <Clock className="h-3.5 w-3.5 text-[#facc15]" />
-                {formatClock(data.session.startedAt, clockTick)}
-              </span>
+          {/* Subtle top & bottom gradient scrims for crisp legibility over any video frame */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-24 bg-gradient-to-b from-black/70 via-black/25 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-56 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
+
+          {/* Floating Top Overlay Bar (Host Profile Pill · Viewers · Close) */}
+          <header className="absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3 pt-2.5 sm:px-4 sm:pt-3">
+            <button
+              type="button"
+              onClick={() => (data.trader?.id ? navigate(`/trader/${data.trader.id}`) : setViewerSheet('SHOP'))}
+              className="flex min-w-0 max-w-[68%] items-center gap-2 rounded-full bg-black/45 py-1 pl-1 pr-3 text-left backdrop-blur-md transition hover:bg-black/60"
+            >
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#16a34a] text-xs font-extrabold text-white ring-2 ring-[#facc15]">
+                {initials(data.trader?.businessName || 'DW')}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1">
+                  <span className="truncate text-xs font-extrabold text-white sm:text-sm">
+                    {data.trader?.businessName || 'Dwadie Trader'}
+                  </span>
+                  {data.trader?.verificationStatus === 'APPROVED' && (
+                    <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-[#facc15]" />
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 text-[10px] font-medium text-white/80">
+                  {data.session.status === 'LIVE' ? (
+                    <span className="font-extrabold uppercase tracking-wide text-[#ff5a5f]">Live</span>
+                  ) : (
+                    <span className="uppercase">{data.session.status}</span>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate">{traderLocationLabel}</span>
+                </div>
+              </div>
+            </button>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setViewerSheet('PEOPLE')}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-black/45 px-3 text-xs font-bold text-white backdrop-blur-md transition hover:bg-black/65 tabular-nums"
+                aria-label="View people watching"
+              >
+                <Eye className="h-3.5 w-3.5 text-emerald-300" />
+                {viewerCount}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/?view=market')}
+                className="flex h-[38px] w-[38px] items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition hover:bg-black/65"
+                aria-label="Leave live stream"
+                title="Leave live"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
+          </header>
+
+          {/* Compact Floating Transient Notices, Voice Bridge & Pinned Promo */}
+          <div className="pointer-events-none absolute left-3 right-16 top-16 z-20 flex flex-col gap-1.5 sm:max-w-sm">
+            <div className="pointer-events-auto">
+              <VoiceGuestBridge
+                sessionId={sessionId}
+                isHost={false}
+                activeVoiceSessions={activeVoiceSessions}
+                myVoiceSession={myVoiceSession}
+                onSendHeartbeat={sendHeartbeat}
+                onPublicAudioTracksChange={setPublicGuestTracks}
+                onConsentPublic={handleConsentPublic}
+                onLeaveVoice={handleEndVoiceSession}
+              />
+            </div>
+
+            {incomingRequest && (
+              <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/50 bg-emerald-950/90 px-3 py-2 text-[11px] text-white backdrop-blur-md">
+                <span className="truncate">
+                  Order <strong>{incomingRequest.requestRef}</strong>: {incomingRequest.quantity}× {incomingRequest.productName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => navigate('/orders')}
+                  className="shrink-0 rounded-full bg-[#facc15] px-2.5 py-1 text-[10px] font-extrabold text-[#052917]"
+                >
+                  Approve
+                </button>
+              </div>
+            )}
+
+            {safetyAlert && (
+              <div className="pointer-events-auto flex items-start justify-between gap-2 rounded-2xl border border-rose-400/60 bg-rose-950/90 px-3 py-2 text-[11px] text-rose-100 backdrop-blur-md">
+                <span className="inline-flex items-start gap-1.5">
+                  <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                  <span>{safetyAlert}</span>
+                </span>
+                <button type="button" onClick={() => setSafetyAlert('')} className="text-rose-200 hover:text-white">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {notice && (
+              <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-2xl border border-[#facc15]/40 bg-black/75 px-3 py-1.5 text-[11px] text-[#fef08a] backdrop-blur-md">
+                <span className="leading-snug">{notice}</span>
+                <button type="button" onClick={() => setNotice('')} className="shrink-0 text-yellow-200/80 hover:text-white">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {!viewerSheet && pinnedAnnouncement && (
+              <div className="pointer-events-auto inline-flex max-w-full items-center gap-1.5 rounded-full bg-black/45 px-3 py-1 text-[11px] text-white/95 backdrop-blur-sm">
+                <Pin className="h-3 w-3 shrink-0 text-[#facc15]" />
+                <span className="truncate">{pinnedAnnouncement}</span>
+              </div>
+            )}
+
+            {!viewerSheet && data.trader?.subscriptionState?.isRestricted && (
+              <div className="pointer-events-auto inline-flex max-w-full items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-950/85 px-3 py-1 text-[10px] font-semibold text-amber-100 backdrop-blur-sm">
+                <AlertCircle className="h-3 w-3 shrink-0 text-amber-300" />
+                <span className="truncate">{data.trader.subscriptionState.customerFacingLabel || 'Limited Availability'}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Floating Heart Burst Layer (above right-rail heart icon) */}
+          <div className="pointer-events-none absolute bottom-48 right-5 z-20 h-44 w-12 overflow-visible" aria-hidden="true">
+            {floatingHearts.map((h) => (
+              <span
+                key={h.id}
+                className="viewer-heart-float absolute bottom-0 right-1"
+                style={{ '--heart-dx': `${h.dx}px`, '--heart-dx-end': `${h.dxEnd}px` } as React.CSSProperties}
+              >
+                <Heart className="h-6 w-6 fill-current drop-shadow" style={{ color: h.color }} />
+              </span>
+            ))}
+          </div>
+
+          {/* Right-Side TikTok Live Vertical Action Rail */}
+          <aside
+            className="absolute bottom-[4.75rem] right-2.5 z-20 flex flex-col items-center gap-3 sm:bottom-20 sm:right-4"
+            aria-label="Viewer actions"
+          >
+            <button
+              type="button"
+              onClick={() => setViewerSheet('SHOP')}
+              className="group flex flex-col items-center gap-0.5 text-[10px] font-bold text-white"
+              aria-label="Open shop products"
+            >
+              <span className="relative flex h-11 w-11 items-center justify-center rounded-full bg-black/45 backdrop-blur-md transition group-hover:bg-black/65 group-active:scale-95">
+                <ShoppingBag className="h-5 w-5 text-[#facc15]" />
+                {data.products.length > 0 && (
+                  <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-[#facc15] px-1 text-center text-[9px] font-black leading-[18px] text-[#052917] tabular-nums">
+                    {data.products.length > 99 ? '99+' : data.products.length}
+                  </span>
+                )}
+              </span>
+              <span className="drop-shadow">Shop</span>
+            </button>
 
             <button
               type="button"
-              onClick={() => openReportModal({ reportedDisplayName: data.trader?.businessName || 'Live Room' })}
-              className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-2.5 text-[11px] font-semibold text-emerald-100 hover:bg-white/15"
-              title="Report safety concern"
+              disabled={voiceBusy && Boolean(myVoiceRequest)}
+              onClick={() => {
+                if (myVoiceSession) {
+                  void handleEndVoiceSession(myVoiceSession.id);
+                } else if (myVoiceRequest) {
+                  void handleCancelVoiceRequest();
+                } else {
+                  requireActivationOrRun(() => setShowVoiceModal(true));
+                }
+              }}
+              className="group flex flex-col items-center gap-0.5 text-[10px] font-bold text-white"
+              aria-label={myVoiceSession ? 'Leave live voice' : myVoiceRequest ? 'Cancel voice request' : 'Request to speak'}
             >
-              <Flag className="h-3.5 w-3.5 text-rose-300" />
-              <span className="hidden md:inline">Report</span>
+              <span
+                className={`relative flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md transition group-active:scale-95 ${
+                  myVoiceSession
+                    ? 'bg-[#ef4444] text-white'
+                    : myVoiceRequest
+                      ? 'bg-[#facc15] text-[#052917]'
+                      : 'bg-black/45 text-white group-hover:bg-black/65'
+                }`}
+              >
+                {myVoiceSession ? (
+                  myVoiceSession.isMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />
+                ) : myVoiceRequest ? (
+                  <Clock className="h-5 w-5" />
+                ) : (
+                  <Mic className="h-5 w-5" />
+                )}
+              </span>
+              <span className="drop-shadow">
+                {myVoiceSession ? 'Leave' : myVoiceRequest ? `#${myVoiceRequest.queuePosition}` : 'Speak'}
+              </span>
             </button>
 
-            {isHostTrader && data.session.status === 'LIVE' ? (
-              <button
-                type="button"
-                disabled={voiceBusy}
-                onClick={handleEndBroadcast}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#ef4444] px-3.5 text-xs font-extrabold text-white shadow hover:bg-red-600 disabled:opacity-60"
+            <button
+              type="button"
+              onClick={handleSendLike}
+              className="group flex flex-col items-center gap-0.5 text-[10px] font-bold text-white"
+              aria-label="Send a like"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 backdrop-blur-md transition group-hover:bg-black/65 group-active:scale-90">
+                <Heart className={`h-5 w-5 transition ${likeCount > 0 ? 'fill-rose-500 text-rose-500' : 'text-white'}`} />
+              </span>
+              <span className="drop-shadow tabular-nums">{likeCount > 0 ? likeCount : 'Like'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleShareLive()}
+              className="group flex flex-col items-center gap-0.5 text-[10px] font-bold text-white"
+              aria-label="Share live stream"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 backdrop-blur-md transition group-hover:bg-black/65 group-active:scale-95">
+                <Share2 className="h-5 w-5 text-white" />
+              </span>
+              <span className="drop-shadow">Share</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setChatOverlayOpen((v) => !v)}
+              className="group flex flex-col items-center gap-0.5 text-[10px] font-bold text-white"
+              aria-label={chatOverlayOpen ? 'Hide live comments' : 'Show live comments'}
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 backdrop-blur-md transition group-hover:bg-black/65 group-active:scale-95">
+                {chatOverlayOpen ? <MessageSquare className="h-5 w-5 text-emerald-300" /> : <EyeOff className="h-5 w-5 text-white/80" />}
+              </span>
+              <span className="drop-shadow">{chatOverlayOpen ? 'Chat' : 'Show'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewerSheet('SAFETY')}
+              className="group flex flex-col items-center gap-0.5 text-[10px] font-bold text-white"
+              aria-label="Safety and report options"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 backdrop-blur-md transition group-hover:bg-black/65 group-active:scale-95">
+                <Shield className="h-5 w-5 text-white/90" />
+              </span>
+              <span className="drop-shadow">Safety</span>
+            </button>
+          </aside>
+
+          {/* Bottom-Left Floating Chat Stream + Pinned Product Card */}
+          <div className="pointer-events-none absolute bottom-[4.75rem] left-3 right-[4.75rem] z-20 flex flex-col gap-2 sm:bottom-20 sm:left-4 sm:max-w-sm">
+            {chatOverlayOpen && !viewerSheet && (
+              <div
+                ref={viewerChatScrollRef}
+                className="viewer-chat-fade pointer-events-auto flex max-h-[30vh] flex-col gap-1.5 overflow-y-auto pr-1"
               >
-                <StopCircle className="h-4 w-4" />
-                End Live
+                {messages.length === 0 ? (
+                  <p className="inline-block w-fit rounded-xl bg-black/35 px-2.5 py-1 text-[11px] text-white/85 backdrop-blur-xs">
+                    Welcome to {data.trader?.businessName || 'this live market'}! Say hello below.
+                  </p>
+                ) : (
+                  messages.slice(-40).map((m) => (
+                    <div
+                      key={m.id}
+                      className="group flex items-start gap-1.5 rounded-2xl bg-black/35 px-2.5 py-1 text-[12px] leading-snug text-white backdrop-blur-xs"
+                    >
+                      <div className="min-w-0 flex-1 break-words">
+                        <span
+                          className={`mr-1.5 font-extrabold ${
+                            m.senderRole === 'TRADER' ? 'text-[#facc15]' : 'text-emerald-200'
+                          }`}
+                        >
+                          {m.senderName}
+                        </span>
+                        {m.senderRole === 'TRADER' && (
+                          <span className="mr-1.5 rounded bg-[#16a34a] px-1 py-0.5 align-middle text-[9px] font-extrabold uppercase text-white">
+                            Host
+                          </span>
+                        )}
+                        <span className="text-white/95">{m.body}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openReportModal({
+                            messageId: m.id,
+                            reportedDisplayName: m.senderName,
+                            messageSnippet: m.body.slice(0, 180),
+                          })
+                        }
+                        className="mt-0.5 shrink-0 text-white/40 opacity-70 transition hover:text-rose-300 group-hover:opacity-100"
+                        title="Report comment"
+                        aria-label="Report comment"
+                      >
+                        <Flag className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Pinned Featured Product Card (TikTok Shop–style) */}
+            {!viewerSheet && activeProduct && (
+              <div className="pointer-events-auto flex max-w-[300px] items-center gap-2 rounded-2xl bg-black/65 p-1.5 pr-2 text-white shadow-xl backdrop-blur-md">
+                <img
+                  src={activeProduct.images?.[0] || '/images/product_tomatoes.jpg'}
+                  alt={activeProduct.name}
+                  referrerPolicy="no-referrer"
+                  className="h-10 w-10 shrink-0 rounded-xl object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => setViewerSheet('SHOP')}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <p className="truncate text-[11px] font-bold leading-tight text-white">{activeProduct.name}</p>
+                  <p className="font-mono text-xs font-black leading-tight text-[#facc15] tabular-nums">
+                    {sym} {Number(activeProduct.price).toFixed(2)}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    requireActivationOrRun(() => {
+                      sendAction(
+                        'room:chat',
+                        `I want to order ${activeProduct.name} (${sym} ${Number(activeProduct.price).toFixed(2)}) — Market ID: ${user?.customerProfile?.marketId || 'N/A'}`,
+                        'QUESTION',
+                      );
+                      setNotice(`Order interest sent for ${activeProduct.name}. Complete checkout when the trader approves.`);
+                    })
+                  }
+                  className="shrink-0 rounded-full bg-[#facc15] px-3 py-2 text-[11px] font-black text-[#052917] transition hover:bg-yellow-300"
+                >
+                  Buy
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Single-Row Comment Composer Bar */}
+          <form
+            onSubmit={handleChatSubmit}
+            className="pb-safe absolute inset-x-0 bottom-0 z-30 flex items-center gap-2 px-3 pb-3 pt-2 sm:px-4 sm:max-w-md"
+          >
+            <div className="flex min-h-[44px] flex-1 items-center gap-1 rounded-full bg-black/50 pl-4 pr-1.5 backdrop-blur-md">
+              <input
+                type="text"
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                onFocus={() => {
+                  if (!user) redirectToRegisterCustomer();
+                  else if (!canConverse) setGateOpen(true);
+                }}
+                readOnly={!canConverse}
+                placeholder={
+                  canConverse
+                    ? 'Say something…'
+                    : !user
+                      ? 'Register to chat…'
+                      : `Activate (${sym}${Number(activationFee).toFixed(0)}) to chat…`
+                }
+                className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder-white/65 focus:outline-none"
+              />
+              <button
+                type="submit"
+                aria-label="Send comment"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#16a34a] text-white transition hover:bg-[#15803d]"
+              >
+                {canConverse ? <Send className="h-4 w-4" /> : <Lock className="h-3.5 w-3.5" />}
               </button>
-            ) : !canConverse ? (
+            </div>
+            {!canConverse && (
               <button
                 type="button"
                 onClick={() => (!user ? redirectToRegisterCustomer() : setGateOpen(true))}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#facc15] px-3.5 text-xs font-extrabold text-[#052917] shadow hover:bg-yellow-300"
+                className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full bg-[#facc15] px-4 text-xs font-extrabold text-[#052917] shadow transition hover:bg-yellow-300"
               >
-                <Lock className="h-3.5 w-3.5" />
-                {!user ? 'Register to Join' : `Activate (${sym}${Number(activationFee).toFixed(0)})`}
+                {!user ? 'Join' : 'Activate'}
               </button>
-            ) : null}
-          </div>
+            )}
+          </form>
+
+          {/* Viewer Slide-Up Sheets (Shop · People · Safety — NO host controls) */}
+          {viewerSheet && (
+            <>
+              <button
+                type="button"
+                aria-label="Close sheet"
+                onClick={() => setViewerSheet(null)}
+                className="absolute inset-0 z-30 bg-black/35"
+              />
+              <section className="absolute inset-x-0 bottom-0 z-40 flex max-h-[68%] flex-col overflow-hidden rounded-t-3xl border-t border-white/15 bg-[#061c12]/95 shadow-2xl backdrop-blur-xl sm:inset-x-auto sm:bottom-3 sm:right-3 sm:max-h-[calc(100%-1.5rem)] sm:w-[380px] sm:rounded-3xl sm:border">
+                <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-white/25 sm:hidden" />
+                <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
+                  <h2 className="inline-flex items-center gap-2 text-sm font-extrabold text-white">
+                    {viewerSheet === 'SHOP' && (
+                      <>
+                        <ShoppingBag className="h-4 w-4 text-[#facc15]" /> Shop ({data.products.length})
+                      </>
+                    )}
+                    {viewerSheet === 'PEOPLE' && (
+                      <>
+                        <Users className="h-4 w-4 text-[#facc15]" /> Watching ({viewerCount})
+                      </>
+                    )}
+                    {viewerSheet === 'SAFETY' && (
+                      <>
+                        <Shield className="h-4 w-4 text-[#facc15]" /> Room Info &amp; Safety
+                      </>
+                    )}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setViewerSheet(null)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                    aria-label="Close"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {viewerSheet === 'SHOP' && (
+                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                    {activeProduct && (
+                      <div className="rounded-2xl border border-[#16a34a]/70 bg-[#083821] p-3">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={activeProduct.images?.[0] || '/images/product_tomatoes.jpg'}
+                            alt={activeProduct.name}
+                            referrerPolicy="no-referrer"
+                            className="h-16 w-16 shrink-0 rounded-xl object-cover"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-300">Featured Now</p>
+                            <p className="truncate text-sm font-extrabold text-white">{activeProduct.name}</p>
+                            <p className="font-mono text-base font-black text-[#facc15] tabular-nums">
+                              {sym} {Number(activeProduct.price).toFixed(2)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              requireActivationOrRun(() => {
+                                sendAction(
+                                  'room:chat',
+                                  `I want to order ${activeProduct.name} (${sym} ${Number(activeProduct.price).toFixed(2)}) — Market ID: ${user?.customerProfile?.marketId || 'N/A'}`,
+                                  'QUESTION',
+                                );
+                                setNotice(`Order interest sent for ${activeProduct.name}. Complete checkout when the trader approves.`);
+                                setViewerSheet(null);
+                              })
+                            }
+                            className="shrink-0 rounded-full bg-[#facc15] px-4 py-2 text-xs font-black text-[#052917] hover:bg-yellow-300"
+                          >
+                            Buy
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      {data.products.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-white/65">No approved products listed in this shop yet.</p>
+                      ) : (
+                        data.products.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between gap-3 rounded-2xl bg-white/5 p-2.5"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <img
+                                src={p.images?.[0] || '/images/product_tomatoes.jpg'}
+                                alt={p.name}
+                                referrerPolicy="no-referrer"
+                                className="h-12 w-12 shrink-0 rounded-xl object-cover"
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-bold text-white">{p.name}</p>
+                                <p className="font-mono text-xs font-extrabold text-[#facc15] tabular-nums">
+                                  {sym} {Number(p.price).toFixed(2)}{' '}
+                                  <span className="text-[10px] font-normal text-white/65">/ {p.unit}</span>
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                requireActivationOrRun(() => {
+                                  sendAction(
+                                    'room:chat',
+                                    `I want to buy ${p.name} (${sym} ${Number(p.price).toFixed(2)}) — Market ID: ${user?.customerProfile?.marketId || 'N/A'}`,
+                                    'QUESTION',
+                                  );
+                                  setNotice(`Order interest sent for ${p.name}! Check your Orders screen for trader approval.`);
+                                  setViewerSheet(null);
+                                })
+                              }
+                              className="shrink-0 rounded-full bg-[#facc15] px-3.5 py-2 text-[11px] font-extrabold text-[#052917] hover:bg-yellow-300"
+                            >
+                              Buy Now
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {recentPurchases.length > 0 && (
+                      <div className="border-t border-white/10 pt-3">
+                        <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wide text-emerald-300">Recent Orders</h3>
+                        <div className="space-y-1.5">
+                          {recentPurchases.slice(0, 4).map((rp) => (
+                            <div key={rp.id} className="flex items-center justify-between rounded-xl bg-white/5 px-2.5 py-1.5 text-[11px]">
+                              <span className="truncate text-white/90">
+                                <strong className="font-mono text-[#facc15]">{rp.customerMarketId}</strong> · {rp.productSummary}
+                              </span>
+                              <span className="ml-2 shrink-0 text-emerald-300/80">{rp.status.replace(/_/g, ' ')}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {viewerSheet === 'PEOPLE' && (
+                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                    <div className="flex items-center justify-between text-xs text-white/80">
+                      <span>{registeredViewerCount} registered · {guestViewerCount} guest{guestViewerCount === 1 ? '' : 's'}</span>
+                      <span>{activeVoiceSessions.length} speaking · {voiceRequests.length} queued</span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 rounded-2xl bg-white/10 p-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-white">
+                          {myVoiceSession
+                            ? myVoiceSession.mode === 'PUBLIC'
+                              ? 'You are on Public Voice'
+                              : 'You are on Private Voice'
+                            : myVoiceRequest
+                              ? `Voice Queue Position #${myVoiceRequest.queuePosition}`
+                              : 'Ask the trader live by voice'}
+                        </p>
+                        <p className="text-[10px] text-white/70">Audio only — camera stays off.</p>
+                      </div>
+                      {myVoiceSession ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleEndVoiceSession(myVoiceSession.id)}
+                          className="shrink-0 rounded-full bg-[#ef4444] px-3.5 py-2 text-[11px] font-bold text-white"
+                        >
+                          Leave
+                        </button>
+                      ) : myVoiceRequest ? (
+                        <button
+                          type="button"
+                          disabled={voiceBusy}
+                          onClick={handleCancelVoiceRequest}
+                          className="shrink-0 rounded-full bg-amber-500/25 px-3.5 py-2 text-[11px] font-bold text-[#facc15]"
+                        >
+                          Cancel
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setViewerSheet(null);
+                            requireActivationOrRun(() => setShowVoiceModal(true));
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#facc15] px-3.5 py-2 text-[11px] font-extrabold text-[#052917]"
+                        >
+                          <Mic className="h-3.5 w-3.5" /> Speak
+                        </button>
+                      )}
+                    </div>
+
+                    {realAudienceTiles.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-white/65">
+                        Shoppers who join with an account appear here live.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-3 gap-2">
+                        {realAudienceTiles.map((p) => {
+                          const isSpeaking = Boolean(p.voiceSession);
+                          const isQueued = Boolean(p.voiceRequest);
+                          return (
+                            <div
+                              key={p.userId}
+                              className={`flex flex-col items-center justify-center rounded-2xl p-2.5 text-center ${
+                                p.role === 'HOST'
+                                  ? 'bg-[#0a4a2b] ring-1 ring-[#facc15]'
+                                  : isSpeaking
+                                    ? 'bg-emerald-900/80 ring-1 ring-emerald-400'
+                                    : 'bg-white/5'
+                              }`}
+                            >
+                              <div
+                                className={`mb-1 flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold text-white ${
+                                  p.role === 'HOST' ? 'bg-[#16a34a] ring-2 ring-[#facc15]' : avatarColor(p.displayName)
+                                }`}
+                              >
+                                {initials(p.displayName)}
+                              </div>
+                              <span className="w-full truncate text-[11px] font-bold text-white">
+                                {p.displayName.split(' ')[0]}
+                              </span>
+                              <span className="text-[10px] text-white/65">
+                                {p.role === 'HOST'
+                                  ? 'Host'
+                                  : isSpeaking
+                                    ? p.voiceSession?.isMuted
+                                      ? 'Muted'
+                                      : 'On Mic'
+                                    : isQueued
+                                      ? `Queue #${p.voiceRequest?.queuePosition}`
+                                      : 'Watching'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {viewerSheet === 'SAFETY' && (
+                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+                    {pinnedAnnouncement && (
+                      <div className="flex items-start gap-2 rounded-2xl bg-white/5 p-3 text-white">
+                        <Pin className="mt-0.5 h-4 w-4 shrink-0 text-[#facc15]" />
+                        <span>{pinnedAnnouncement}</span>
+                      </div>
+                    )}
+
+                    {!user && (
+                      <div className="rounded-2xl bg-[#083821] p-3">
+                        <p className="text-white/90">Register to chat, request to speak, and place orders during this live market.</p>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={redirectToRegisterCustomer}
+                            className="rounded-full bg-[#facc15] px-4 py-2 text-[11px] font-extrabold text-[#052917]"
+                          >
+                            Register as Customer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={redirectToRegisterTrader}
+                            className="rounded-full bg-white/15 px-4 py-2 text-[11px] font-bold text-white"
+                          >
+                            Register as Trader
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="rounded-2xl border border-amber-400/30 bg-amber-950/45 p-3 text-amber-100">
+                      <p className="flex items-center gap-1.5 font-bold text-amber-200">
+                        <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" /> Safe Stream Guard
+                      </p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-amber-100/90">
+                        Never share phone numbers, WhatsApp, MoMo, bank details, or home/shop addresses on live audio, video, or chat.
+                      </p>
+                      <ul className="mt-2 list-disc space-y-1 border-t border-amber-400/20 pt-2 pl-4 text-[11px] text-white/85">
+                        {LIVE_SAFETY_RULES.map((rule) => (
+                          <li key={rule}>{rule}</li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewerSheet(null);
+                        openReportModal({ reportedDisplayName: data.trader?.businessName || 'Live Room' });
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-rose-600/90 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-600"
+                    >
+                      <Flag className="h-4 w-4" /> Report Safety Concern
+                    </button>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </main>
+      ) : (
+        <>
+      {/* ── Ultra-Slim Single-Row Broadcast Header (~48px) — HOST TRADER ONLY ── */}
+      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#145935]/70 bg-[#042415]/95 px-2.5 backdrop-blur sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/?view=market')}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-emerald-100 transition hover:bg-white/20"
+            aria-label="Back to marketplace"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+          <span
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase text-white ${
+              data.session.status === 'LIVE' ? 'bg-[#ef4444]' : 'bg-slate-600'
+            }`}
+          >
+            {data.session.status === 'LIVE' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />}
+            {data.session.status}
+          </span>
+          <span className="truncate text-xs font-bold text-white sm:text-sm">
+            {data.session.title}
+          </span>
+          {data.session.streamTier === 'PREMIUM' && (
+            <span className="hidden shrink-0 items-center gap-0.5 rounded-full bg-[#facc15] px-1.5 py-0.5 text-[9px] font-extrabold text-[#052917] sm:inline-flex">
+              <Crown className="h-2.5 w-2.5" /> PRO
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
+          <span className="inline-flex items-center gap-1 rounded-full border border-[#1a6e43]/80 bg-[#06351f] px-2 py-1 font-bold text-white tabular-nums">
+            <Eye className="h-3 w-3 text-[#10b981]" />
+            {viewerCount}
+          </span>
+          <span className="hidden items-center gap-1 rounded-full border border-[#1a6e43]/80 bg-[#06351f] px-2 py-1 font-mono text-white tabular-nums sm:inline-flex">
+            <Clock className="h-3 w-3 text-[#facc15]" />
+            {formatClock(data.session.startedAt, clockTick)}
+          </span>
+          <button
+            type="button"
+            onClick={() => openReportModal({ reportedDisplayName: data.trader?.businessName || 'Live Room' })}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-rose-300 hover:bg-white/15"
+            title="Report safety concern"
+            aria-label="Report safety concern"
+          >
+            <Flag className="h-3.5 w-3.5" />
+          </button>
+          {isHostTrader && data.session.status === 'LIVE' ? (
+            <button
+              type="button"
+              disabled={voiceBusy}
+              onClick={handleEndBroadcast}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#ef4444] px-2.5 text-[11px] font-extrabold text-white shadow hover:bg-red-600 disabled:opacity-60"
+            >
+              <StopCircle className="h-3.5 w-3.5" />
+              <span>End</span>
+            </button>
+          ) : !canConverse ? (
+            <button
+              type="button"
+              onClick={() => (!user ? redirectToRegisterCustomer() : setGateOpen(true))}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#facc15] px-2.5 text-[11px] font-extrabold text-[#052917] shadow hover:bg-yellow-300"
+            >
+              <Lock className="h-3 w-3" />
+              <span>{!user ? 'Join' : `Activate`}</span>
+            </button>
+          ) : null}
         </div>
       </header>
 
-      {/* Unregistered Visitor Public Preview Banner */}
-      {!user && (
-        <div className="border-b border-[#1d6e43] bg-[#063c23] px-4 py-2.5">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 text-xs">
-            <p className="font-medium text-emerald-50">
-              You are watching a live Dwadie market session. Register as a customer to join the conversation, ask questions, speak with traders, and place orders. Are you a seller? Register as a trader to go live and reach customers.
-            </p>
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={redirectToRegisterCustomer}
-                className="rounded-lg bg-[#facc15] px-3 py-1.5 text-[11px] font-extrabold text-[#052917] hover:bg-yellow-300"
-              >
-                Register as a Customer
-              </button>
-              <button
-                type="button"
-                onClick={redirectToRegisterTrader}
-                className="rounded-lg border border-emerald-400/60 bg-emerald-700/60 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-600"
-              >
-                Register as a Trader
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Alerts / Daily Pass / Purchase Request Banners */}
-      {data.trader?.subscriptionState?.isRestricted && (
-        <div className="border-b border-amber-500/40 bg-amber-950/90 px-4 py-2 text-xs text-amber-100">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
-              <strong>{data.trader.subscriptionState.customerFacingLabel || 'Limited Availability'}</strong> — Daily pass renewal required before responding to customers.
-            </span>
-            {isHostTrader && (
-              <button onClick={() => navigate('/trader')} className="rounded-lg bg-amber-500 px-3 py-1 font-bold text-slate-950">
-                Activate Daily Pass
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {incomingRequest && (
-        <div className="border-b border-emerald-500/40 bg-emerald-950/90 px-4 py-2 text-xs text-white">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
-            <span>
-              New Purchase Request <strong>{incomingRequest.requestRef}</strong>: {incomingRequest.quantity}× {incomingRequest.productName} at {sym} {Number(incomingRequest.agreedUnitPrice).toFixed(2)}
-            </span>
-            <button onClick={() => navigate('/orders')} className="rounded-lg bg-[#facc15] px-3 py-1 font-bold text-[#052917]">
-              Review &amp; Approve
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── Main Two-Column Live Marketplace Layout ─────────────────────────── */}
-      <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-4 p-3 sm:p-4 lg:grid-cols-12">
-        {/* LEFT COLUMN (7 cols): Video Stage + Voice Bridge + Tabbed Market Chat */}
-        <section className="flex flex-col gap-3 lg:col-span-7">
+      {/* ── FULL-SCREEN LIVE VIDEO STAGE (~90% of Viewport!) ─────────────────── */}
+      <main className="relative min-h-0 flex-1 w-full overflow-hidden bg-[#02140c]">
+        <div className="h-full w-full">
           {isHybridCloudflare ? (
             <CloudflareStreamPlayer
+              fullStage
               sessionId={sessionId}
               title={data.session.title}
               traderName={data.trader?.businessName || 'Dwadie Trader'}
@@ -970,74 +1766,55 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
               publicGuestAudioTracks={publicGuestTracks}
             />
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-[#1a6e43]/60 shadow-2xl">
-              <LiveKitStage
-                sessionId={sessionId}
-                traderName={data.trader?.businessName || 'Dwadie Trader'}
-                bannerUrl={data.trader?.bannerUrl}
-                isHost={isHostTrader}
-                isRestricted={isTraderRestricted}
-                isObserver={!canConverse}
-                permissionKey={permissionKey}
-                onNotice={setNotice}
-              />
-            </div>
+            <LiveKitStage
+              fullStage
+              sessionId={sessionId}
+              traderName={data.trader?.businessName || 'Dwadie Trader'}
+              bannerUrl={data.trader?.bannerUrl}
+              isHost={isHostTrader}
+              isRestricted={isTraderRestricted}
+              isObserver={!canConverse}
+              permissionKey={permissionKey}
+              onNotice={setNotice}
+            />
           )}
+        </div>
 
-          {/* On-Demand Audio-Only LiveKit Voice Bridge (ZERO connection for watching-only viewers!) */}
-          <VoiceGuestBridge
-            sessionId={sessionId}
-            isHost={isHostTrader}
-            activeVoiceSessions={activeVoiceSessions}
-            myVoiceSession={myVoiceSession}
-            onSendHeartbeat={sendHeartbeat}
-            onPublicAudioTracksChange={setPublicGuestTracks}
-            onConsentPublic={handleConsentPublic}
-            onLeaveVoice={handleEndVoiceSession}
-          />
+        {/* Minimal Floating Transient Notices & Voice Bridge (never blocks video unless active) */}
+        <div className="pointer-events-none absolute left-2.5 right-2.5 top-2.5 z-20 flex flex-col gap-1.5 sm:left-3 sm:right-auto sm:max-w-md">
+          <div className="pointer-events-auto">
+            <VoiceGuestBridge
+              sessionId={sessionId}
+              isHost={isHostTrader}
+              activeVoiceSessions={activeVoiceSessions}
+              myVoiceSession={myVoiceSession}
+              onSendHeartbeat={sendHeartbeat}
+              onPublicAudioTracksChange={setPublicGuestTracks}
+              onConsentPublic={handleConsentPublic}
+              onLeaveVoice={handleEndVoiceSession}
+            />
+          </div>
 
-          {/* Compact Pinned Announcement + Safety Alert + Notices */}
-          {pinnedAnnouncement && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#1f7547] bg-[#063c23] px-3.5 py-2 text-xs text-emerald-50">
-              <span className="flex min-w-0 items-center gap-2">
-                <Pin className="h-3.5 w-3.5 shrink-0 text-[#facc15]" />
-                <span className="truncate font-medium">{pinnedAnnouncement}</span>
+          {incomingRequest && (
+            <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-xl border border-emerald-400/50 bg-emerald-950/90 px-3 py-1.5 text-[11px] text-white backdrop-blur-md">
+              <span className="truncate">
+                Order <strong>{incomingRequest.requestRef}</strong>: {incomingRequest.quantity}× {incomingRequest.productName}
               </span>
               <button
                 type="button"
-                onClick={() => setShowSafetyGuide((v) => !v)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-white/20"
+                onClick={() => navigate('/orders')}
+                className="shrink-0 rounded-md bg-[#facc15] px-2 py-1 text-[10px] font-extrabold text-[#052917]"
               >
-                <Shield className="h-3 w-3 text-[#10b981]" />
-                Safety Guide
+                Approve
               </button>
             </div>
           )}
 
-          {showSafetyGuide && (
-            <div className="rounded-xl border border-emerald-400/35 bg-emerald-950/80 px-4 py-3 text-xs text-emerald-50">
-              <div className="flex items-center justify-between gap-2">
-                <p className="inline-flex items-center gap-1.5 font-bold text-emerald-200">
-                  <Shield className="h-4 w-4 text-emerald-400" />
-                  Dwadie Security Safe Guide
-                </p>
-                <button type="button" onClick={() => setShowSafetyGuide(false)} className="text-emerald-300 hover:text-white">
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-[11px] text-emerald-100/90">
-                {LIVE_SAFETY_RULES.map((rule) => (
-                  <li key={rule}>{rule}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
           {safetyAlert && (
-            <div className="flex items-start justify-between gap-2 rounded-xl border border-rose-400/60 bg-rose-950/85 px-3.5 py-2.5 text-xs text-rose-100">
-              <span className="inline-flex items-start gap-2">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
-                <span><strong>Security Filter:</strong> {safetyAlert}</span>
+            <div className="pointer-events-auto flex items-start justify-between gap-2 rounded-xl border border-rose-400/60 bg-rose-950/90 px-3 py-1.5 text-[11px] text-rose-100 backdrop-blur-md">
+              <span className="inline-flex items-start gap-1.5">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                <span>{safetyAlert}</span>
               </span>
               <button type="button" onClick={() => setSafetyAlert('')} className="text-rose-200 hover:text-white">
                 <X className="h-3.5 w-3.5" />
@@ -1046,457 +1823,801 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
           )}
 
           {notice && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#facc15]/40 bg-[#1a2e16] px-3.5 py-2 text-xs text-[#fef08a]">
-              <span>{notice}</span>
-              <button type="button" onClick={() => setNotice('')} className="text-yellow-200/80 hover:text-white">
+            <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-xl border border-[#facc15]/40 bg-[#0d2415]/90 px-3 py-1.5 text-[11px] text-[#fef08a] backdrop-blur-md">
+              <span className="leading-snug">{notice}</span>
+              <button type="button" onClick={() => setNotice('')} className="shrink-0 text-yellow-200/80 hover:text-white">
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
 
-          {/* ── Tabbed Live Market Chat (Matches Reference Screenshot) ─────── */}
-          <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-[#1a6e43]/60 bg-[#0d1512] shadow-xl">
-            <div className="flex items-center gap-1 overflow-x-auto border-b border-white/10 bg-[#0a120f] px-2 py-2">
-              {(
-                [
-                  { id: 'ALL', label: `Market Chat (${messages.length})`, icon: MessageSquare },
-                  { id: 'QUESTIONS', label: `Questions (${qCount})`, icon: HelpCircle },
-                  { id: 'OFFERS', label: `Offers (${oCount})`, icon: Tag },
-                  { id: 'PRODUCTS', label: `Buy Now (${data.products.length})`, icon: ShoppingCart },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setChatTab(id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition ${
-                    chatTab === id
-                      ? 'border border-[#10b981] bg-[#0b472b] text-white'
-                      : 'text-emerald-100/75 hover:bg-white/5 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 text-[#10b981]" />
-                  {label}
-                </button>
-              ))}
+          {/* Instant Red-Indicator Toast when a Customer sends a message while Chat drawer is closed */}
+          {isHostTrader && stageTab !== 'CHAT' && latestCustomerToast && (
+            <button
+              type="button"
+              onClick={() => {
+                setStageTab('CHAT');
+                setUnreadCustomerMessages(0);
+                setLatestCustomerToast(null);
+              }}
+              className="pointer-events-auto flex w-full items-center justify-between gap-2.5 rounded-xl border border-rose-400/70 bg-rose-950/92 px-3 py-2 text-left text-xs text-white shadow-xl backdrop-blur-md transition hover:bg-rose-900"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-[#ef4444] motion-safe:animate-pulse" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded bg-[#ef4444] px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white">
+                      Customer
+                    </span>
+                    <span className="truncate font-bold text-white">{latestCustomerToast.senderName}</span>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-rose-100">{latestCustomerToast.body}</p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-lg bg-[#facc15] px-2.5 py-1 text-[10px] font-black text-[#052917]">
+                Reply
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Compact Floating Featured Product Mini-Chip when no tab drawer is open */}
+        {stageTab === null && activeProduct && (
+          <div className="absolute bottom-14 left-2.5 z-10 flex max-w-[calc(100%-5rem)] items-center gap-2 rounded-xl border border-[#1a6e43]/80 bg-black/70 p-1.5 pr-2 text-white shadow-xl backdrop-blur-md sm:bottom-16 sm:left-3">
+            <img
+              src={activeProduct.images?.[0] || '/images/product_tomatoes.jpg'}
+              alt={activeProduct.name}
+              referrerPolicy="no-referrer"
+              className="h-9 w-9 shrink-0 rounded-lg object-cover"
+            />
+            <button
+              type="button"
+              onClick={() => setStageTab('SHOP')}
+              className="min-w-0 text-left"
+            >
+              <p className="truncate text-[11px] font-bold text-white leading-tight">{activeProduct.name}</p>
+              <p className="font-mono text-[11px] font-black text-[#facc15] leading-tight">
+                {sym} {Number(activeProduct.price).toFixed(2)}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                requireActivationOrRun(() => {
+                  sendAction(
+                    'room:chat',
+                    `I want to order ${activeProduct.name} (${sym} ${Number(activeProduct.price).toFixed(2)}) — Market ID: ${user?.customerProfile?.marketId || 'N/A'}`,
+                    'QUESTION',
+                  );
+                  setNotice(`Purchase interest sent for ${activeProduct.name}. Complete checkout when the trader approves.`);
+                })
+              }
+              className="shrink-0 rounded-lg bg-[#facc15] px-2.5 py-1.5 text-[10px] font-black text-[#052917] hover:bg-yellow-300"
+            >
+              Buy Now
+            </button>
+          </div>
+        )}
+
+        {/* Quick pinned announcement floating chip when no drawer is open (host can still see it in Controls) */}
+        {stageTab === null && data.trader?.subscriptionState?.isRestricted && (
+          <div className="pointer-events-auto absolute bottom-14 right-2.5 z-10 flex items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-950/90 px-2.5 py-1.5 text-[10px] font-bold text-amber-100 backdrop-blur-md sm:bottom-16 sm:right-3">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>Daily Pass Needed</span>
+            {isHostTrader && (
+              <button
+                type="button"
+                onClick={() => navigate('/trader')}
+                className="rounded bg-amber-400 px-1.5 py-0.5 text-[#07193f]"
+              >
+                Renew
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ── Collapsible Option Drawer (Opens ONLY when a tab is tapped!) ──── */}
+        {stageTab !== null && (
+          <div className="absolute inset-x-0 bottom-0 z-30 flex max-h-[56%] flex-col overflow-hidden rounded-t-2xl border-t border-[#1f7547] bg-[#041f12]/95 shadow-2xl backdrop-blur-md sm:inset-x-auto sm:bottom-3 sm:right-3 sm:max-h-[calc(100%-1.5rem)] sm:w-[400px] sm:rounded-2xl sm:border">
+            {/* Drawer Header */}
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-[#052b19] px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-100">
+                {stageTab === 'CHAT' && (
+                  <>
+                    <MessageSquare className="h-4 w-4 text-[#facc15]" /> Live Chat ({messages.length})
+                  </>
+                )}
+                {stageTab === 'SHOP' && (
+                  <>
+                    <ShoppingBag className="h-4 w-4 text-[#facc15]" /> Shop Products ({data.products.length})
+                  </>
+                )}
+                {stageTab === 'PEOPLE' && (
+                  <>
+                    <Users className="h-4 w-4 text-[#facc15]" /> People ({participants.length})
+                  </>
+                )}
+                {stageTab === 'CONTROLS' && (
+                  <>
+                    <SlidersHorizontal className="h-4 w-4 text-[#facc15]" /> {isHostTrader ? 'Host Controls & Safety' : 'Options & Safety'}
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setStageTab(null)}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-bold text-emerald-100 hover:bg-white/20"
+                aria-label="Hide panel to view full stream"
+              >
+                <X className="h-3.5 w-3.5" /> Hide
+              </button>
             </div>
 
-            {chatTab === 'PRODUCTS' ? (
-              <div className="max-h-[290px] space-y-2 overflow-y-auto p-3">
-                {data.products.map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121f19] p-2.5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <img
-                        src={p.images?.[0] || '/images/product_tomatoes.jpg'}
-                        alt={p.name}
-                        referrerPolicy="no-referrer"
-                        className="h-12 w-12 shrink-0 rounded-lg object-cover"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-white">{p.name}</p>
-                        <p className="font-mono text-xs font-extrabold text-[#facc15]">
-                          {sym} {Number(p.price).toFixed(2)} <span className="text-[10px] font-normal text-emerald-200/70">/ {p.unit}</span>
-                        </p>
+            {/* ── TAB 1: CHAT ────────────────────────────────────────────── */}
+            {stageTab === 'CHAT' && (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/10 bg-[#041d11] px-2.5 py-1.5">
+                  {(
+                    [
+                      { id: 'ALL', label: `All (${messages.length})`, icon: MessageSquare },
+                      { id: 'QUESTIONS', label: `Questions (${qCount})`, icon: HelpCircle },
+                      { id: 'OFFERS', label: `Offers (${oCount})`, icon: Tag },
+                    ] as const
+                  ).map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setChatTab(id)}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                        chatTab === id
+                          ? 'border border-[#10b981] bg-[#0b472b] text-white'
+                          : 'text-emerald-100/75 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="h-3 w-3 text-[#10b981]" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div ref={chatScrollRef} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+                  {filteredMessages.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-emerald-200/60">
+                      {canConverse ? 'Be the first to ask a question about the products.' : 'Public market messages will appear here live.'}
+                    </p>
+                  ) : (
+                    filteredMessages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`flex items-start gap-2 rounded-xl px-2 py-1.5 text-xs ${
+                          m.senderRole !== 'TRADER' ? 'bg-rose-500/10 ring-1 ring-rose-500/25' : ''
+                        }`}
+                      >
+                        <div
+                          className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold text-white ${
+                            m.senderRole === 'TRADER' ? 'bg-[#16a34a] ring-2 ring-[#facc15]' : avatarColor(m.senderName)
+                          }`}
+                        >
+                          {initials(m.senderName)}
+                          {m.senderRole !== 'TRADER' && (
+                            <span
+                              className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#ef4444] ring-2 ring-[#041f12]"
+                              aria-label="Customer message"
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className={`font-bold ${m.senderRole === 'TRADER' ? 'text-[#facc15]' : 'text-white'}`}>
+                              {m.senderName}
+                            </span>
+                            {m.senderRole === 'TRADER' ? (
+                              <span className="rounded bg-[#16a34a] px-1 py-0.5 text-[9px] font-extrabold uppercase text-white">
+                                Trader
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded bg-[#ef4444] px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-white">
+                                Customer
+                              </span>
+                            )}
+                            {m.kind === 'QUESTION' && (
+                              <span className="rounded bg-blue-500/20 px-1 py-0.5 text-[9px] font-bold text-blue-300">
+                                Q
+                              </span>
+                            )}
+                            {m.kind === 'BARGAIN_OFFER' && (
+                              <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-[#facc15]">
+                                Offer
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-400">
+                              {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openReportModal({
+                                  messageId: m.id,
+                                  reportedDisplayName: m.senderName,
+                                  messageSnippet: m.body.slice(0, 180),
+                                })
+                              }
+                              className="ml-auto text-slate-500 hover:text-rose-300"
+                              title="Report message"
+                            >
+                              <Flag className="h-3 w-3" />
+                            </button>
+                          </div>
+                          <p className="mt-0.5 leading-snug text-slate-100">{m.body}</p>
+                        </div>
                       </div>
-                    </div>
-                    {isHostTrader ? (
+                    ))
+                  )}
+                </div>
+
+                <form onSubmit={handleChatSubmit} className="flex shrink-0 items-center gap-1.5 border-t border-white/10 bg-[#052516] p-2">
+                  <input
+                    type="text"
+                    value={chatText}
+                    onChange={(e) => setChatText(e.target.value)}
+                    onFocus={() => {
+                      if (!user) redirectToRegisterCustomer();
+                      else if (!canConverse) setGateOpen(true);
+                    }}
+                    readOnly={!canConverse}
+                    placeholder={
+                      canConverse
+                        ? chatTab === 'QUESTIONS'
+                          ? 'Ask a product question…'
+                          : chatTab === 'OFFERS'
+                            ? 'Send a price offer…'
+                            : 'Type your message…'
+                        : !user
+                          ? 'Register to join chat…'
+                          : `Activate (${sym}${Number(activationFee).toFixed(0)}) to chat…`
+                    }
+                    className="flex-1 rounded-xl border border-white/15 bg-[#0c1d15] px-3 py-2 text-xs text-white placeholder-slate-400 focus:border-[#10b981] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Send message"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#16a34a] text-white hover:bg-[#15803d]"
+                  >
+                    {canConverse ? <Send className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                  </button>
+                  {!isHostTrader && (
+                    myVoiceSession ? (
+                      <span
+                        className={`flex h-9 shrink-0 items-center gap-1 rounded-xl px-2 text-[11px] font-extrabold ${
+                          myVoiceSession.isMuted ? 'bg-white/10 text-emerald-200' : 'bg-[#facc15] text-[#052917]'
+                        }`}
+                      >
+                        {myVoiceSession.isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4 animate-pulse" />}
+                      </span>
+                    ) : myVoiceRequest ? (
                       <button
                         type="button"
-                        onClick={() => handleFeatureProduct(p.id)}
-                        className="shrink-0 rounded-lg bg-[#16a34a] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#15803d]"
+                        disabled={voiceBusy}
+                        onClick={handleCancelVoiceRequest}
+                        className="flex h-9 shrink-0 items-center gap-1 rounded-xl border border-[#facc15]/60 bg-[#3a2f05] px-2 text-[11px] font-bold text-[#facc15]"
+                        title="Cancel pending voice request"
                       >
-                        Feature
+                        <Clock className="h-3.5 w-3.5" /> #{myVoiceRequest.queuePosition}
                       </button>
                     ) : (
+                      <button
+                        type="button"
+                        onClick={() => requireActivationOrRun(() => setShowVoiceModal(true))}
+                        className="flex h-9 shrink-0 items-center gap-1 rounded-xl border border-[#1a6e43] bg-[#0b472b] px-2.5 text-[11px] font-bold text-white hover:bg-[#11633c]"
+                        title="Request permission to speak"
+                      >
+                        <Mic className="h-3.5 w-3.5 text-[#facc15]" />
+                        <span>Speak</span>
+                      </button>
+                    )
+                  )}
+                </form>
+              </div>
+            )}
+
+            {/* ── TAB 2: SHOP ────────────────────────────────────────────── */}
+            {stageTab === 'SHOP' && (
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+                {/* Featured Product Hero */}
+                <div className="overflow-hidden rounded-xl border border-[#16a34a] bg-gradient-to-br from-[#063c23] to-[#032616] p-3">
+                  {activeProduct ? (
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={activeProduct.images?.[0] || '/images/product_tomatoes.jpg'}
+                        alt={activeProduct.name}
+                        referrerPolicy="no-referrer"
+                        className="h-16 w-16 shrink-0 rounded-lg border border-white/15 object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Featured Now</span>
+                        <p className="truncate text-xs font-black text-white">{activeProduct.name}</p>
+                        <p className="text-[10px] text-emerald-200/80">
+                          {activeProduct.condition || 'Verified Quality'} · {activeProduct.weightKg} kg
+                        </p>
+                        <p className="font-mono text-base font-black text-[#facc15]">
+                          {sym} {Number(activeProduct.price).toFixed(2)}
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={() =>
                           requireActivationOrRun(() => {
                             sendAction(
                               'room:chat',
-                              `I want to buy ${p.name} (${sym} ${Number(p.price).toFixed(2)}) — Market ID: ${user?.customerProfile?.marketId || 'N/A'}`,
+                              `I want to order ${activeProduct.name} (${sym} ${Number(activeProduct.price).toFixed(2)}) — Market ID: ${user?.customerProfile?.marketId || 'N/A'}`,
                               'QUESTION',
                             );
-                            setNotice(`Order interest sent for ${p.name}! Check your Orders screen for trader approval.`);
+                            setNotice(`Purchase interest sent for ${activeProduct.name}. Complete checkout when the trader approves.`);
                           })
                         }
-                        className="shrink-0 rounded-lg bg-[#facc15] px-3 py-1.5 text-[11px] font-extrabold text-[#052917] hover:bg-yellow-300"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#facc15] px-3 py-2 text-[11px] font-black text-[#052917] hover:bg-yellow-300"
                       >
+                        <ShoppingCart className="h-3.5 w-3.5" />
                         Buy Now
                       </button>
-                    )}
+                    </div>
+                  ) : (
+                    <p className="text-xs font-semibold text-emerald-100">No featured product pinned yet.</p>
+                  )}
+
+                  <div className="mt-2.5 grid grid-cols-3 gap-1 border-t border-[#1c6b42] pt-2 text-center text-[9px] font-semibold text-emerald-100">
+                    <span className="inline-flex items-center justify-center gap-1">
+                      <CheckCircle2 className="h-3 w-3 text-[#facc15]" /> Secure Pay
+                    </span>
+                    <span className="inline-flex items-center justify-center gap-1 border-x border-[#1c6b42]">
+                      <Truck className="h-3 w-3 text-[#facc15]" /> Fast Delivery
+                    </span>
+                    <span className="inline-flex items-center justify-center gap-1">
+                      <BadgeCheck className="h-3 w-3 text-[#facc15]" /> Trusted
+                    </span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div ref={chatScrollRef} className="max-h-[260px] min-h-[190px] flex-1 space-y-2.5 overflow-y-auto p-3">
-                {filteredMessages.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-emerald-200/60">
-                    {canConverse ? 'Be the first to ask a question about the products.' : 'Public market messages will appear here live.'}
-                  </p>
-                ) : (
-                  filteredMessages.map((m) => (
-                    <div key={m.id} className="flex items-start gap-2.5 text-xs">
+                </div>
+
+                {/* All Store Products */}
+                <div className="space-y-2">
+                  {data.products.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-emerald-200/70">No approved products listed in this shop yet.</p>
+                  ) : (
+                    data.products.map((p) => (
                       <div
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold text-white ${
-                          m.senderRole === 'TRADER' ? 'bg-[#16a34a] ring-2 ring-[#facc15]' : avatarColor(m.senderName)
-                        }`}
+                        key={p.id}
+                        className="flex items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#0c1f16] p-2"
                       >
-                        {initials(m.senderName)}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`font-bold ${m.senderRole === 'TRADER' ? 'text-[#facc15]' : 'text-white'}`}>
-                            {m.senderName}
-                          </span>
-                          {m.senderRole === 'TRADER' && (
-                            <span className="rounded bg-[#16a34a] px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-white">
-                              Trader
-                            </span>
-                          )}
-                          {m.kind === 'QUESTION' && (
-                            <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[9px] font-bold text-blue-300">
-                              Q
-                            </span>
-                          )}
-                          {m.kind === 'BARGAIN_OFFER' && (
-                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-[#facc15]">
-                              Offer
-                            </span>
-                          )}
-                          <span className="text-[10px] text-slate-400">
-                            {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </span>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <img
+                            src={p.images?.[0] || '/images/product_tomatoes.jpg'}
+                            alt={p.name}
+                            referrerPolicy="no-referrer"
+                            className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-white">{p.name}</p>
+                            <p className="font-mono text-xs font-extrabold text-[#facc15]">
+                              {sym} {Number(p.price).toFixed(2)}{' '}
+                              <span className="text-[10px] font-normal text-emerald-200/70">/ {p.unit}</span>
+                            </p>
+                          </div>
+                        </div>
+                        {isHostTrader ? (
+                          <button
+                            type="button"
+                            onClick={() => handleFeatureProduct(p.id)}
+                            className="shrink-0 rounded-lg bg-[#16a34a] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#15803d]"
+                          >
+                            Feature
+                          </button>
+                        ) : (
                           <button
                             type="button"
                             onClick={() =>
-                              openReportModal({
-                                messageId: m.id,
-                                reportedDisplayName: m.senderName,
-                                messageSnippet: m.body.slice(0, 180),
+                              requireActivationOrRun(() => {
+                                sendAction(
+                                  'room:chat',
+                                  `I want to buy ${p.name} (${sym} ${Number(p.price).toFixed(2)}) — Market ID: ${user?.customerProfile?.marketId || 'N/A'}`,
+                                  'QUESTION',
+                                );
+                                setNotice(`Order interest sent for ${p.name}! Check your Orders screen for trader approval.`);
                               })
                             }
-                            className="ml-auto text-slate-500 hover:text-rose-300"
-                            title="Report message"
+                            className="shrink-0 rounded-lg bg-[#facc15] px-2.5 py-1.5 text-[11px] font-extrabold text-[#052917] hover:bg-yellow-300"
                           >
-                            <Flag className="h-3 w-3" />
+                            Buy Now
                           </button>
-                        </div>
-                        <p className="mt-0.5 leading-snug text-slate-100">{m.body}</p>
+                        )}
                       </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Recent Orders */}
+                {!isHostTrader && recentPurchases.length > 0 && (
+                  <div className="rounded-xl border border-[#1a6e43]/60 bg-[#052e1b] p-2.5">
+                    <h3 className="mb-1.5 inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-200">
+                      <ShoppingBag className="h-3 w-3 text-[#facc15]" /> Recent Orders
+                    </h3>
+                    <div className="space-y-1">
+                      {recentPurchases.slice(0, 4).map((rp) => (
+                        <div key={rp.id} className="flex items-center justify-between rounded-lg bg-[#042415] px-2 py-1 text-[10px]">
+                          <span className="truncate text-emerald-50">
+                            <strong className="font-mono text-[#facc15]">{rp.customerMarketId}</strong> · {rp.productSummary}
+                          </span>
+                          <span className="ml-2 shrink-0 text-emerald-300/80">{rp.status.replace(/_/g, ' ')}</span>
+                        </div>
+                      ))}
                     </div>
-                  ))
+                  </div>
                 )}
               </div>
             )}
 
-            {/* Chat Input + Green Send Button + Customer Voice Request Button */}
-            <form onSubmit={handleChatSubmit} className="flex items-center gap-2 border-t border-white/10 bg-[#0a120f] p-2.5">
-              <input
-                type="text"
-                value={chatText}
-                onChange={(e) => setChatText(e.target.value)}
-                onFocus={() => {
-                  if (!user) redirectToRegisterCustomer();
-                  else if (!canConverse) setGateOpen(true);
-                }}
-                readOnly={!canConverse}
-                placeholder={
-                  canConverse
-                    ? chatTab === 'QUESTIONS'
-                      ? 'Ask a product question…'
-                      : chatTab === 'OFFERS'
-                        ? 'Send a price offer…'
-                        : 'Type your message…'
-                    : !user
-                      ? 'Register as a customer to join the chat…'
-                      : `Activate (${sym}${Number(activationFee).toFixed(0)}) to chat…`
-                }
-                className="flex-1 rounded-xl border border-white/15 bg-[#121d19] px-3.5 py-2.5 text-xs text-white placeholder-slate-400 focus:border-[#10b981] focus:outline-none"
-              />
-              <button
-                type="submit"
-                aria-label="Send message"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#16a34a] text-white transition hover:bg-[#15803d]"
-              >
-                {canConverse ? <Send className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-              </button>
-              {!isHostTrader && (
-                myVoiceSession ? (
-                  <span
-                    className={`flex h-10 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-extrabold ${
-                      myVoiceSession.isMuted ? 'bg-white/10 text-emerald-200' : 'bg-[#facc15] text-[#052917]'
-                    }`}
-                    title={myVoiceSession.isMuted ? 'Approved — muted by trader' : 'Live on audio'}
-                  >
-                    {myVoiceSession.isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4 animate-pulse" />}
+            {/* ── TAB 3: PEOPLE ──────────────────────────────────────────── */}
+            {stageTab === 'PEOPLE' && (
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+                <div className="flex items-center justify-between text-[11px] text-emerald-200/85">
+                  <span className="font-bold">
+                    {registeredViewerCount} registered · {guestViewerCount} guest{guestViewerCount === 1 ? '' : 's'}
                   </span>
-                ) : myVoiceRequest ? (
-                  <button
-                    type="button"
-                    disabled={voiceBusy}
-                    onClick={handleCancelVoiceRequest}
-                    className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[#facc15]/60 bg-[#3a2f05] px-2.5 text-[11px] font-bold text-[#facc15] hover:bg-[#4e4008]"
-                    title="Cancel pending voice request"
-                  >
-                    <Clock className="h-3.5 w-3.5" /> #{myVoiceRequest.queuePosition}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => requireActivationOrRun(() => setShowVoiceModal(true))}
-                    className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[#1a6e43] bg-[#0b472b] px-2.5 text-[11px] font-bold text-white hover:bg-[#11633c]"
-                    title="Request permission to speak"
-                  >
-                    <Mic className="h-4 w-4 text-[#facc15]" />
-                    <span className="hidden sm:inline">Speak</span>
-                  </button>
-                )
-              )}
-            </form>
-          </div>
-        </section>
+                  <span>
+                    {activeVoiceSessions.length} speaking · {voiceRequests.length} queued
+                  </span>
+                </div>
 
-        {/* RIGHT COLUMN (5 cols): Real Audience Grid + Trader Controls + Featured Product Buy Now */}
-        <aside className="flex flex-col gap-3 lg:col-span-5">
-          {/* Real Live Audience & Voice Queue Grid (NO fake portraits!) */}
-          <div className="rounded-2xl border border-[#1a6e43]/60 bg-[#052e1b] p-3 shadow-xl">
-            <div className="mb-2.5 flex items-center justify-between">
-              <h2 className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-100">
-                <Users className="h-4 w-4 text-[#10b981]" />
-                Live Participants ({participants.length})
-              </h2>
-              <span className="text-[10px] font-semibold text-emerald-300/80">
-                {activeVoiceSessions.length} speaking · {voiceRequests.length} queued
-              </span>
-            </div>
-
-            {realAudienceTiles.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#1e6a42] bg-[#042415] px-4 py-6 text-center text-xs text-emerald-200/75">
-                No registered participants have joined this stage yet. Real shoppers appear here as they join live.
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-5">
-                {realAudienceTiles.map((p) => {
-                  const isSpeaking = Boolean(p.voiceSession);
-                  const isQueued = Boolean(p.voiceRequest);
-                  return (
-                    <div
-                      key={p.userId}
-                      className={`relative flex flex-col items-center justify-center rounded-xl border p-2 text-center transition ${
-                        p.role === 'HOST'
-                          ? 'border-[#facc15] bg-[#0a4a2b]'
-                          : isSpeaking
-                            ? p.voiceSession?.mode === 'PUBLIC'
-                              ? 'border-[#facc15] bg-[#2f2806]'
-                              : 'border-emerald-400 bg-[#084528]'
-                            : 'border-[#185d38] bg-[#06351f]'
-                      }`}
-                    >
-                      <span
-                        className={`absolute left-1.5 top-1.5 h-2 w-2 rounded-full ${
-                          isSpeaking && !p.voiceSession?.isMuted
-                            ? 'animate-pulse bg-[#facc15]'
-                            : 'bg-[#22c55e]'
-                        }`}
-                      />
-                      {isSpeaking && (
-                        <span className="absolute right-1.5 top-1">
-                          {p.voiceSession?.mode === 'PUBLIC' ? (
-                            <Radio className="h-3 w-3 text-[#facc15]" />
-                          ) : (
-                            <Shield className="h-3 w-3 text-emerald-300" />
-                          )}
-                        </span>
-                      )}
-                      <div
-                        className={`mb-1 flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold text-white shadow ${
-                          p.role === 'HOST' ? 'bg-[#16a34a] ring-2 ring-[#facc15]' : avatarColor(p.displayName)
-                        }`}
-                      >
-                        {initials(p.displayName)}
-                      </div>
-                      <span className="w-full truncate text-[10px] font-bold text-white">
-                        {p.displayName.split(' ')[0]}
-                      </span>
-                      <span className="text-[9px] text-emerald-200/75">
-                        {p.role === 'HOST'
-                          ? 'Host'
-                          : isSpeaking
-                            ? p.voiceSession?.isMuted
-                              ? 'Muted'
-                              : 'On Mic'
-                            : isQueued
-                              ? `Queue #${p.voiceRequest?.queuePosition}`
-                              : 'Watching'}
-                      </span>
+                {!isHostTrader && (
+                  <div className="rounded-xl border border-[#1a6e43] bg-[#06351f] p-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white">
+                        {myVoiceSession
+                          ? myVoiceSession.mode === 'PUBLIC'
+                            ? 'You are on Public Voice'
+                            : 'You are on Private Voice'
+                          : myVoiceRequest
+                            ? `Voice Queue Position #${myVoiceRequest.queuePosition}`
+                            : 'Ask the trader live by voice'}
+                      </p>
+                      <p className="text-[10px] text-emerald-200/80">Audio only — camera stays off.</p>
                     </div>
-                  );
-                })}
+                    {myVoiceSession ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleEndVoiceSession(myVoiceSession.id)}
+                        className="shrink-0 rounded-lg bg-[#ef4444] px-2.5 py-1.5 text-[11px] font-bold text-white"
+                      >
+                        Leave
+                      </button>
+                    ) : myVoiceRequest ? (
+                      <button
+                        type="button"
+                        disabled={voiceBusy}
+                        onClick={handleCancelVoiceRequest}
+                        className="shrink-0 rounded-lg bg-amber-500/25 px-2.5 py-1.5 text-[11px] font-bold text-[#facc15]"
+                      >
+                        Cancel
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => requireActivationOrRun(() => setShowVoiceModal(true))}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-[#facc15] px-2.5 py-1.5 text-[11px] font-extrabold text-[#052917]"
+                      >
+                        <Mic className="h-3.5 w-3.5" /> Speak
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {realAudienceTiles.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#1e6a42] bg-[#042415] px-4 py-6 text-center text-xs text-emerald-200/75">
+                    No registered participants have joined this stage yet. Real shoppers appear here as they join live.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                    {realAudienceTiles.map((p) => {
+                      const isSpeaking = Boolean(p.voiceSession);
+                      const isQueued = Boolean(p.voiceRequest);
+                      return (
+                        <div
+                          key={p.userId}
+                          className={`relative flex flex-col items-center justify-center rounded-xl border p-2 text-center ${
+                            p.role === 'HOST'
+                              ? 'border-[#facc15] bg-[#0a4a2b]'
+                              : isSpeaking
+                                ? p.voiceSession?.mode === 'PUBLIC'
+                                  ? 'border-[#facc15] bg-[#2f2806]'
+                                  : 'border-emerald-400 bg-[#084528]'
+                                : 'border-[#185d38] bg-[#06351f]'
+                          }`}
+                        >
+                          <span
+                            className={`absolute left-1.5 top-1.5 h-2 w-2 rounded-full ${
+                              isSpeaking && !p.voiceSession?.isMuted
+                                ? 'animate-pulse bg-[#facc15]'
+                                : 'bg-[#22c55e]'
+                            }`}
+                          />
+                          {isSpeaking && (
+                            <span className="absolute right-1.5 top-1">
+                              {p.voiceSession?.mode === 'PUBLIC' ? (
+                                <Radio className="h-3 w-3 text-[#facc15]" />
+                              ) : (
+                                <Shield className="h-3 w-3 text-emerald-300" />
+                              )}
+                            </span>
+                          )}
+                          <div
+                            className={`mb-1 flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-extrabold text-white ${
+                              p.role === 'HOST' ? 'bg-[#16a34a] ring-2 ring-[#facc15]' : avatarColor(p.displayName)
+                            }`}
+                          >
+                            {initials(p.displayName)}
+                          </div>
+                          <span className="w-full truncate text-[10px] font-bold text-white">
+                            {p.displayName.split(' ')[0]}
+                          </span>
+                          <span className="text-[9px] text-emerald-200/75">
+                            {p.role === 'HOST'
+                              ? 'Host'
+                              : isSpeaking
+                                ? p.voiceSession?.isMuted
+                                  ? 'Muted'
+                                  : 'On Mic'
+                                : isQueued
+                                  ? `Queue #${p.voiceRequest?.queuePosition}`
+                                  : 'Watching'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
-          </div>
 
-          {/* Host Trader Voice Control Panel + Pin Announcement */}
-          {isHostTrader && (
-            <>
-              <TraderVoiceControlPanel
-                streamTier={data.session.streamTier || 'STANDARD'}
-                voiceMaxParticipants={data.session.voiceMaxParticipants || 1}
-                entitlement={data.entitlement}
-                voiceRequests={voiceRequests}
-                activeVoiceSessions={activeVoiceSessions}
-                monthlyVoiceMinutesUsed={monthlyVoiceUsed}
-                politeReminderText={data.politeReminderText}
-                busy={voiceBusy}
-                onDecideRequest={handleDecideRequest}
-                onToggleMic={handleToggleMic}
-                onSwitchMode={handleSwitchMode}
-                onSendReminder={handleSendReminder}
-                onEndSession={handleEndVoiceSession}
-                onEndAllSessions={handleEndAllVoice}
-                onNextCustomer={handleNextCustomer}
-                onUpdateCapacity={handleUpdateCapacity}
-              />
+            {/* ── TAB 4: CONTROLS & SAFETY ──────────────────────────────── */}
+            {stageTab === 'CONTROLS' && (
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+                {/* Pinned Announcement Display */}
+                {pinnedAnnouncement && (
+                  <div className="flex items-start gap-2 rounded-xl border border-[#1f7547] bg-[#063c23] px-3 py-2 text-xs text-emerald-50">
+                    <Pin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#facc15]" />
+                    <span>{pinnedAnnouncement}</span>
+                  </div>
+                )}
 
-              <div className="rounded-2xl border border-[#1a6e43]/60 bg-[#052e1b] p-3">
-                <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-200">
-                  <Pin className="h-3.5 w-3.5 text-[#facc15]" /> Pin Live Announcement
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    maxLength={240}
-                    value={pinDraft}
-                    onChange={(e) => setPinDraft(e.target.value)}
-                    placeholder="Today's promo or delivery update…"
-                    className="flex-1 rounded-lg border border-[#1a6e43] bg-[#042314] px-2.5 py-1.5 text-xs text-white placeholder-emerald-200/40 focus:border-[#facc15] focus:outline-none"
-                  />
+                {/* Guest Registration Call-to-Action */}
+                {!user && (
+                  <div className="rounded-xl border border-[#1d6e43] bg-[#063c23] p-3 text-xs">
+                    <p className="font-medium text-emerald-50">
+                      Watching live preview. Register to chat, speak with the trader, and buy products.
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={redirectToRegisterCustomer}
+                        className="rounded-lg bg-[#facc15] px-3 py-1.5 text-[11px] font-extrabold text-[#052917] hover:bg-yellow-300"
+                      >
+                        Register as Customer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={redirectToRegisterTrader}
+                        className="rounded-lg border border-emerald-400/60 bg-emerald-700/60 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-600"
+                      >
+                        Register as Trader
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Trader Daily Pass Alert */}
+                {data.trader?.subscriptionState?.isRestricted && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-950/85 p-3 text-xs text-amber-100">
+                    <span>
+                      <strong>{data.trader.subscriptionState.customerFacingLabel || 'Limited Availability'}</strong> — Daily pass renewal required before responding to customers.
+                    </span>
+                    {isHostTrader && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/trader')}
+                        className="rounded-lg bg-amber-500 px-3 py-1 font-bold text-slate-950"
+                      >
+                        Activate Daily Pass
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Host Voice Control Panel & Pin Announcement */}
+                {isHostTrader && (
+                  <>
+                    <TraderVoiceControlPanel
+                      streamTier={data.session.streamTier || 'STANDARD'}
+                      voiceMaxParticipants={data.session.voiceMaxParticipants || 1}
+                      entitlement={data.entitlement}
+                      voiceRequests={voiceRequests}
+                      activeVoiceSessions={activeVoiceSessions}
+                      monthlyVoiceMinutesUsed={monthlyVoiceUsed}
+                      politeReminderText={data.politeReminderText}
+                      busy={voiceBusy}
+                      onDecideRequest={handleDecideRequest}
+                      onToggleMic={handleToggleMic}
+                      onSwitchMode={handleSwitchMode}
+                      onSendReminder={handleSendReminder}
+                      onEndSession={handleEndVoiceSession}
+                      onEndAllSessions={handleEndAllVoice}
+                      onNextCustomer={handleNextCustomer}
+                      onUpdateCapacity={handleUpdateCapacity}
+                    />
+
+                    <div className="rounded-xl border border-[#1a6e43]/60 bg-[#052e1b] p-3">
+                      <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-200">
+                        <Pin className="h-3.5 w-3.5 text-[#facc15]" /> Pin Live Announcement
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          maxLength={240}
+                          value={pinDraft}
+                          onChange={(e) => setPinDraft(e.target.value)}
+                          placeholder="Today's promo or delivery update…"
+                          className="flex-1 rounded-lg border border-[#1a6e43] bg-[#042314] px-2.5 py-1.5 text-xs text-white placeholder-emerald-200/40 focus:border-[#facc15] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={handlePinAnnouncement}
+                          className="rounded-lg bg-[#16a34a] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#15803d]"
+                        >
+                          Pin
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Safe Stream Guard + Safety Rules */}
+                <div className="rounded-xl border border-amber-400/35 bg-amber-950/50 p-3 text-[11px] text-amber-100">
                   <button
                     type="button"
-                    onClick={handlePinAnnouncement}
-                    className="rounded-lg bg-[#16a34a] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#15803d]"
+                    onClick={() => setShowSafetyGuide((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 text-left font-bold text-amber-200"
                   >
-                    Pin
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* Customer Recent Purchases (visible to everyone for live marketplace energy) */}
-          {!isHostTrader && recentPurchases.length > 0 && (
-            <div className="rounded-2xl border border-[#1a6e43]/60 bg-[#052e1b] p-3">
-              <h3 className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-200">
-                <ShoppingBag className="h-3.5 w-3.5 text-[#facc15]" /> Recent Orders
-              </h3>
-              <div className="space-y-1.5">
-                {recentPurchases.slice(0, 3).map((rp) => (
-                  <div key={rp.id} className="flex items-center justify-between rounded-lg bg-[#042415] px-2.5 py-1.5 text-[11px]">
-                    <span className="truncate text-emerald-50">
-                      <strong className="font-mono text-[#facc15]">{rp.customerMarketId}</strong> · {rp.productSummary}
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
+                      Safe Stream Guard &amp; Rules
                     </span>
-                    <span className="ml-2 shrink-0 text-[10px] text-emerald-300/80">{rp.status.replace(/_/g, ' ')}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+                    <span className="text-[10px] underline">{showSafetyGuide ? 'Hide' : 'Read'}</span>
+                  </button>
+                  <p className="mt-1 text-amber-100/90">
+                    Never say or show phone numbers, WhatsApp, MoMo, bank details, or home/shop addresses on live audio, video, or chat.
+                  </p>
+                  {showSafetyGuide && (
+                    <ul className="mt-2 list-disc space-y-1 border-t border-amber-400/20 pt-2 pl-4 text-[11px] text-emerald-100/90">
+                      {LIVE_SAFETY_RULES.map((rule) => (
+                        <li key={rule}>{rule}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
 
-          {/* Bottom-Right Featured Product + Yellow Buy Now CTA (Matches Reference!) */}
-          <div className="mt-auto overflow-hidden rounded-2xl border-2 border-[#16a34a] bg-gradient-to-br from-[#063c23] to-[#032616] p-4 shadow-2xl">
-            {activeProduct ? (
-              <div className="flex items-center gap-3.5">
-                <img
-                  src={activeProduct.images?.[0] || '/images/product_tomatoes.jpg'}
-                  alt={activeProduct.name}
-                  referrerPolicy="no-referrer"
-                  className="h-20 w-20 shrink-0 rounded-xl border border-white/15 object-cover shadow"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-black text-white">{activeProduct.name}</p>
-                  <p className="text-[11px] text-emerald-200/85">
-                    {activeProduct.condition || 'Verified Quality'} · {activeProduct.weightKg} kg
-                  </p>
-                  <p className="mt-1 font-mono text-xl font-black text-[#facc15]">
-                    {sym} {Number(activeProduct.price).toFixed(2)}
-                  </p>
+                {/* Quick Actions */}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openReportModal({ reportedDisplayName: data.trader?.businessName || 'Live Room' })}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-950/50 px-3 py-1.5 text-[11px] font-bold text-rose-200 hover:bg-rose-900/50"
+                  >
+                    <Flag className="h-3.5 w-3.5" /> Report Concern
+                  </button>
+                  {isHostTrader && data.session.status === 'LIVE' && (
+                    <button
+                      type="button"
+                      disabled={voiceBusy}
+                      onClick={handleEndBroadcast}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#ef4444] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-red-600 disabled:opacity-60"
+                    >
+                      <StopCircle className="h-3.5 w-3.5" /> End Live Broadcast
+                    </button>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    requireActivationOrRun(() => {
-                      sendAction(
-                        'room:chat',
-                        `I want to order ${activeProduct.name} (${sym} ${Number(activeProduct.price).toFixed(2)}) — Market ID: ${user?.customerProfile?.marketId || 'N/A'}`,
-                        'QUESTION',
-                      );
-                      setNotice(`Purchase interest sent for ${activeProduct.name}. Complete checkout when the trader approves.`);
-                    })
-                  }
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#facc15] px-4 py-3 text-xs font-black text-[#052917] shadow-lg transition hover:bg-yellow-300"
-                >
-                  <ShoppingCart className="h-4 w-4" />
-                  Buy Now
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#facc15] text-[#052917]">
-                    <ShoppingBag className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-black text-white">Dwadie Live Market</p>
-                    <p className="text-[11px] text-emerald-200">Shop Smart, Live Better</p>
-                  </div>
+
+                {/* Dwadie Ghana Footer Strip */}
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#1a6e43]/60 bg-[#063c23] px-3 py-2 text-[10px] font-semibold text-emerald-50">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Handshake className="h-3.5 w-3.5 shrink-0 text-[#facc15]" />
+                    Dwadie Ghana Live Market
+                  </span>
+                  <span
+                    className="inline-flex h-3.5 w-5 shrink-0 flex-col overflow-hidden rounded-[2px] border border-black/30"
+                    aria-label="Ghana flag"
+                  >
+                    <span className="h-1/3 bg-[#ce1126]" />
+                    <span className="flex h-1/3 items-center justify-center bg-[#fcd116] text-[6px] leading-none text-black">
+                      ★
+                    </span>
+                    <span className="h-1/3 bg-[#006b3f]" />
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setChatTab('PRODUCTS')}
-                  className="rounded-xl bg-[#facc15] px-4 py-2.5 text-xs font-black text-[#052917] hover:bg-yellow-300"
-                >
-                  Browse Items
-                </button>
               </div>
             )}
-
-            {/* Trust Badges */}
-            <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[#1c6b42] pt-2.5 text-center text-[10px] font-semibold text-emerald-100">
-              <span className="inline-flex items-center justify-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#facc15]" /> Secure Payment
-              </span>
-              <span className="inline-flex items-center justify-center gap-1 border-x border-[#1c6b42]">
-                <Truck className="h-3.5 w-3.5 text-[#facc15]" /> Fast Delivery
-              </span>
-              <span className="inline-flex items-center justify-center gap-1">
-                <BadgeCheck className="h-3.5 w-3.5 text-[#facc15]" /> Trusted Trader
-              </span>
-            </div>
           </div>
-
-          {/* Ghana Market Footer Strip */}
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#1a6e43] bg-[#063c23] px-3.5 py-2 text-[11px] font-semibold text-emerald-50">
-            <span className="inline-flex items-center gap-2">
-              <Handshake className="h-4 w-4 shrink-0 text-[#facc15]" />
-              Join the Dwadie market, ask questions and make your order!
-            </span>
-            <span
-              className="inline-flex h-4 w-6 shrink-0 flex-col overflow-hidden rounded-[2px] border border-black/30"
-              aria-label="Ghana flag"
-            >
-              <span className="h-1/3 bg-[#ce1126]" />
-              <span className="flex h-1/3 items-center justify-center bg-[#fcd116] text-[7px] leading-none text-black">
-                ★
-              </span>
-              <span className="h-1/3 bg-[#006b3f]" />
-            </span>
-          </div>
-        </aside>
+        )}
       </main>
+
+      {/* ── Slim Bottom 4-Tab Bar (Chat · Shop · People · Controls) ──────────── */}
+      <nav
+        className="z-30 grid h-14 shrink-0 grid-cols-4 border-t border-[#145935]/80 bg-[#042415]/95 backdrop-blur sm:px-6"
+        aria-label="Live room options"
+      >
+        {(
+          [
+            {
+              id: 'CHAT' as const,
+              label: 'Chat',
+              icon: MessageSquare,
+              badge: unreadCustomerMessages > 0 ? unreadCustomerMessages : messages.length > 0 ? messages.length : undefined,
+              highlight: unreadCustomerMessages > 0,
+            },
+            {
+              id: 'SHOP' as const,
+              label: 'Shop',
+              icon: ShoppingBag,
+              badge: data.products.length > 0 ? data.products.length : undefined,
+              highlight: false,
+            },
+            {
+              id: 'PEOPLE' as const,
+              label: 'People',
+              icon: Users,
+              badge: participants.length > 0 ? participants.length : undefined,
+              highlight: voiceRequests.length > 0 && !isHostTrader,
+            },
+            {
+              id: 'CONTROLS' as const,
+              label: isHostTrader ? 'Controls' : 'Safety',
+              icon: isHostTrader ? SlidersHorizontal : Shield,
+              badge: isHostTrader && voiceRequests.length > 0 ? voiceRequests.length : undefined,
+              highlight: Boolean(isHostTrader && voiceRequests.length > 0),
+            },
+          ] as const
+        ).map(({ id, label, icon: Icon, badge, highlight }) => {
+          const active = stageTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => toggleStageTab(id)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition ${
+                active
+                  ? 'bg-[#0a4a2b] text-[#facc15]'
+                  : highlight
+                    ? 'text-[#facc15] hover:bg-white/5'
+                    : 'text-emerald-100/80 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              {active && <span className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-[#facc15]" />}
+              <span className="relative">
+                <Icon className="h-4 w-4" />
+                {badge !== undefined && (
+                  <span
+                    className={`absolute -right-3.5 -top-1.5 min-w-[16px] rounded-full px-1 text-center text-[9px] font-extrabold leading-4 ${
+                      highlight ? 'bg-[#ef4444] text-white' : active ? 'bg-[#facc15] text-[#052917]' : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                )}
+              </span>
+              <span className="leading-none">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+        </>
+      )}
 
       {/* Customer Request to Speak Modal */}
       {showVoiceModal && (

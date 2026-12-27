@@ -7,6 +7,7 @@ import {
   type RemoteParticipant,
 } from 'livekit-client';
 import { Mic, MicOff, Shield, Radio, PhoneOff, CheckCircle2 } from 'lucide-react';
+import { apiFetch } from '../lib/firebase.ts';
 import type { VoiceSessionRecord } from '../types';
 
 interface VoiceGuestBridgeProps {
@@ -101,10 +102,8 @@ export const VoiceGuestBridge: React.FC<VoiceGuestBridgeProps> = ({
       setStatus('CONNECTING');
       setErrorMsg(null);
       try {
-        const res = await fetch(`/api/live/sessions/${sessionId}/token`, {
+        const res = await apiFetch(`/api/live/sessions/${sessionId}/token`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
           body: JSON.stringify({ purpose: 'VOICE_BRIDGE' }),
         });
         const data = (await res.json()) as {
@@ -305,7 +304,7 @@ export const VoiceGuestBridge: React.FC<VoiceGuestBridgeProps> = ({
                 : 'bg-red-400'
           }`}
         />
-        LiveKit Voice Bridge: {status === 'CONNECTED' ? `${activeVoiceSessions.length} active guest(s)` : status}
+        Live Voice Bridge: {status === 'CONNECTED' ? `${activeVoiceSessions.length} active guest(s)` : status}
       </span>
       {errorMsg && <span className="text-amber-300">{errorMsg}</span>}
     </div>

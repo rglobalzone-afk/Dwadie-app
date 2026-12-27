@@ -1,4 +1,5 @@
 import type { Server as HttpServer } from 'http';
+import { randomUUID } from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
@@ -14,6 +15,12 @@ import {
   voiceSessions,
 } from '../db/schema.ts';
 import { computeTraderSubscriptionState } from './subscriptions.ts';
+import {
+  isMissingTableOrColumnError,
+  loadPlatformSettingsSafe,
+  loadTraderByUserIdSafe,
+  updateViewerCountsSafe,
+} from '../db/ensureSchema.ts';
 import { detectRestrictedContactInfo } from '../lib/contactGuard.ts';
 import {
   isAllowedOriginHeader,
@@ -94,8 +101,8 @@ async function getActivationFee(): Promise<string> {
 async function checkTraderCanCommunicate(userId: string): Promise<{ allowed: boolean; message?: string }> {
   const [userRow] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
   if (!userRow || userRow.role !== 'TRADER') return { allowed: true };
-  const [trader] = await db.select().from(traderProfiles).where(eq(traderProfiles.userId, userId)).limit(1);
-  const [settings] = await db.select().from(platformSettings).where(eq(platformSettings.id, 1)).limit(1);
+  const trader = await loadTraderByUserIdSafe(userId);
+  const settings = await loadPlatformSettingsSafe({ createIfMissing: false });
   if (!trader || !settings) return { allowed: false, message: 'Trader profile unavailable.' };
   const sub = computeTraderSubscriptionState(trader, settings);
   if (sub.isRestricted) {
@@ -193,6 +200,7 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           marketId?: string | null;
           body?: string;
           kind?: string;
+          clientMessageId?: string;
           productId?: string;
           targetUserId?: string;
         };
@@ -230,18 +238,12 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           rooms.get(joinedSessionId)!.add(clientMeta);
 
           const presence = buildPresencePayload(rooms.get(joinedSessionId));
-          try {
-            await db
-              .update(liveSessions)
-              .set({
-                viewerCount: presence.viewerCount,
-                registeredViewerCount: presence.registeredViewerCount,
-                guestViewerCount: presence.guestViewerCount,
-              })
-              .where(eq(liveSessions.id, joinedSessionId));
-          } catch {
-            // ignore transient observer count write error
-          }
+          await updateViewerCountsSafe(
+            joinedSessionId,
+            presence.viewerCount,
+            presence.registeredViewerCount,
+            presence.guestViewerCount,
+          );
           broadcastToRoom(joinedSessionId, 'presence:updated', presence);
           return;
         }
@@ -317,16 +319,21 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           rooms.get(joinedSessionId)!.add(clientMeta);
 
           const presence = buildPresencePayload(rooms.get(joinedSessionId));
-          await db
-            .update(liveSessions)
-            .set({
-              viewerCount: presence.viewerCount,
-              registeredViewerCount: presence.registeredViewerCount,
-              guestViewerCount: presence.guestViewerCount,
-            })
-            .where(eq(liveSessions.id, joinedSessionId));
+          await updateViewerCountsSafe(
+            joinedSessionId,
+            presence.viewerCount,
+            presence.registeredViewerCount,
+            presence.guestViewerCount,
+          );
 
           broadcastToRoom(joinedSessionId, 'presence:updated', presence);
+          return;
+        }
+
+        if (msg.type === 'ping') {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ event: 'pong' }));
+          }
           return;
         }
 
@@ -421,25 +428,29 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
           }
 
           const isPrivateToHost = msg.kind === 'BARGAIN_OFFER';
-          const [saved] = await db
-            .insert(liveMessages)
-            .values({
-              sessionId: joinedSessionId,
-              senderUserId: clientMeta.userId,
-              senderName: clientMeta.displayName,
-              senderRole: clientMeta.role === 'HOST' ? 'TRADER' : 'CUSTOMER',
-              senderMarketId: clientMeta.marketId,
-              kind: msg.kind || 'CHAT',
-              body: cleanBody,
-              isPrivateToHost,
-            })
-            .returning();
+          const clientMessageId =
+            typeof msg.clientMessageId === 'string'
+              ? msg.clientMessageId.slice(0, 80)
+              : undefined;
+          const livePayload = {
+            id: randomUUID(),
+            clientMessageId,
+            sessionId: joinedSessionId,
+            senderUserId: clientMeta.userId,
+            senderName: clientMeta.displayName,
+            senderRole: clientMeta.role === 'HOST' ? 'TRADER' : 'CUSTOMER',
+            senderMarketId: clientMeta.marketId,
+            kind: msg.kind || 'CHAT',
+            body: cleanBody,
+            isPrivateToHost,
+            createdAt: new Date().toISOString(),
+          };
 
+          // Deliver immediately so messages appear as fast as the customer sends them
           if (isPrivateToHost) {
-            // Only sender and host see bargain offers — never broadcast to observers or other customers
             const clients = rooms.get(joinedSessionId);
             if (clients) {
-              const serialized = JSON.stringify({ event: 'message:created', payload: saved });
+              const serialized = JSON.stringify({ event: 'message:created', payload: livePayload });
               for (const c of clients) {
                 if (c.role === 'HOST' || (c.role !== 'OBSERVER' && c.userId === clientMeta.userId)) {
                   if (c.ws.readyState === WebSocket.OPEN) c.ws.send(serialized);
@@ -447,8 +458,26 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
               }
             }
           } else {
-            broadcastToRoom(joinedSessionId, 'message:created', saved);
+            broadcastToRoom(joinedSessionId, 'message:created', livePayload);
           }
+
+          // Persist asynchronously without delaying live room delivery
+          void db
+            .insert(liveMessages)
+            .values({
+              id: livePayload.id,
+              sessionId: livePayload.sessionId,
+              senderUserId: livePayload.senderUserId,
+              senderName: livePayload.senderName,
+              senderRole: livePayload.senderRole,
+              senderMarketId: livePayload.senderMarketId,
+              kind: livePayload.kind,
+              body: livePayload.body,
+              isPrivateToHost: livePayload.isPrivateToHost,
+            })
+            .catch((err) => {
+              console.warn('Live message async persist failed:', err instanceof Error ? err.message : String(err));
+            });
           return;
         }
 
@@ -493,15 +522,19 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
         }
 
         if (msg.type === 'room:voice_heartbeat' && clientMeta.role === 'CUSTOMER') {
-          await db
-            .update(voiceSessions)
-            .set({ lastHeartbeatAt: new Date(), disconnectedAt: null })
-            .where(
-              and(
-                eq(voiceSessions.sessionId, joinedSessionId),
-                eq(voiceSessions.customerUserId, clientMeta.userId),
-              ),
-            );
+          try {
+            await db
+              .update(voiceSessions)
+              .set({ lastHeartbeatAt: new Date(), disconnectedAt: null })
+              .where(
+                and(
+                  eq(voiceSessions.sessionId, joinedSessionId),
+                  eq(voiceSessions.customerUserId, clientMeta.userId),
+                ),
+              );
+          } catch (hbErr) {
+            if (!isMissingTableOrColumnError(hbErr)) console.warn('Voice heartbeat error:', hbErr);
+          }
         }
       } catch (err) {
         console.error('WS live room error:', err);
@@ -518,14 +551,12 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
             rooms.delete(joinedSessionId);
           }
           try {
-            await db
-              .update(liveSessions)
-              .set({
-                viewerCount: presence.viewerCount,
-                registeredViewerCount: presence.registeredViewerCount,
-                guestViewerCount: presence.guestViewerCount,
-              })
-              .where(eq(liveSessions.id, joinedSessionId));
+            await updateViewerCountsSafe(
+              joinedSessionId,
+              presence.viewerCount,
+              presence.registeredViewerCount,
+              presence.guestViewerCount,
+            );
             // Mark any active voice session from a dropped socket as RECONNECTING (grace period handled server-side)
             if (clientMeta.role === 'CUSTOMER') {
               await db
@@ -540,7 +571,7 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
                 );
             }
           } catch {
-            // ignore transient close error
+            // ignore transient close error or missing optional voice_sessions table
           }
           broadcastToRoom(joinedSessionId, 'presence:updated', presence);
         }

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Building2, Clock, Headphones, Mail, MessageCircle, Phone } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { buildWhatsAppUrl } from '../lib/whatsapp.ts';
@@ -34,9 +35,29 @@ export function CustomerCareContactCard({
   variant = 'full',
   contactOverride,
 }: CustomerCareContactCardProps) {
-  const { settings } = useAuth();
+  const { settings, customerCare } = useAuth();
+  const [liveContact, setLiveContact] = useState<CustomerCareContact | null>(null);
   const brand = settings?.brandName || 'Dwadie';
-  const contact = contactOverride ?? settings?.customerCare;
+
+  useEffect(() => {
+    if (contactOverride !== undefined) return;
+    let active = true;
+    fetch('/api/support/contact', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { customerCare?: CustomerCareContact } | null) => {
+        if (active && data?.customerCare) {
+          setLiveContact(data.customerCare);
+        }
+      })
+      .catch(() => {
+        // Keep context fallback silently
+      });
+    return () => {
+      active = false;
+    };
+  }, [contactOverride]);
+
+  const contact = contactOverride ?? liveContact ?? customerCare ?? settings?.customerCare;
 
   const waUrl = contact?.whatsapp
     ? buildWhatsAppUrl(contact.whatsapp, `Hello ${brand} Customer Care, I need assistance.`)
@@ -121,11 +142,11 @@ export function CustomerCareContactCard({
           )}
 
           {address && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2.5 text-slate-800">
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2.5 text-slate-800 sm:col-span-2 lg:col-span-1">
               <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
               <div className="min-w-0">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-amber-800">Head Office</p>
-                <p className="text-[11px] leading-snug font-medium text-[#07193f]">{address}</p>
+                <p className="text-[11px] leading-snug font-medium text-[#07193f] whitespace-pre-line break-words">{address}</p>
               </div>
             </div>
           )}
@@ -195,9 +216,9 @@ export function CustomerCareContactCard({
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#f5c418] text-[#07193f]">
                 <Building2 className="h-4 w-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs font-bold uppercase tracking-wide text-amber-900">Company Head Office Address</p>
-                <p className="mt-1 text-sm font-semibold text-[#07193f] whitespace-pre-line">{address}</p>
+                <p className="mt-1 text-sm font-semibold text-[#07193f] whitespace-pre-line break-words">{address}</p>
               </div>
             </div>
           )}

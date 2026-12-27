@@ -2,11 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Building2,
   Check,
   ExternalLink,
   Globe,
+  Headphones,
+  Mail,
   MapPin,
+  MessageCircle,
   Package,
+  Phone,
   Radio,
   Search,
   SlidersHorizontal,
@@ -17,10 +22,13 @@ import {
 } from 'lucide-react';
 import { CustomerHeader } from '../components/CustomerHeader.tsx';
 import { DwadieTrustFooter } from '../components/DwadieGhanaBrand.tsx';
+import { CustomerCareContactCard, hasAnyCustomerCareInfo } from '../components/CustomerCareContactCard.tsx';
 import { LocationSelectorModal } from '../components/LocationSelectorModal.tsx';
 import { ProductDetailModal } from '../components/ProductDetailModal.tsx';
 import { VerifiedTag } from '../components/VerificationTag.tsx';
 import { getCategoryIcon, getCategoryTileClass } from '../lib/categoryIcons.tsx';
+import { resolveCategoryImageUrl } from '../lib/categoryImages.ts';
+import { buildWhatsAppUrl } from '../lib/whatsapp.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import type {
@@ -127,12 +135,14 @@ function shouldStartInMarket(): boolean {
 }
 
 export function MarketplaceHomePage() {
-  const { user } = useAuth();
+  const { user, settings, customerCare } = useAuth();
+  const activeCustomerCare = customerCare ?? settings?.customerCare ?? null;
   const [enteredMarket, setEnteredMarket] = useState<boolean>(() => shouldStartInMarket());
   const [data, setData] = useState<HomePayload | null>(null);
   const [shopLocation, setShopLocation] = useState<ShopLocation>(() => loadSavedLocation());
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
+  const [brokenCatImages, setBrokenCatImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const syncMarketFlag = () => {
@@ -336,7 +346,7 @@ export function MarketplaceHomePage() {
   const showWelcomePoster = !user && !enteredMarket;
 
   return (
-    <div className="min-h-screen bg-[#eef3fb] text-[#07193f]">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#eef3fb] text-[#07193f]">
       {!showWelcomePoster && <CustomerHeader />}
 
       {/* ================================================================= */}
@@ -405,14 +415,24 @@ export function MarketplaceHomePage() {
           />
         </div>
 
+        {/* Customer Care quick access on welcome screen */}
+        <button
+          type="button"
+          onClick={() => navigate('/support')}
+          className="absolute bottom-3 left-3 sm:bottom-5 sm:left-6 mb-safe z-20 inline-flex max-w-[calc(50%-0.75rem)] items-center gap-1.5 rounded-full bg-white/95 border border-slate-200 px-3 py-2 sm:px-3.5 sm:py-2.5 text-[11px] sm:text-xs font-bold text-[#07193f] hover:bg-white transition-colors shadow-lg whitespace-nowrap"
+        >
+          <Headphones className="h-3.5 w-3.5 shrink-0 text-[#066e5e]" />
+          <span className="truncate">Customer Care</span>
+        </button>
+
         {/* Enter Marketplace button leaves the welcome poster behind cleanly */}
         <button
           type="button"
           onClick={() => enterMarketplace()}
-          className="absolute bottom-3 right-3 sm:bottom-5 sm:right-6 mb-safe z-20 inline-flex items-center gap-1.5 rounded-full bg-[#07193f]/90 border border-white/25 px-4 py-2.5 text-xs font-bold text-white hover:bg-[#07193f] transition-colors shadow-lg"
+          className="absolute bottom-3 right-3 sm:bottom-5 sm:right-6 mb-safe z-20 inline-flex max-w-[calc(50%-0.75rem)] items-center gap-1.5 rounded-full bg-[#07193f]/90 border border-white/25 px-3 py-2 sm:px-4 sm:py-2.5 text-[11px] sm:text-xs font-bold text-white hover:bg-[#07193f] transition-colors shadow-lg whitespace-nowrap"
         >
-          Explore Marketplace
-          <ArrowRight className="h-3.5 w-3.5 text-[#f5c418]" />
+          <span className="truncate">Explore Market</span>
+          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#f5c418]" />
         </button>
       </section>
       )}
@@ -420,13 +440,13 @@ export function MarketplaceHomePage() {
       {/* ================================================================= */}
       {/* MARKETPLACE, SPONSORS, PRODUCTS & TRADERS                         */}
       {/* ================================================================= */}
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-12">
+      <main className="mx-auto w-full max-w-7xl px-3.5 py-6 sm:px-6 sm:py-8 lg:px-8 space-y-10 sm:space-y-12">
         {/* =============================================================== */}
         {/* GHANA LOCATION SELECTOR & GLOBAL MARKETPLACE SEARCH             */}
         {/* =============================================================== */}
         <section
           id="discover"
-          className="scroll-mt-4 rounded-3xl bg-[#07193f] p-5 text-white shadow-md sm:p-7"
+          className="scroll-mt-4 rounded-3xl bg-[#07193f] p-4 text-white shadow-md sm:p-7"
         >
           <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
             <div className="space-y-1.5">
@@ -501,6 +521,58 @@ export function MarketplaceHomePage() {
               Browse {displayedCategories.length || 19} Categories
             </button>
           </div>
+
+          {hasAnyCustomerCareInfo(activeCustomerCare) && (
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/15 pt-3 text-[11px] text-white/90">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#f5c418]">
+                <Headphones className="h-3.5 w-3.5 shrink-0" />
+                Customer Care
+              </span>
+              {activeCustomerCare?.whatsapp?.trim() && (
+                <a
+                  href={buildWhatsAppUrl(activeCustomerCare.whatsapp, 'Hello Dwadie Customer Care, I need assistance.') || '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 hover:text-[#f5c418] hover:underline break-all"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                  {activeCustomerCare.whatsapp}
+                </a>
+              )}
+              {activeCustomerCare?.phone?.trim() && (
+                <a
+                  href={
+                    activeCustomerCare.phone.replace(/[^\d+]/g, '').length >= 6
+                      ? `tel:${activeCustomerCare.phone.replace(/[^\d+]/g, '')}`
+                      : '#'
+                  }
+                  className="inline-flex items-center gap-1 hover:text-[#f5c418] hover:underline break-all"
+                >
+                  <Phone className="h-3.5 w-3.5 shrink-0 text-[#f5c418]" />
+                  {activeCustomerCare.phone}
+                </a>
+              )}
+              {activeCustomerCare?.email?.trim() && (
+                <a
+                  href={`mailto:${activeCustomerCare.email.trim()}`}
+                  className="inline-flex items-center gap-1 hover:text-[#f5c418] hover:underline break-all"
+                >
+                  <Mail className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                  {activeCustomerCare.email}
+                </a>
+              )}
+              {activeCustomerCare?.officeAddress?.trim() && (
+                <button
+                  type="button"
+                  onClick={() => scrollToId('customer-care')}
+                  className="inline-flex items-center gap-1 text-left hover:text-[#f5c418] hover:underline min-w-0"
+                >
+                  <Building2 className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span className="line-clamp-1">{activeCustomerCare.officeAddress}</span>
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Live Sponsor Ad Spotlight (Real Head-Admin Managed Campaigns Only) */}
@@ -802,21 +874,27 @@ export function MarketplaceHomePage() {
                   }`}
                 >
                   <div className="relative aspect-[4/3] w-full overflow-hidden">
-                    {cat.imageUrl ? (
-                      <img
-                        src={cat.imageUrl}
-                        alt={cat.name}
-                        referrerPolicy="no-referrer"
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).style.display = 'none';
-                        }}
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
-                      />
-                    ) : (
-                      <div className={`flex h-full w-full flex-col items-center justify-center bg-gradient-to-br ${getCategoryTileClass(cat.iconKey)}`}>
-                        <Icon className="h-9 w-9 transition duration-300 group-hover:scale-110" strokeWidth={1.75} />
-                      </div>
-                    )}
+                    {(() => {
+                      const catImgUrl = resolveCategoryImageUrl(cat.slug, cat.imageUrl);
+                      if (catImgUrl && !brokenCatImages[cat.id]) {
+                        return (
+                          <img
+                            src={catImgUrl}
+                            alt={cat.name}
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              setBrokenCatImages((prev) => (prev[cat.id] ? prev : { ...prev, [cat.id]: true }));
+                            }}
+                            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
+                          />
+                        );
+                      }
+                      return (
+                        <div className={`flex h-full w-full flex-col items-center justify-center bg-gradient-to-br ${getCategoryTileClass(cat.iconKey)}`}>
+                          <Icon className="h-9 w-9 transition duration-300 group-hover:scale-110" strokeWidth={1.75} />
+                        </div>
+                      );
+                    })()}
                     {liveCount > 0 && (
                       <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-[#dc2626] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white shadow">
                         <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
@@ -1356,6 +1434,10 @@ export function MarketplaceHomePage() {
               })}
             </div>
           )}
+        </section>
+
+        <section id="customer-care" className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+          <CustomerCareContactCard variant="compact" />
         </section>
 
       </main>

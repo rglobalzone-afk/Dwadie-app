@@ -45,32 +45,41 @@ declare global {
 
 let scriptPromise: Promise<boolean> | null = null;
 
-export function loadPaystackInlineScript(): Promise<boolean> {
+export function loadPaystackInlineScript(timeoutMs = 8000): Promise<boolean> {
   if (typeof window === 'undefined') return Promise.resolve(false);
   if (window.PaystackPop) return Promise.resolve(true);
   if (scriptPromise) return scriptPromise;
 
   scriptPromise = new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (!ok) scriptPromise = null;
+      resolve(ok);
+    };
+
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+
     const existing = document.querySelector<HTMLScriptElement>(
       'script[src="https://js.paystack.co/v2/inline.js"]',
     );
     if (existing) {
-      existing.addEventListener('load', () => resolve(Boolean(window.PaystackPop)));
-      existing.addEventListener('error', () => {
-        scriptPromise = null;
-        resolve(false);
-      });
+      if (window.PaystackPop) {
+        finish(true);
+        return;
+      }
+      existing.addEventListener('load', () => finish(Boolean(window.PaystackPop)), { once: true });
+      existing.addEventListener('error', () => finish(false), { once: true });
       return;
     }
 
     const script = document.createElement('script');
     script.src = 'https://js.paystack.co/v2/inline.js';
     script.async = true;
-    script.onload = () => resolve(Boolean(window.PaystackPop));
-    script.onerror = () => {
-      scriptPromise = null;
-      resolve(false);
-    };
+    script.onload = () => finish(Boolean(window.PaystackPop));
+    script.onerror = () => finish(false);
     document.head.appendChild(script);
   });
 
@@ -79,7 +88,7 @@ export function loadPaystackInlineScript(): Promise<boolean> {
 
 /**
  * Launches Paystack Inline Checkout v2 inside the current window using the server-created access_code.
- * Returns true if the checkout overlay opened; false if the caller should show the authorizationUrl link fallback.
+ * Returns true if the checkout overlay opened; false if the caller should use the authorizationUrl fallback.
  */
 export async function openPaystackInlineCheckout(params: {
   accessCode?: string | null;

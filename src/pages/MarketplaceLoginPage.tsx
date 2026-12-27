@@ -4,6 +4,7 @@ import { saveSessionToken, signInWithGoogle } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { DynamicLocationSelect } from '../components/DynamicLocationSelect.tsx';
+import { CustomerCareContactCard } from '../components/CustomerCareContactCard.tsx';
 import { DwadieGhanaLogo } from '../components/DwadieGhanaBrand.tsx';
 import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import type { AuthUser, CategoryRecord } from '../types.ts';
@@ -1101,6 +1102,10 @@ export function MarketplaceLoginPage() {
             </>
           )}
         </div>
+      </div>
+
+      <div className="mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+        <CustomerCareContactCard variant="compact" />
       </div>
 
       <p className="text-center text-xs text-slate-500">

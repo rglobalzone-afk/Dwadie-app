@@ -100,6 +100,7 @@ export function HeadAdminDashboardPage() {
   const [transactions, setTransactions] = useState<Array<Record<string, unknown>>>([]);
   const [txQuery, setTxQuery] = useState('');
   const [traders, setTraders] = useState<TraderRecord[]>([]);
+  const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
   const [tree, setTree] = useState<LocationTree | null>(null);
   const [facilities, setFacilities] = useState<{ collectionCentres: FacilityRecord[]; deliveryPoints: FacilityRecord[] }>({
     collectionCentres: [],
@@ -254,8 +255,11 @@ export function HeadAdminDashboardPage() {
   };
 
   const loadTab = async (active: AdminTab) => {
+    setError('');
     try {
-      if (active === 'LEDGER') {
+      if (active === 'OVERVIEW') {
+        await loadAll();
+      } else if (active === 'LEDGER') {
         const [r, dRes] = await Promise.all([
           apiFetch(`/api/admin/ledger?q=${encodeURIComponent(ledgerQuery)}`),
           apiFetch('/api/admin/wallet-deposits'),
@@ -272,8 +276,12 @@ export function HeadAdminDashboardPage() {
         else setError(`Could not load orders (HTTP ${r.status}).`);
       } else if (active === 'TRADERS') {
         const r = await apiFetch('/api/admin/traders');
-        if (r.ok) setTraders(((await r.json()) as { traders: TraderRecord[] }).traders);
-        else setError(`Could not load traders (HTTP ${r.status}).`);
+        if (r.ok) {
+          setTraders(((await r.json()) as { traders: TraderRecord[] }).traders);
+        } else {
+          const j = (await r.json().catch(() => ({}))) as { error?: string };
+          setError(j.error || `Could not load traders (HTTP ${r.status}).`);
+        }
       } else if (active === 'SUBSCRIPTIONS') {
         const r = await apiFetch('/api/admin/trader-subscriptions');
         if (r.ok) setSubscriptionData((await r.json()) as typeof subscriptionData);
@@ -358,14 +366,26 @@ export function HeadAdminDashboardPage() {
   const reviewTrader = async (id: string, decision: 'APPROVED' | 'REJECTED') => {
     setError('');
     setNotice('');
-    const r = await apiFetch(`/api/admin/traders/${id}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ decision, reason: decision === 'REJECTED' ? 'Verification incomplete' : 'Approved by Head Admin' }),
-    });
-    if (r.ok) {
+    setReviewBusyId(id);
+    try {
+      const r = await apiFetch(`/api/admin/traders/${id}/review`, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision,
+          reason: decision === 'REJECTED' ? 'Verification incomplete' : 'Approved by Head Admin',
+        }),
+      });
+      if (!r.ok) {
+        const j = (await r.json().catch(() => ({}))) as { error?: string };
+        setError(j.error || `Could not update trader status (HTTP ${r.status}).`);
+        return;
+      }
       setNotice(`Trader application ${decision}.`);
-      await loadTab('TRADERS');
-      await loadAll();
+      await Promise.all([loadTab('TRADERS'), loadAll()]);
+    } catch {
+      setError('Network error while updating trader approval status. Please try again.');
+    } finally {
+      setReviewBusyId(null);
     }
   };
 
@@ -738,29 +758,29 @@ export function HeadAdminDashboardPage() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="border-b border-slate-800 bg-[#0d1527]/80 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="font-display text-xl font-bold text-white">
+        <header className="border-b border-slate-800 bg-[#0d1527]/80 px-4 py-3 sm:px-6 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <h1 className="font-display text-lg sm:text-xl font-bold text-white">
               Global Operations Control Centre
             </h1>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-400 break-words">
               {overview
                 ? `${
                     overview.providers.paymentsConfigured
                       ? `Paystack ${overview.providers.payments?.mode || 'ACTIVE'} (MoMo & Card)`
                       : 'Payment gateway awaiting PAYSTACK_SECRET_KEY'
-                  } · ${overview.providers.video.configured ? 'LiveKit SFU active' : 'WebSocket signaling active'}`
+                  } · ${overview.providers.video.configured ? 'Dwadie Live video active' : 'Real-time chat active'}`
                 : overviewLoading
                   ? 'Loading gateway status…'
                   : 'Gateway status unavailable until overview loads'}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2 lg:hidden">
-            {navItems.slice(0, 6).map((item) => (
+          <div className="flex w-full gap-2 overflow-x-auto pb-1 lg:hidden">
+            {navItems.map((item) => (
               <button
                 key={item.id}
                 onClick={() => setTab(item.id)}
-                className={`rounded-md px-2.5 py-1 text-xs ${tab === item.id ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-300'}`}
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs ${tab === item.id ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-300'}`}
               >
                 {item.label}
               </button>
@@ -768,7 +788,7 @@ export function HeadAdminDashboardPage() {
           </div>
         </header>
 
-        <main className="flex-1 p-6 space-y-6 overflow-y-auto">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 space-y-6 overflow-y-auto">
           {error && <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-xs text-red-200">{error}</div>}
           {overviewError && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-xs text-red-200">
@@ -1049,6 +1069,7 @@ export function HeadAdminDashboardPage() {
                 {walletDeposits.length === 0 ? (
                   <p className="text-xs text-slate-400">No Delivery Point cash deposits recorded yet.</p>
                 ) : (
+                  <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-slate-800 text-slate-400">
                       <tr>
@@ -1109,6 +1130,7 @@ export function HeadAdminDashboardPage() {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 )}
               </div>
 
@@ -1296,48 +1318,92 @@ export function HeadAdminDashboardPage() {
           {tab === 'CUSTOMER_CARE' && <AdminCustomerCarePanel />}
 
           {tab === 'TRADERS' && (
-            <div className="space-y-3">
-              {traders.map((t) => (
-                <div key={t.id} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-mono text-xs text-violet-300">
-                        {t.marketId}
-                        {t.pickupTag ? ` · Tag: ${t.pickupTag}` : ''}
-                        {' '}· Plan: {t.subscriptionStatus}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">Registered Traders</h2>
+                  <p className="text-xs text-slate-400">
+                    {traders.length} total · {traders.filter((t) => t.verificationStatus === 'PENDING_VERIFICATION').length} pending review · {traders.filter((t) => t.verificationStatus === 'APPROVED').length} approved
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void Promise.all([loadAll(), loadTab('TRADERS')])}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-500"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Refresh
+                </button>
+              </div>
+              {traders.length === 0 ? (
+                <div className="rounded-2xl border border-slate-800 bg-[#111827] px-5 py-10 text-center text-xs text-slate-400">
+                  No registered traders found yet. New trader sign-ups appear here immediately.
+                </div>
+              ) : (
+                traders.map((t) => (
+                  <div key={t.id} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-mono text-xs text-violet-300">
+                          {t.marketId}
+                          {t.pickupTag ? ` · Tag: ${t.pickupTag}` : ''}
+                          {' '}· Plan: {t.subscriptionStatus}
+                        </p>
+                        {t.verificationStatus === 'APPROVED' ? (
+                          <VerifiedTag variant="dark" compact />
+                        ) : (
+                          <span className="rounded-full border border-amber-500/40 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                            {t.verificationStatus.replace(/_/g, ' ')}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-1 text-base font-bold text-white flex flex-wrap items-center gap-2">
+                        {t.businessName}
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        {t.marketLocation || t.marketCorner
+                          ? `${[t.marketCorner, t.marketLocation].filter(Boolean).join(', ')} · `
+                          : ''}
+                        {t.businessAddress}
                       </p>
-                      {t.verificationStatus === 'APPROVED' ? (
-                        <VerifiedTag variant="dark" compact />
-                      ) : (
-                        <span className="rounded-full border border-amber-500/40 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                          {t.verificationStatus.replace(/_/g, ' ')}
-                        </span>
+                      {(t.ownerName || t.ownerEmail || t.ownerPhone || t.createdAt) && (
+                        <p className="mt-1 text-[11px] text-slate-500 break-words">
+                          {[
+                            t.ownerName,
+                            t.ownerPhone,
+                            t.ownerEmail && !t.ownerEmail.endsWith('@whatsapp.dwadie.local') ? t.ownerEmail : null,
+                            t.createdAt ? `Joined ${new Date(t.createdAt).toLocaleString()}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
                       )}
                     </div>
-                    <h3 className="mt-1 text-base font-bold text-white flex flex-wrap items-center gap-2">
-                      {t.businessName}
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      {t.marketLocation || t.marketCorner
-                        ? `${[t.marketCorner, t.marketLocation].filter(Boolean).join(', ')} · `
-                        : ''}
-                      {t.businessAddress}
-                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {t.verificationStatus !== 'APPROVED' && (
+                        <button
+                          type="button"
+                          disabled={reviewBusyId === t.id}
+                          onClick={() => void reviewTrader(t.id, 'APPROVED')}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        >
+                          {reviewBusyId === t.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          {reviewBusyId === t.id ? 'Updating...' : 'Approve + Start Trial'}
+                        </button>
+                      )}
+                      {t.verificationStatus === 'PENDING_VERIFICATION' && (
+                        <button
+                          type="button"
+                          disabled={reviewBusyId === t.id}
+                          onClick={() => void reviewTrader(t.id, 'REJECTED')}
+                          className="rounded-lg border border-red-500/40 bg-red-950/40 px-3.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-900/60 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        >
+                          Reject
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    {t.verificationStatus !== 'APPROVED' && (
-                      <button onClick={() => void reviewTrader(t.id, 'APPROVED')} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white">
-                        Approve + Start Trial
-                      </button>
-                    )}
-                    {t.verificationStatus === 'PENDING_VERIFICATION' && (
-                      <button onClick={() => void reviewTrader(t.id, 'REJECTED')} className="rounded-lg border border-red-500/40 bg-red-950/40 px-3.5 py-2 text-xs font-semibold text-red-200">
-                        Reject
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           )}
 

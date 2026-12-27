@@ -12,6 +12,7 @@ import {
   BadgeCheck,
   MapPin,
   RefreshCw,
+  Minimize2,
 } from 'lucide-react';
 
 interface CloudflareStreamPlayerProps {
@@ -30,6 +31,8 @@ interface CloudflareStreamPlayerProps {
   /** Live public-mode guest MediaStreamTracks passed from VoiceGuestBridge to mix into the Cloudflare broadcast */
   publicGuestAudioTracks?: MediaStreamTrack[];
   onBroadcastStateChange?: (broadcasting: boolean) => void;
+  fullStage?: boolean;
+  viewerMode?: boolean;
 }
 
 export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
@@ -46,6 +49,8 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
   whepUrl,
   publicGuestAudioTracks = [],
   onBroadcastStateChange,
+  fullStage = false,
+  viewerMode = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -64,6 +69,7 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
 
   // Host WebAudio Mixer: keeps PUBLIC guest audio tracks synchronized into the WHIP outbound track.
   // PRIVATE guest tracks are NEVER passed into publicGuestAudioTracks, preventing leakage by construction.
@@ -187,7 +193,7 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
           body: pc.localDescription?.sdp || '',
         });
         if (!resp.ok) {
-          throw new Error(`Cloudflare WHIP ingest returned HTTP ${resp.status}.`);
+          throw new Error(`Live broadcast ingest returned HTTP ${resp.status}.`);
         }
         const answerSdp = await resp.text();
         await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
@@ -338,35 +344,41 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative aspect-video w-full overflow-hidden rounded-2xl border border-[#1a6e43]/60 bg-[#02190f] shadow-2xl"
+      className={
+        fullStage
+          ? 'relative h-full w-full overflow-hidden bg-[#02140c]'
+          : 'relative aspect-video w-full overflow-hidden rounded-2xl border border-[#1a6e43]/60 bg-[#02190f] shadow-2xl'
+      }
     >
       <video
         ref={videoRef}
         playsInline
         autoPlay
         muted={isHost || muted}
-        className="h-full w-full object-cover"
+        className={`h-full w-full ${fitMode === 'contain' ? 'object-contain bg-black' : 'object-cover'}`}
       />
 
-      {/* Top status badges */}
-      <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-2">
-        {isLive && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ef4444] px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-white shadow">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
-            Live
-          </span>
-        )}
-        {streamTier === 'PREMIUM' && (
-          <span className="rounded-full bg-[#facc15] px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-[#052917] shadow">
-            Premium Live
-          </span>
-        )}
-        {isHost && audioMixStatus === 'MIXING_PUBLIC' && (
-          <span className="rounded-full bg-emerald-500/90 px-2.5 py-1 text-[11px] font-bold text-white shadow">
-            Public Voice On-Air
-          </span>
-        )}
-      </div>
+      {/* Top status badges (hidden in viewerMode where the overlay header shows host & live status) */}
+      {!viewerMode && (
+        <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-2">
+          {isLive && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ef4444] px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-white shadow">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
+              Live
+            </span>
+          )}
+          {streamTier === 'PREMIUM' && (
+            <span className="rounded-full bg-[#facc15] px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-[#052917] shadow">
+              Premium Live
+            </span>
+          )}
+          {isHost && audioMixStatus === 'MIXING_PUBLIC' && (
+            <span className="rounded-full bg-emerald-500/90 px-2.5 py-1 text-[11px] font-bold text-white shadow">
+              Public Voice On-Air
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Top-right speaker indicator */}
       <button
@@ -375,7 +387,11 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
           if (isHost) toggleMic();
           else setMuted((m) => !m);
         }}
-        className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#16a34a] text-white shadow-lg transition hover:bg-[#15803d]"
+        className={`absolute z-20 flex items-center justify-center rounded-full text-white shadow-lg transition ${
+          viewerMode
+            ? 'right-3 top-16 h-10 w-10 border border-white/20 bg-black/45 backdrop-blur-sm hover:bg-black/65'
+            : 'right-3 top-3 h-10 w-10 rounded-xl bg-[#16a34a] hover:bg-[#15803d]'
+        }`}
         title={isHost ? (micEnabled ? 'Mute Host Microphone' : 'Unmute Host Microphone') : muted ? 'Unmute Stream' : 'Mute Stream'}
       >
         {(isHost ? !micEnabled : muted) ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
@@ -387,7 +403,7 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
           {connecting ? (
             <>
               <Radio className="mb-2 h-8 w-8 animate-pulse text-[#facc15]" />
-              <p className="text-sm font-semibold text-white">Connecting to Cloudflare Stream…</p>
+              <p className="text-sm font-semibold text-white">Connecting to Dwadie Live Stream…</p>
             </>
           ) : error ? (
             <>
@@ -411,56 +427,91 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
         </div>
       )}
 
-      {/* Bottom identity + media control bar matching Dwadie reference */}
-      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pb-3 pt-10">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-extrabold text-white drop-shadow sm:text-base">{traderName}</span>
-            {verified && <BadgeCheck className="h-4 w-4 shrink-0 text-[#facc15]" />}
-          </div>
-          {traderLocation && (
-            <p className="flex items-center gap-1 text-xs text-emerald-100/90">
-              <MapPin className="h-3 w-3 text-[#10b981]" />
-              {traderLocation}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {isHost && (
-            <>
-              <button
-                type="button"
-                onClick={toggleMic}
-                className={`flex h-9 w-9 items-center justify-center rounded-lg text-white transition ${
-                  micEnabled ? 'bg-white/20 hover:bg-white/30' : 'bg-[#ef4444] hover:bg-red-600'
-                }`}
-                title={micEnabled ? 'Mute Microphone' : 'Unmute Microphone'}
-              >
-                {micEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={toggleCam}
-                className={`flex h-9 w-9 items-center justify-center rounded-lg text-white transition ${
-                  camEnabled ? 'bg-white/20 hover:bg-white/30' : 'bg-[#ef4444] hover:bg-red-600'
-                }`}
-                title={camEnabled ? 'Turn Camera Off' : 'Turn Camera On'}
-              >
-                {camEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
-              </button>
-            </>
-          )}
+      {/* Bottom identity + media control bar (hidden in viewerMode where viewer overlay takes over) */}
+      {viewerMode ? (
+        <div className="absolute right-3 top-[7.25rem] z-20 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => setFitMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/65"
+            title={fitMode === 'cover' ? 'Fit full video frame' : 'Fill screen'}
+            aria-label={fitMode === 'cover' ? 'Fit full video frame' : 'Fill screen'}
+          >
+            {fitMode === 'cover' ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/20 text-white transition hover:bg-white/30"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/65"
             title="Fullscreen"
+            aria-label="Fullscreen"
           >
             <Maximize2 className="h-4 w-4" />
           </button>
         </div>
-      </div>
+      ) : (
+        <div
+          className={`absolute inset-x-0 flex items-end justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 pt-10 sm:px-4 ${
+            fullStage ? 'bottom-0 pb-3' : 'bottom-0 pb-3'
+          }`}
+        >
+          <div className="min-w-0 pr-2">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-xs font-extrabold text-white drop-shadow sm:text-sm">{traderName}</span>
+              {verified && <BadgeCheck className="h-4 w-4 shrink-0 text-[#facc15]" />}
+            </div>
+            {traderLocation && (
+              <p className="flex items-center gap-1 text-[11px] text-emerald-100/90">
+                <MapPin className="h-3 w-3 shrink-0 text-[#10b981]" />
+                <span className="truncate">{traderLocation}</span>
+              </p>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {isHost && (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleMic}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg text-white backdrop-blur-sm transition ${
+                    micEnabled ? 'bg-black/50 border border-white/20 hover:bg-white/25' : 'bg-[#ef4444] hover:bg-red-600'
+                  }`}
+                  title={micEnabled ? 'Mute Microphone' : 'Unmute Microphone'}
+                >
+                  {micEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleCam}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg text-white backdrop-blur-sm transition ${
+                    camEnabled ? 'bg-black/50 border border-white/20 hover:bg-white/25' : 'bg-[#ef4444] hover:bg-red-600'
+                  }`}
+                  title={camEnabled ? 'Turn Camera Off' : 'Turn Camera On'}
+                >
+                  {camEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setFitMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 bg-black/50 text-white backdrop-blur-sm transition hover:bg-white/25"
+              title={fitMode === 'cover' ? 'Fit full video frame' : 'Fill screen'}
+            >
+              {fitMode === 'cover' ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 bg-black/50 text-white backdrop-blur-sm transition hover:bg-white/25"
+              title="Fullscreen"
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

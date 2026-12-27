@@ -31,6 +31,19 @@
     -moz-osx-font-smoothing: grayscale;
     background-color: #eef3fb;
     color: #0f172a;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  img, video, canvas {
+    max-width: 100%;
   }
 
   h1, h2, h3, .font-display {
@@ -59,11 +72,52 @@
     padding-right: env(safe-area-inset-right, 0px);
   }
 
+  /* Prevent iOS/mobile browser auto-zoom when tapping form fields */
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+
   @media (hover: none) and (pointer: coarse) {
     button, a {
       -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
     }
   }
+}
+
+@keyframes dwadieFloatHeart {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.75);
+  }
+  15% {
+    opacity: 1;
+    transform: translate3d(var(--heart-dx, -6px), -18px, 0) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--heart-dx-end, 10px), -150px, 0) scale(1.2);
+  }
+}
+
+.viewer-heart-float {
+  animation: dwadieFloatHeart 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewer-heart-float {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+.viewer-chat-fade {
+  mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.85) 26%, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.85) 26%, #000 100%);
 }
 
 @media print {
@@ -85,6 +139,13 @@
     box-shadow: none !important;
     border: none !important;
     z-index: 9999 !important;
+  }
+  .printable-sheet.printable-yellow-slip {
+    background: #f5c418 !important;
+    border: 4px solid #8a2be1 !important;
+    color: #8a2be1 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
   .no-print {
     display: none !important;

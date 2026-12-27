@@ -1,4 +1,765 @@
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { Pool } from 'pg';
+import { db } from './index.ts';
+import { liveSessions, parentOrders, platformSettings, traderProfiles } from './schema.ts';
+
+type PlatformSettingsRow = typeof platformSettings.$inferSelect;
+type TraderProfileRow = typeof traderProfiles.$inferSelect;
+type TraderProfileInsert = typeof traderProfiles.$inferInsert;
+type LiveSessionRow = typeof liveSessions.$inferSelect;
+type LiveSessionInsert = typeof liveSessions.$inferInsert;
+type ParentOrderRow = typeof parentOrders.$inferSelect;
+
+export function extractPgErrorCode(err: unknown): string {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null;
+  if (typeof e?.code === 'string') return e.code;
+  if (typeof e?.cause?.code === 'string') return e.cause.code;
+  return '';
+}
+
+export function isMissingTableOrColumnError(err: unknown): boolean {
+  const code = extractPgErrorCode(err);
+  return code === '42703' || code === '42P01';
+}
+
+function mapRawPlatformSettingsRow(raw: Record<string, unknown>): PlatformSettingsRow {
+  const str = (key: string, fallback: string) =>
+    typeof raw[key] === 'string' ? raw[key] : raw[key] != null ? String(raw[key]) : fallback;
+  const int = (key: string, fallback: number) => {
+    const n = Number(raw[key]);
+    return Number.isFinite(n) ? Math.trunc(n) : fallback;
+  };
+  const bool = (key: string, fallback: boolean) =>
+    typeof raw[key] === 'boolean' ? raw[key] : fallback;
+  const date = (key: string) => {
+    const v = raw[key];
+    if (v instanceof Date) return v;
+    if (typeof v === 'string' || typeof v === 'number') {
+      const parsed = new Date(v);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return new Date();
+  };
+
+  return {
+    id: int('id', 1),
+    brandName: str('brand_name', 'Dwadie'),
+    tagline: str('tagline', 'Trade. Connect. Discover.'),
+    currencyCode: str('currency_code', 'GHS'),
+    currencySymbol: str('currency_symbol', 'GH₵'),
+    customerActivationFee: str('customer_activation_fee', '5.00'),
+    traderSubscriptionFee: str('trader_subscription_fee', '50.00'),
+    traderDailyRate: str('trader_daily_rate', '5.00'),
+    traderBillingMode: str('trader_billing_mode', 'DAILY'),
+    traderWeeklyRate: str('trader_weekly_rate', '25.00'),
+    dailyStreamingHours: int('daily_streaming_hours', 4),
+    traderTrialDays: int('trader_trial_days', 7),
+    traderOrderFee: str('trader_order_fee', '3.00'),
+    khayaAssistanceFee: str('khaya_assistance_fee', '3.00'),
+    productsHandlingFee: str('products_handling_fee', '2.00'),
+    customerReferralReward: str('customer_referral_reward', '2.00'),
+    traderReferralReward: str('trader_referral_reward', '10.00'),
+    billingDayOfMonth: int('billing_day_of_month', 29),
+    gracePeriodDays: int('grace_period_days', 3),
+    weightDiscrepancyTolerancePct: str('weight_discrepancy_tolerance_pct', '5.00'),
+    maxLiveSpeakers: int('max_live_speakers', 4),
+    maxLiveParticipants: int('max_live_participants', 500),
+    maxWaitingRequests: int('max_waiting_requests', 25),
+    purchaseRequestExpiryMinutes: int('purchase_request_expiry_minutes', 15),
+    standardMaxWaitMinutes: int('standard_max_wait_minutes', 180),
+    standardMinLoadPct: int('standard_min_load_pct', 60),
+    standardDispatchCutoff: str('standard_dispatch_cutoff', '17:00'),
+    premiumDispatchTargetMinutes: int('premium_dispatch_target_minutes', 45),
+    premiumLiveEnabled: bool('premium_live_enabled', true),
+    premiumTraderDailyRate: str('premium_trader_daily_rate', '15.00'),
+    premiumStreamingHours: int('premium_streaming_hours', 6),
+    premiumSubscriptionDays: int('premium_subscription_days', 30),
+    standardVoiceMaxParticipants: int('standard_voice_max_participants', 1),
+    premiumVoiceMaxParticipants: int('premium_voice_max_participants', 5),
+    premiumMaxConcurrentSpeakers: int('premium_max_concurrent_speakers', 3),
+    standardVoiceMonthlyMinutes: int('standard_voice_monthly_minutes', 120),
+    premiumVoiceMonthlyMinutes: int('premium_voice_monthly_minutes', 600),
+    voiceIdleGraceSeconds: int('voice_idle_grace_seconds', 90),
+    livekitRatePerParticipantMinUsd: str('livekit_rate_per_participant_min_usd', '0.00400'),
+    cloudflareStreamRatePer1kMinUsd: str('cloudflare_stream_rate_per_1k_min_usd', '1.0000'),
+    cloudflareStorageRatePer1kMinUsd: str('cloudflare_storage_rate_per_1k_min_usd', '5.0000'),
+    usdToGhsRate: str('usd_to_ghs_rate', '15.5000'),
+    updatedAt: date('updated_at'),
+  };
+}
+
+/**
+ * Loads platform_settings row id=1. If the database is missing a newly added column
+ * (PostgreSQL 42703) — e.g. on a published database before schema push completes —
+ * triggers background schema sync and reads existing columns via SELECT * with schema
+ * defaults for missing fields so payments, wallet funding, and checkout never go down.
+ */
+export async function loadPlatformSettingsSafe(options?: { createIfMissing?: boolean }): Promise<PlatformSettingsRow | null> {
+  try {
+    const [row] = await db.select().from(platformSettings).where(eq(platformSettings.id, 1)).limit(1);
+    if (row) return row;
+    if (!options?.createIfMissing) return null;
+    const [inserted] = await db
+      .insert(platformSettings)
+      .values({
+        id: 1,
+        brandName: 'Dwadie',
+        traderOrderFee: '3.00',
+        khayaAssistanceFee: '3.00',
+        productsHandlingFee: '2.00',
+        traderSubscriptionFee: '50.00',
+        traderDailyRate: '5.00',
+        dailyStreamingHours: 4,
+        traderTrialDays: 7,
+        billingDayOfMonth: 29,
+        gracePeriodDays: 1,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (inserted) return inserted;
+    const [reloaded] = await db.select().from(platformSettings).where(eq(platformSettings.id, 1)).limit(1);
+    return reloaded ?? null;
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') {
+      throw err;
+    }
+    console.warn('platform_settings column mismatch (42703) — using SELECT * fallback with defaults while attempting schema sync.');
+    void ensureRuntimeSchema({ force: true });
+    const result = await db.execute(sql`SELECT * FROM platform_settings WHERE id = 1 LIMIT 1`);
+    const rawRow = (result.rows?.[0] ?? null) as Record<string, unknown> | null;
+    if (rawRow) {
+      return mapRawPlatformSettingsRow(rawRow);
+    }
+    if (!options?.createIfMissing) return null;
+    await db.execute(sql`INSERT INTO platform_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+    const afterInsert = await db.execute(sql`SELECT * FROM platform_settings WHERE id = 1 LIMIT 1`);
+    const insertedRaw = (afterInsert.rows?.[0] ?? null) as Record<string, unknown> | null;
+    return insertedRaw ? mapRawPlatformSettingsRow(insertedRaw) : mapRawPlatformSettingsRow({ id: 1 });
+  }
+}
+
+function mapRawTraderProfileRow(raw: Record<string, unknown>): TraderProfileRow {
+  const str = (key: string, fallback: string) =>
+    typeof raw[key] === 'string' ? raw[key] : raw[key] != null ? String(raw[key]) : fallback;
+  const optStr = (key: string): string | null =>
+    typeof raw[key] === 'string' ? raw[key] : raw[key] != null ? String(raw[key]) : null;
+  const int = (key: string, fallback: number) => {
+    const n = Number(raw[key]);
+    return Number.isFinite(n) ? Math.trunc(n) : fallback;
+  };
+  const optInt = (key: string): number | null => {
+    if (raw[key] == null) return null;
+    const n = Number(raw[key]);
+    return Number.isFinite(n) ? Math.trunc(n) : null;
+  };
+  const bool = (key: string, fallback: boolean) =>
+    typeof raw[key] === 'boolean' ? raw[key] : fallback;
+  const optDate = (key: string): Date | null => {
+    const v = raw[key];
+    if (!v) return null;
+    if (v instanceof Date) return v;
+    if (typeof v === 'string' || typeof v === 'number') {
+      const parsed = new Date(v);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return null;
+  };
+  const date = (key: string) => optDate(key) ?? new Date();
+
+  return {
+    id: str('id', ''),
+    userId: str('user_id', ''),
+    marketId: str('market_id', ''),
+    businessName: str('business_name', ''),
+    description: optStr('description') ?? '',
+    logoUrl: optStr('logo_url'),
+    bannerUrl: optStr('banner_url'),
+    categoryId: optStr('category_id'),
+    countryId: optStr('country_id'),
+    regionId: optStr('region_id'),
+    cityId: optStr('city_id'),
+    areaId: optStr('area_id'),
+    marketLocation: str('market_location', ''),
+    marketCorner: str('market_corner', ''),
+    pickupTag: optStr('pickup_tag'),
+    businessAddress: str('business_address', ''),
+    operatingHours: str('operating_hours', '07:00 - 18:00'),
+    idDocumentRef: optStr('id_document_ref'),
+    businessRegRef: optStr('business_reg_ref'),
+    verificationStatus: str('verification_status', 'PENDING_VERIFICATION'),
+    rejectionReason: optStr('rejection_reason'),
+    subscriptionStatus: str('subscription_status', 'PENDING'),
+    trialEndsAt: optDate('trial_ends_at'),
+    subscriptionRenewsAt: optDate('subscription_renews_at'),
+    ratingAvg: str('rating_avg', '0.00'),
+    completedSalesCount: int('completed_sales_count', 0),
+    isOnline: bool('is_online', false),
+    isLive: bool('is_live', false),
+    premiumLiveEnabled: bool('premium_live_enabled', false),
+    premiumLiveSuspended: bool('premium_live_suspended', false),
+    premiumLiveExpiresAt: optDate('premium_live_expires_at'),
+    premiumVoiceCapacityOverride: optInt('premium_voice_capacity_override'),
+    customStreamingHoursOverride: optInt('custom_streaming_hours_override'),
+    referralCode: str('referral_code', ''),
+    referredByTraderId: optStr('referred_by_trader_id'),
+    createdAt: date('created_at'),
+    updatedAt: date('updated_at'),
+  };
+}
+
+function mapRawLiveSessionRow(raw: Record<string, unknown>): LiveSessionRow {
+  const str = (key: string, fallback: string) =>
+    typeof raw[key] === 'string' ? raw[key] : raw[key] != null ? String(raw[key]) : fallback;
+  const optStr = (key: string): string | null =>
+    typeof raw[key] === 'string' ? raw[key] : raw[key] != null ? String(raw[key]) : null;
+  const int = (key: string, fallback: number) => {
+    const n = Number(raw[key]);
+    return Number.isFinite(n) ? Math.trunc(n) : fallback;
+  };
+  const bool = (key: string, fallback: boolean) =>
+    typeof raw[key] === 'boolean' ? raw[key] : fallback;
+  const optDate = (key: string): Date | null => {
+    const v = raw[key];
+    if (!v) return null;
+    if (v instanceof Date) return v;
+    if (typeof v === 'string' || typeof v === 'number') {
+      const parsed = new Date(v);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return null;
+  };
+  const date = (key: string) => optDate(key) ?? new Date();
+
+  return {
+    id: str('id', ''),
+    traderId: str('trader_id', ''),
+    title: str('title', ''),
+    announcement: optStr('announcement') ?? '',
+    pinnedAnnouncement: optStr('pinned_announcement') ?? '',
+    provider: str('provider', 'SIGNALING_ONLY'),
+    streamTier: str('stream_tier', 'STANDARD'),
+    roomName: str('room_name', ''),
+    activeProductId: optStr('active_product_id'),
+    status: str('status', 'LIVE'),
+    viewerCount: int('viewer_count', 0),
+    registeredViewerCount: int('registered_viewer_count', 0),
+    guestViewerCount: int('guest_viewer_count', 0),
+    cloudflareLiveInputId: optStr('cloudflare_live_input_id'),
+    cloudflareWhipUrl: optStr('cloudflare_whip_url'),
+    cloudflareWhepUrl: optStr('cloudflare_whep_url'),
+    cloudflareHlsUrl: optStr('cloudflare_hls_url'),
+    cloudflareRtmpsUrl: optStr('cloudflare_rtmps_url'),
+    cloudflareStreamKeyEnc: optStr('cloudflare_stream_key_enc'),
+    recordingEnabled: bool('recording_enabled', false),
+    livekitEgressId: optStr('livekit_egress_id'),
+    audioMixStatus: str('audio_mix_status', 'IDLE'),
+    activeVoiceMode: str('active_voice_mode', 'PRIVATE'),
+    voiceMaxParticipants: int('voice_max_participants', 1),
+    streamDurationSeconds: int('stream_duration_seconds', 0),
+    startedAt: optDate('started_at'),
+    endedAt: optDate('ended_at'),
+    createdAt: date('created_at'),
+  };
+}
+
+export async function loadApprovedTradersSafe(): Promise<TraderProfileRow[]> {
+  try {
+    return await db
+      .select()
+      .from(traderProfiles)
+      .where(eq(traderProfiles.verificationStatus, 'APPROVED'))
+      .orderBy(desc(traderProfiles.completedSalesCount), desc(traderProfiles.createdAt));
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('trader_profiles column mismatch (42703) — using SELECT * fallback with defaults.');
+    void ensureRuntimeSchema({ force: true });
+    const result = await db.execute(
+      sql`SELECT * FROM trader_profiles WHERE verification_status = 'APPROVED' ORDER BY completed_sales_count DESC, created_at DESC`,
+    );
+    return (result.rows ?? []).map((r) => mapRawTraderProfileRow(r as Record<string, unknown>));
+  }
+}
+
+export async function loadTraderByIdSafe(id: string): Promise<TraderProfileRow | null> {
+  try {
+    const [row] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, id)).limit(1);
+    return row ?? null;
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('trader_profiles column mismatch (42703) — using SELECT * fallback by id.');
+    void ensureRuntimeSchema({ force: true });
+    const result = await db.execute(sql`SELECT * FROM trader_profiles WHERE id = ${id} LIMIT 1`);
+    const raw = (result.rows?.[0] ?? null) as Record<string, unknown> | null;
+    return raw ? mapRawTraderProfileRow(raw) : null;
+  }
+}
+
+export async function loadActiveLiveSessionsSafe(): Promise<LiveSessionRow[]> {
+  try {
+    return await db
+      .select()
+      .from(liveSessions)
+      .where(eq(liveSessions.status, 'LIVE'))
+      .orderBy(desc(liveSessions.viewerCount));
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('live_sessions column mismatch (42703) — using SELECT * fallback with defaults.');
+    void ensureRuntimeSchema({ force: true });
+    const result = await db.execute(
+      sql`SELECT * FROM live_sessions WHERE status = 'LIVE' ORDER BY viewer_count DESC`,
+    );
+    return (result.rows ?? []).map((r) => mapRawLiveSessionRow(r as Record<string, unknown>));
+  }
+}
+
+export async function loadLiveSessionsByTraderSafe(traderId: string, limit?: number): Promise<LiveSessionRow[]> {
+  try {
+    const query = db
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.traderId, traderId), eq(liveSessions.status, 'LIVE')));
+    return limit ? await query.limit(limit) : await query;
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('live_sessions column mismatch (42703) — using SELECT * fallback by trader.');
+    void ensureRuntimeSchema({ force: true });
+    const result = limit
+      ? await db.execute(
+          sql`SELECT * FROM live_sessions WHERE trader_id = ${traderId} AND status = 'LIVE' LIMIT ${limit}`,
+        )
+      : await db.execute(
+          sql`SELECT * FROM live_sessions WHERE trader_id = ${traderId} AND status = 'LIVE'`,
+        );
+    return (result.rows ?? []).map((r) => mapRawLiveSessionRow(r as Record<string, unknown>));
+  }
+}
+
+export async function loadAllLiveSessionsByTraderSafe(traderId: string): Promise<LiveSessionRow[]> {
+  try {
+    return await db
+      .select()
+      .from(liveSessions)
+      .where(eq(liveSessions.traderId, traderId))
+      .orderBy(desc(liveSessions.createdAt));
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('live_sessions column mismatch (42703) — using SELECT * fallback for trader dashboard.');
+    void ensureRuntimeSchema({ force: true });
+    const result = await db.execute(
+      sql`SELECT * FROM live_sessions WHERE trader_id = ${traderId} ORDER BY created_at DESC`,
+    );
+    return (result.rows ?? []).map((r) => mapRawLiveSessionRow(r as Record<string, unknown>));
+  }
+}
+
+export async function loadTraderByUserIdSafe(userId: string): Promise<TraderProfileRow | null> {
+  try {
+    const [row] = await db.select().from(traderProfiles).where(eq(traderProfiles.userId, userId)).limit(1);
+    return row ?? null;
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('trader_profiles column mismatch (42703) — using SELECT * fallback by userId.');
+    void ensureRuntimeSchema({ force: true });
+    const result = await db.execute(sql`SELECT * FROM trader_profiles WHERE user_id = ${userId} LIMIT 1`);
+    const raw = (result.rows?.[0] ?? null) as Record<string, unknown> | null;
+    return raw ? mapRawTraderProfileRow(raw) : null;
+  }
+}
+
+export async function loadAllTradersSafe(order: 'created_desc' | 'default' = 'default'): Promise<TraderProfileRow[]> {
+  try {
+    return order === 'created_desc'
+      ? await db.select().from(traderProfiles).orderBy(desc(traderProfiles.createdAt))
+      : await db.select().from(traderProfiles);
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('trader_profiles column mismatch (42703) — using SELECT * fallback for all traders.');
+    void ensureRuntimeSchema({ force: true });
+    const result =
+      order === 'created_desc'
+        ? await db.execute(sql`SELECT * FROM trader_profiles ORDER BY created_at DESC`)
+        : await db.execute(sql`SELECT * FROM trader_profiles`);
+    return (result.rows ?? []).map((r) => mapRawTraderProfileRow(r as Record<string, unknown>));
+  }
+}
+
+export interface AdminUserSummaryRow {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  whatsappNumber: string | null;
+  whatsappVerified: boolean;
+  status: string;
+  createdAt: Date;
+}
+
+export async function loadUsersForAdminSafe(): Promise<AdminUserSummaryRow[]> {
+  try {
+    const result = await db.execute(sql`SELECT * FROM users`);
+    return (result.rows ?? []).map((raw) => {
+      const r = raw as Record<string, unknown>;
+      const str = (k: string, fb = '') => (typeof r[k] === 'string' ? (r[k] as string) : r[k] != null ? String(r[k]) : fb);
+      const optStr = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : r[k] != null ? String(r[k]) : null);
+      const dRaw = r['created_at'];
+      const d = dRaw instanceof Date ? dRaw : dRaw ? new Date(String(dRaw)) : new Date();
+      return {
+        id: str('id'),
+        fullName: str('full_name', 'Unknown'),
+        email: str('email'),
+        phone: optStr('phone'),
+        whatsappNumber: optStr('whatsapp_number'),
+        whatsappVerified: typeof r['whatsapp_verified'] === 'boolean' ? (r['whatsapp_verified'] as boolean) : false,
+        status: str('status', 'ACTIVE'),
+        createdAt: Number.isNaN(d.getTime()) ? new Date() : d,
+      };
+    });
+  } catch (err) {
+    console.warn('loadUsersForAdminSafe failed:', err);
+    throw err;
+  }
+}
+
+export async function loadParentOrdersSafe(): Promise<ParentOrderRow[]> {
+  try {
+    return await db.select().from(parentOrders).orderBy(desc(parentOrders.createdAt));
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('parent_orders column mismatch (42703) — using SELECT * fallback with defaults.');
+    void ensureRuntimeSchema({ force: true });
+    const result = await db.execute(sql`SELECT * FROM parent_orders ORDER BY created_at DESC`);
+    return (result.rows ?? []).map((raw) => {
+      const r = raw as Record<string, unknown>;
+      const str = (k: string, fb = '') => (typeof r[k] === 'string' ? (r[k] as string) : r[k] != null ? String(r[k]) : fb);
+      const optStr = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : r[k] != null ? String(r[k]) : null);
+      const bool = (k: string, fb = false) => (typeof r[k] === 'boolean' ? (r[k] as boolean) : fb);
+      const optDate = (k: string): Date | null => {
+        const v = r[k];
+        if (!v) return null;
+        const d = v instanceof Date ? v : new Date(String(v));
+        return Number.isNaN(d.getTime()) ? null : d;
+      };
+      const date = (k: string) => optDate(k) ?? new Date();
+      return {
+        id: str('id'),
+        orderRef: str('order_ref'),
+        customerId: str('customer_id'),
+        customerMarketId: str('customer_market_id'),
+        deliveryMethod: str('delivery_method', 'DELIVERY_POINT'),
+        serviceLevel: str('service_level', 'STANDARD'),
+        snapshotCountryName: str('snapshot_country_name'),
+        snapshotRegionName: str('snapshot_region_name'),
+        snapshotCityName: str('snapshot_city_name'),
+        snapshotAreaName: str('snapshot_area_name'),
+        snapshotStreetAddress: str('snapshot_street_address'),
+        snapshotDeliveryPointId: optStr('snapshot_delivery_point_id'),
+        snapshotDeliveryCode: optStr('snapshot_delivery_code'),
+        snapshotDeliveryPointName: optStr('snapshot_delivery_point_name'),
+        snapshotDeliveryPointAddress: optStr('snapshot_delivery_point_address'),
+        pickupPinHash: str('pickup_pin_hash'),
+        pickupPinPreview: str('pickup_pin_preview'),
+        subtotalAmount: str('subtotal_amount', '0.00'),
+        deliveryFeeAmount: str('delivery_fee_amount', '0.00'),
+        khayaAssistanceFee: str('khaya_assistance_fee', '0.00'),
+        productsHandlingFee: str('products_handling_fee', '0.00'),
+        serviceFeeTotal: str('service_fee_total', '0.00'),
+        activationFeeAmount: str('activation_fee_amount', '0.00'),
+        totalPayableAmount: str('total_payable_amount', '0.00'),
+        pricingRuleSnapshot: (r['pricing_rule_snapshot'] as Record<string, unknown> | null) ?? null,
+        status: str('status', 'AWAITING_PAYMENT'),
+        paymentStatus: str('payment_status', 'UNPAID'),
+        specialDeliveryRequired: bool('special_delivery_required', false),
+        specialDeliveryNote: optStr('special_delivery_note'),
+        deliveryOtpConfirmedAt: optDate('delivery_otp_confirmed_at'),
+        createdAt: date('created_at'),
+        updatedAt: date('updated_at'),
+      };
+    });
+  }
+}
+
+const tableColumnsCache = new Map<string, { cols: Set<string>; checkedAt: number; complete: boolean }>();
+
+async function getExistingTableColumnsCached(
+  tableName: 'trader_profiles' | 'live_sessions',
+  requiredCols: string[],
+  runner: { execute: typeof db.execute } = db,
+): Promise<Set<string>> {
+  const cached = tableColumnsCache.get(tableName);
+  const ttlMs = cached?.complete ? 5 * 60_000 : 15_000;
+  if (cached && Date.now() - cached.checkedAt < ttlMs) {
+    return cached.cols;
+  }
+  const result = await runner.execute(
+    sql`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ${tableName}`,
+  );
+  const cols = new Set<string>();
+  for (const row of result.rows ?? []) {
+    const colName = (row as { column_name?: unknown }).column_name;
+    if (typeof colName === 'string') cols.add(colName);
+  }
+  const complete = requiredCols.every((c) => cols.has(c));
+  tableColumnsCache.set(tableName, { cols, checkedAt: Date.now(), complete });
+  return cols;
+}
+
+const TRADER_PROFILE_OPTIONAL_SCHEMA_COLUMNS = [
+  'market_location',
+  'market_corner',
+  'pickup_tag',
+  'premium_live_enabled',
+  'premium_live_suspended',
+  'premium_live_expires_at',
+  'premium_voice_capacity_override',
+  'custom_streaming_hours_override',
+];
+
+const TRADER_PROFILE_INSERT_MAP: Array<[keyof TraderProfileInsert, string]> = [
+  ['userId', 'user_id'],
+  ['marketId', 'market_id'],
+  ['businessName', 'business_name'],
+  ['description', 'description'],
+  ['logoUrl', 'logo_url'],
+  ['bannerUrl', 'banner_url'],
+  ['categoryId', 'category_id'],
+  ['countryId', 'country_id'],
+  ['regionId', 'region_id'],
+  ['cityId', 'city_id'],
+  ['areaId', 'area_id'],
+  ['marketLocation', 'market_location'],
+  ['marketCorner', 'market_corner'],
+  ['pickupTag', 'pickup_tag'],
+  ['businessAddress', 'business_address'],
+  ['operatingHours', 'operating_hours'],
+  ['idDocumentRef', 'id_document_ref'],
+  ['businessRegRef', 'business_reg_ref'],
+  ['verificationStatus', 'verification_status'],
+  ['rejectionReason', 'rejection_reason'],
+  ['subscriptionStatus', 'subscription_status'],
+  ['trialEndsAt', 'trial_ends_at'],
+  ['subscriptionRenewsAt', 'subscription_renews_at'],
+  ['ratingAvg', 'rating_avg'],
+  ['completedSalesCount', 'completed_sales_count'],
+  ['isOnline', 'is_online'],
+  ['isLive', 'is_live'],
+  ['premiumLiveEnabled', 'premium_live_enabled'],
+  ['premiumLiveSuspended', 'premium_live_suspended'],
+  ['premiumLiveExpiresAt', 'premium_live_expires_at'],
+  ['premiumVoiceCapacityOverride', 'premium_voice_capacity_override'],
+  ['customStreamingHoursOverride', 'custom_streaming_hours_override'],
+  ['referralCode', 'referral_code'],
+  ['referredByTraderId', 'referred_by_trader_id'],
+];
+
+/**
+ * Inserts a trader_profiles row inside a transaction without risking a 42703 error
+ * (and subsequent 25P02 aborted transaction) when newer optional columns such as
+ * premium_live_enabled are missing on a separate published database.
+ */
+export async function insertTraderProfileSafe(
+  tx: { insert: typeof db.insert; execute: typeof db.execute },
+  values: TraderProfileInsert,
+): Promise<void> {
+  const existingCols = await getExistingTableColumnsCached(
+    'trader_profiles',
+    TRADER_PROFILE_OPTIONAL_SCHEMA_COLUMNS,
+    tx,
+  );
+  const allExpectedPresent = TRADER_PROFILE_OPTIONAL_SCHEMA_COLUMNS.every((c) => existingCols.has(c));
+  if (allExpectedPresent || existingCols.size === 0) {
+    await tx.insert(traderProfiles).values(values);
+    return;
+  }
+
+  console.warn('trader_profiles missing newer column(s) — inserting with existing columns only while attempting schema sync.');
+  void ensureRuntimeSchema({ force: true });
+
+  const colNames: string[] = [];
+  const boundValues: ReturnType<typeof sql>[] = [];
+  for (const [jsKey, dbCol] of TRADER_PROFILE_INSERT_MAP) {
+    if (!existingCols.has(dbCol)) continue;
+    const rawVal = values[jsKey];
+    if (rawVal === undefined) continue;
+    colNames.push(`"${dbCol}"`);
+    boundValues.push(sql`${rawVal}`);
+  }
+
+  if (colNames.length === 0) {
+    await tx.insert(traderProfiles).values(values);
+    return;
+  }
+
+  const colList = sql.raw(colNames.join(', '));
+  const valList = sql.join(boundValues, sql`, `);
+  await tx.execute(sql`INSERT INTO trader_profiles (${colList}) VALUES (${valList})`);
+}
+
+const LIVE_SESSION_OPTIONAL_SCHEMA_COLUMNS = [
+  'pinned_announcement',
+  'stream_tier',
+  'registered_viewer_count',
+  'guest_viewer_count',
+  'cloudflare_live_input_id',
+  'cloudflare_whip_url',
+  'cloudflare_whep_url',
+  'cloudflare_hls_url',
+  'cloudflare_rtmps_url',
+  'cloudflare_stream_key_enc',
+  'recording_enabled',
+  'livekit_egress_id',
+  'audio_mix_status',
+  'active_voice_mode',
+  'voice_max_participants',
+  'stream_duration_seconds',
+];
+
+const LIVE_SESSION_WRITE_MAP: Array<[keyof LiveSessionInsert, string]> = [
+  ['traderId', 'trader_id'],
+  ['title', 'title'],
+  ['announcement', 'announcement'],
+  ['pinnedAnnouncement', 'pinned_announcement'],
+  ['provider', 'provider'],
+  ['streamTier', 'stream_tier'],
+  ['roomName', 'room_name'],
+  ['activeProductId', 'active_product_id'],
+  ['status', 'status'],
+  ['viewerCount', 'viewer_count'],
+  ['registeredViewerCount', 'registered_viewer_count'],
+  ['guestViewerCount', 'guest_viewer_count'],
+  ['cloudflareLiveInputId', 'cloudflare_live_input_id'],
+  ['cloudflareWhipUrl', 'cloudflare_whip_url'],
+  ['cloudflareWhepUrl', 'cloudflare_whep_url'],
+  ['cloudflareHlsUrl', 'cloudflare_hls_url'],
+  ['cloudflareRtmpsUrl', 'cloudflare_rtmps_url'],
+  ['cloudflareStreamKeyEnc', 'cloudflare_stream_key_enc'],
+  ['recordingEnabled', 'recording_enabled'],
+  ['livekitEgressId', 'livekit_egress_id'],
+  ['audioMixStatus', 'audio_mix_status'],
+  ['activeVoiceMode', 'active_voice_mode'],
+  ['voiceMaxParticipants', 'voice_max_participants'],
+  ['streamDurationSeconds', 'stream_duration_seconds'],
+  ['startedAt', 'started_at'],
+  ['endedAt', 'ended_at'],
+];
+
+export async function hasLiveSessionColumnSafe(columnName: string): Promise<boolean> {
+  try {
+    const cols = await getExistingTableColumnsCached('live_sessions', LIVE_SESSION_OPTIONAL_SCHEMA_COLUMNS);
+    return cols.size === 0 ? true : cols.has(columnName);
+  } catch {
+    return false;
+  }
+}
+
+export async function loadLiveSessionByIdSafe(id: string): Promise<LiveSessionRow | null> {
+  try {
+    const [row] = await db.select().from(liveSessions).where(eq(liveSessions.id, id)).limit(1);
+    return row ?? null;
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') throw err;
+    console.warn('live_sessions column mismatch (42703) — using SELECT * fallback by id.');
+    void ensureRuntimeSchema({ force: true });
+    const result = await db.execute(sql`SELECT * FROM live_sessions WHERE id = ${id} LIMIT 1`);
+    const raw = (result.rows?.[0] ?? null) as Record<string, unknown> | null;
+    return raw ? mapRawLiveSessionRow(raw) : null;
+  }
+}
+
+export async function insertLiveSessionSafe(values: LiveSessionInsert): Promise<LiveSessionRow> {
+  const existingCols = await getExistingTableColumnsCached('live_sessions', LIVE_SESSION_OPTIONAL_SCHEMA_COLUMNS);
+  const allExpectedPresent = LIVE_SESSION_OPTIONAL_SCHEMA_COLUMNS.every((c) => existingCols.has(c));
+  if (allExpectedPresent || existingCols.size === 0) {
+    const [inserted] = await db.insert(liveSessions).values(values).returning();
+    return inserted;
+  }
+
+  console.warn('live_sessions missing newer column(s) — inserting with existing columns only while attempting schema sync.');
+  void ensureRuntimeSchema({ force: true });
+
+  const colNames: string[] = [];
+  const boundValues: ReturnType<typeof sql>[] = [];
+  for (const [jsKey, dbCol] of LIVE_SESSION_WRITE_MAP) {
+    if (!existingCols.has(dbCol)) continue;
+    const rawVal = values[jsKey];
+    if (rawVal === undefined) continue;
+    colNames.push(`"${dbCol}"`);
+    boundValues.push(sql`${rawVal}`);
+  }
+
+  if (colNames.length === 0) {
+    const [inserted] = await db.insert(liveSessions).values(values).returning();
+    return inserted;
+  }
+
+  const colList = sql.raw(colNames.join(', '));
+  const valList = sql.join(boundValues, sql`, `);
+  const result = await db.execute(sql`INSERT INTO live_sessions (${colList}) VALUES (${valList}) RETURNING *`);
+  const raw = (result.rows?.[0] ?? null) as Record<string, unknown> | null;
+  if (!raw) throw new Error('Failed to insert live session row.');
+  return mapRawLiveSessionRow(raw);
+}
+
+export async function updateLiveSessionSafe(
+  id: string,
+  traderId: string | null,
+  patch: Partial<LiveSessionInsert>,
+): Promise<LiveSessionRow | null> {
+  const existingCols = await getExistingTableColumnsCached('live_sessions', LIVE_SESSION_OPTIONAL_SCHEMA_COLUMNS);
+  const allExpectedPresent = LIVE_SESSION_OPTIONAL_SCHEMA_COLUMNS.every((c) => existingCols.has(c));
+  if (allExpectedPresent || existingCols.size === 0) {
+    const whereClause = traderId
+      ? and(eq(liveSessions.id, id), eq(liveSessions.traderId, traderId))
+      : eq(liveSessions.id, id);
+    const [updated] = await db.update(liveSessions).set(patch).where(whereClause).returning();
+    return updated ?? null;
+  }
+
+  console.warn('live_sessions missing newer column(s) — updating existing columns only while attempting schema sync.');
+  void ensureRuntimeSchema({ force: true });
+
+  const assignments: ReturnType<typeof sql>[] = [];
+  for (const [jsKey, dbCol] of LIVE_SESSION_WRITE_MAP) {
+    if (!existingCols.has(dbCol)) continue;
+    const rawVal = patch[jsKey];
+    if (rawVal === undefined) continue;
+    assignments.push(sql`${sql.raw(`"${dbCol}"`)} = ${rawVal}`);
+  }
+
+  if (assignments.length === 0) {
+    const existing = await loadLiveSessionByIdSafe(id);
+    if (!existing) return null;
+    if (traderId && existing.traderId !== traderId) return null;
+    return existing;
+  }
+
+  const setList = sql.join(assignments, sql`, `);
+  const result = traderId
+    ? await db.execute(sql`UPDATE live_sessions SET ${setList} WHERE id = ${id} AND trader_id = ${traderId} RETURNING *`)
+    : await db.execute(sql`UPDATE live_sessions SET ${setList} WHERE id = ${id} RETURNING *`);
+  const raw = (result.rows?.[0] ?? null) as Record<string, unknown> | null;
+  return raw ? mapRawLiveSessionRow(raw) : null;
+}
+
+export async function updateViewerCountsSafe(
+  sessionId: string,
+  viewerCount: number,
+  registeredViewerCount: number,
+  guestViewerCount: number,
+): Promise<void> {
+  try {
+    await db
+      .update(liveSessions)
+      .set({ viewerCount, registeredViewerCount, guestViewerCount })
+      .where(eq(liveSessions.id, sessionId));
+  } catch (err) {
+    if (extractPgErrorCode(err) !== '42703') return;
+    try {
+      await db.execute(sql`UPDATE live_sessions SET viewer_count = ${viewerCount} WHERE id = ${sessionId}`);
+    } catch {
+      // ignore non-critical viewer count update failure
+    }
+  }
+}
 
 const REQUIRED_COLUMNS: Array<{ table: string; column: string; ddl: string }> = [
   // users (WhatsApp verification columns)
@@ -55,6 +816,10 @@ const REQUIRED_COLUMNS: Array<{ table: string; column: string; ddl: string }> = 
   { table: 'live_sessions', column: 'active_voice_mode', ddl: `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS active_voice_mode text NOT NULL DEFAULT 'PRIVATE'` },
   { table: 'live_sessions', column: 'voice_max_participants', ddl: `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS voice_max_participants integer NOT NULL DEFAULT 1` },
   { table: 'live_sessions', column: 'stream_duration_seconds', ddl: `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS stream_duration_seconds integer NOT NULL DEFAULT 0` },
+
+  // parent_orders (service fee breakdown columns)
+  { table: 'parent_orders', column: 'khaya_assistance_fee', ddl: `ALTER TABLE parent_orders ADD COLUMN IF NOT EXISTS khaya_assistance_fee numeric(10, 2) NOT NULL DEFAULT '0.00'` },
+  { table: 'parent_orders', column: 'products_handling_fee', ddl: `ALTER TABLE parent_orders ADD COLUMN IF NOT EXISTS products_handling_fee numeric(10, 2) NOT NULL DEFAULT '0.00'` },
 ];
 
 const REQUIRED_TABLES: Array<{ table: string; statements: string[] }> = [
@@ -219,7 +984,7 @@ export async function ensureRuntimeSchema(options?: { force?: boolean }): Promis
          FROM information_schema.columns
          WHERE table_schema = 'public'
            AND table_name = ANY($1::text[])`,
-        [['users', 'platform_settings', 'trader_profiles', 'live_sessions', 'voice_requests', 'voice_sessions', 'voice_usage_records', 'verification_codes', 'product_reports']],
+        [['users', 'platform_settings', 'trader_profiles', 'live_sessions', 'parent_orders', 'voice_requests', 'voice_sessions', 'voice_usage_records', 'verification_codes', 'product_reports']],
       );
 
       const existingTables = new Set<string>();

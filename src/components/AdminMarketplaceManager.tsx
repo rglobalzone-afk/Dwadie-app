@@ -479,7 +479,7 @@ export function AdminMarketplaceManager({
       {subTab === 'PRODUCTS' && (
         <div className="rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-4">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative flex-1 min-w-[200px]">
+            <div className="relative flex-1 min-w-0 w-full sm:min-w-[200px]">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
               <input
                 value={prodQuery}

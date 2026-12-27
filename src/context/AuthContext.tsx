@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { apiFetch, clearSessionToken, logOutFirebase } from '../lib/firebase.ts';
-import type { AuthUser, PlatformSettings } from '../types.ts';
+import type { AuthUser, CustomerCareContact, PlatformSettings } from '../types.ts';
 
 interface AuthContextValue {
   user: AuthUser | null;
   settings: PlatformSettings | null;
+  customerCare: CustomerCareContact | null;
   loading: boolean;
   setAuthUser: (user: AuthUser | null) => void;
   refreshAuth: () => Promise<AuthUser | null>;
@@ -15,6 +16,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue>({
   user: null,
   settings: null,
+  customerCare: null,
   loading: true,
   setAuthUser: () => {},
   refreshAuth: async () => null,
@@ -25,6 +27,7 @@ const AuthContext = createContext<AuthContextValue>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [customerCare, setCustomerCare] = useState<CustomerCareContact | null>(null);
   const [loading, setLoading] = useState(true);
 
   const setAuthUser = useCallback((next: AuthUser | null) => {
@@ -33,14 +36,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshSettings = useCallback(async () => {
-    try {
-      const res = await fetch('/api/settings/public');
-      if (res.ok) {
-        const data = (await res.json()) as { settings: PlatformSettings };
-        setSettings(data.settings);
+    const [settingsRes, contactRes] = await Promise.allSettled([
+      fetch('/api/settings/public', { cache: 'no-store' }),
+      fetch('/api/support/contact', { cache: 'no-store' }),
+    ]);
+
+    if (contactRes.status === 'fulfilled' && contactRes.value.ok) {
+      try {
+        const contactData = (await contactRes.value.json()) as { customerCare?: CustomerCareContact };
+        if (contactData.customerCare) {
+          setCustomerCare(contactData.customerCare);
+        }
+      } catch {
+        // ignore parse error
       }
-    } catch {
-      // ignore transient error
+    }
+
+    if (settingsRes.status === 'fulfilled' && settingsRes.value.ok) {
+      try {
+        const data = (await settingsRes.value.json()) as { settings: PlatformSettings };
+        setSettings(data.settings);
+        if (data.settings?.customerCare) {
+          setCustomerCare((prev) => prev ?? data.settings.customerCare ?? null);
+        }
+      } catch {
+        // ignore parse error
+      }
     }
   }, []);
 
@@ -87,10 +108,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refreshSettings();
     void refreshAuth();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshSettings();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   }, [refreshAuth, refreshSettings]);
 
   return (
-    <AuthContext.Provider value={{ user, settings, loading, setAuthUser, refreshAuth, refreshSettings, logout }}>
+    <AuthContext.Provider value={{ user, settings, customerCare, loading, setAuthUser, refreshAuth, refreshSettings, logout }}>
       {children}
     </AuthContext.Provider>
   );

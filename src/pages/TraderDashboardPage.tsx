@@ -169,6 +169,9 @@ export function TraderDashboardPage() {
   const [liveAnnouncement, setLiveAnnouncement] = useState('Fresh stock available — bargain live!');
   const [liveTier, setLiveTier] = useState<'STANDARD' | 'PREMIUM'>('STANDARD');
   const [recordingEnabled, setRecordingEnabled] = useState(false);
+  const [startingLive, setStartingLive] = useState(false);
+  const [liveError, setLiveError] = useState('');
+  const [dashboardError, setDashboardError] = useState('');
 
   // Purchase request form
   const [prCustomerId, setPrCustomerId] = useState('');
@@ -200,31 +203,39 @@ export function TraderDashboardPage() {
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const load = async () => {
-    const res = await apiFetch('/api/trader/dashboard');
-    if (res.ok) {
-      const json = (await res.json()) as Partial<TraderDashboardData>;
-      if (json && json.profile && json.settings) {
-        const normalized: TraderDashboardData = {
-          ...(json as TraderDashboardData),
-          products: Array.isArray(json.products) ? json.products : [],
-          subOrders: Array.isArray(json.subOrders) ? json.subOrders : [],
-          sessions: Array.isArray(json.sessions) ? json.sessions : [],
-          purchaseRequests: Array.isArray(json.purchaseRequests) ? json.purchaseRequests : [],
-          earningsSummary: json.earningsSummary ?? {
-            totalSales: 0,
-            pendingVerification: 0,
-            verifiedEarnings: 0,
-            paidAmount: 0,
-            platformFees: 0,
-          },
-          videoProvider: json.videoProvider ?? { configured: false, provider: 'LiveKit', note: '' },
-        };
-        setData(normalized);
-        if (normalized.products[0] && !prProductId) {
-          setPrProductId(normalized.products[0].id);
-          setPrPrice(normalized.products[0].price);
+    try {
+      const res = await apiFetch('/api/trader/dashboard');
+      if (res.ok) {
+        setDashboardError('');
+        const json = (await res.json()) as Partial<TraderDashboardData>;
+        if (json && json.profile && json.settings) {
+          const normalized: TraderDashboardData = {
+            ...(json as TraderDashboardData),
+            products: Array.isArray(json.products) ? json.products : [],
+            subOrders: Array.isArray(json.subOrders) ? json.subOrders : [],
+            sessions: Array.isArray(json.sessions) ? json.sessions : [],
+            purchaseRequests: Array.isArray(json.purchaseRequests) ? json.purchaseRequests : [],
+            earningsSummary: json.earningsSummary ?? {
+              totalSales: 0,
+              pendingVerification: 0,
+              verifiedEarnings: 0,
+              paidAmount: 0,
+              platformFees: 0,
+            },
+            videoProvider: json.videoProvider ?? { configured: false, provider: 'Dwadie Live', note: '' },
+          };
+          setData(normalized);
+          if (normalized.products[0] && !prProductId) {
+            setPrProductId(normalized.products[0].id);
+            setPrPrice(normalized.products[0].price);
+          }
         }
+      } else {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        setDashboardError(errJson.error || 'Could not load your trader dashboard. Please try again.');
       }
+    } catch {
+      setDashboardError('Network error while loading your trader dashboard. Please tap Retry.');
     }
     fetch('/api/categories')
       .then((r) => (r.ok ? r.json() : null))
@@ -277,25 +288,73 @@ export function TraderDashboardPage() {
 
   const startLive = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (startingLive) return;
     setError('');
+    setLiveError('');
     setNotice('');
-    const res = await apiFetch('/api/live/sessions', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: liveTitle || `${data?.profile.businessName} Live Market`,
-        announcement: liveAnnouncement,
-        activeProductId: prProductId || undefined,
-        requestedTier: liveTier,
-        recordingEnabled,
-      }),
-    });
-    const json = (await res.json()) as { error?: string; session?: LiveSessionRecord };
-    if (!res.ok) {
-      setError(json.error || 'Could not start live session.');
+
+    if (!data) {
+      setLiveError('Still loading your store details. Please wait a moment and tap Start Live Market again.');
       return;
     }
-    setNotice('Live shopping room started.');
-    await load();
+
+    const cleanTitle = (liveTitle.trim() || `${data.profile.businessName || 'Dwadie'} Live Market`).slice(0, 120);
+    if (cleanTitle.length < 3) {
+      setLiveError('Please enter a session title with at least 3 characters.');
+      return;
+    }
+
+    const validProductId =
+      prProductId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(prProductId)
+        ? prProductId
+        : undefined;
+
+    setStartingLive(true);
+    try {
+      const res = await apiFetch('/api/live/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: cleanTitle,
+          announcement: liveAnnouncement,
+          activeProductId: validProductId,
+          requestedTier: liveTier,
+          recordingEnabled,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        session?: LiveSessionRecord;
+        cloudflareWarning?: string | null;
+      };
+      if (!res.ok || !json.session) {
+        const msg = json.error || 'Could not start live session. Please try again.';
+        setLiveError(msg);
+        setError(msg);
+        return;
+      }
+
+      const createdSession = json.session;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              sessions: [createdSession, ...prev.sessions.filter((s) => s.id !== createdSession.id)],
+            }
+          : prev,
+      );
+      setNotice(
+        json.cloudflareWarning
+          ? `Live room started using fallback video (${json.cloudflareWarning})`
+          : 'Live shopping room started! Opening your live stage…',
+      );
+      navigate(`/live/${createdSession.id}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Network error while starting live market. Please try again.';
+      setLiveError(msg);
+      setError(msg);
+    } finally {
+      setStartingLive(false);
+    }
   };
 
   const sendPurchaseRequest = async (e: React.FormEvent) => {
@@ -617,10 +676,10 @@ export function TraderDashboardPage() {
 
         {/* Main Content Column */}
         <div className="flex flex-1 flex-col min-w-0">
-          <main className="mx-auto w-full max-w-[1160px] flex-1 px-4 py-4 sm:px-6 sm:py-5 space-y-5">
+          <main className="mx-auto w-full max-w-[1160px] flex-1 px-3 py-3 sm:px-6 sm:py-5 space-y-5">
             {/* White Search Header */}
-            <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-slate-200/70">
-              <div className="flex items-center gap-3 flex-1 min-w-[200px]">
+            <header className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 rounded-2xl bg-white px-3 sm:px-4 py-2.5 shadow-sm border border-slate-200/70">
+              <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
                 <button
                   onClick={() => setMobileMenuOpen(true)}
                   className="rounded-lg p-1.5 text-[#07193f] hover:bg-slate-100 lg:hidden"
@@ -732,6 +791,18 @@ export function TraderDashboardPage() {
               </div>
             )}
 
+            {dashboardError && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+                <span>{dashboardError}</span>
+                <button
+                  type="button"
+                  onClick={() => void load()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-800"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Retry
+                </button>
+              </div>
+            )}
             {error && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
                 {error}
@@ -796,13 +867,13 @@ export function TraderDashboardPage() {
                       </p>
                       {(data?.profile.pickupTag || data?.profile.marketLocation || data?.profile.marketCorner) && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <p className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-[#07193f]/15 bg-[#eef3fb] px-2.5 py-1 text-[11px] text-[#07193f]">
-                            <span className="font-semibold">Khaya Stall Tag:</span>
-                            <span className="font-mono font-extrabold tracking-wide text-[#066e5e]">
+                          <p className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border-2 border-[#8a2be1] bg-[#f5c418] px-2.5 py-1 text-[11px] font-bold text-[#8a2be1]">
+                            <span className="font-extrabold">Khaya Stall Tag:</span>
+                            <span className="font-mono font-black tracking-wide text-[#8a2be1]">
                               {data?.profile.pickupTag || 'Pending'}
                             </span>
                             {(data?.profile.marketLocation || data?.profile.marketCorner) && (
-                              <span className="text-slate-600">
+                              <span className="font-bold text-[#8a2be1]">
                                 · {[data?.profile.marketCorner, data?.profile.marketLocation].filter(Boolean).join(', ')}
                               </span>
                             )}
@@ -1119,7 +1190,11 @@ export function TraderDashboardPage() {
                     <div className="flex items-center justify-between">
                       <h2 className="font-display text-lg font-extrabold text-[#07193f]">Live Market Broadcast</h2>
                       <span className="rounded-full bg-[#eef3fb] px-3 py-1 text-[11px] font-semibold text-[#07193f]">
-                        {data?.videoProvider.provider || 'LiveKit'}
+                        {data?.videoProvider.provider === 'SIGNALING_ONLY'
+                          ? 'Chat Only'
+                          : data?.videoProvider.provider && !/livekit|cloudflare/i.test(data.videoProvider.provider)
+                            ? data.videoProvider.provider
+                            : 'Dwadie Live'}
                       </span>
                     </div>
                     <div className="mt-3 rounded-xl border border-slate-200 bg-[#f8fafd] px-3.5 py-2.5">
@@ -1193,21 +1268,51 @@ export function TraderDashboardPage() {
                               onChange={(e) => setRecordingEnabled(e.target.checked)}
                               className="rounded"
                             />
-                            Record broadcast (if Cloudflare Stream enabled)
+                            Record broadcast (when enabled)
                           </label>
                         </div>
-                        <button
-                          type="submit"
-                          disabled={isRestricted || streamLimitReached}
-                          className="inline-flex items-center gap-2 rounded-xl bg-[#07193f] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#102a63] disabled:opacity-45"
-                        >
-                          {isRestricted || streamLimitReached ? <Lock className="h-4 w-4" /> : <Video className="h-4 w-4 text-[#f5c418]" />}
-                          {isRestricted
-                            ? 'Locked — Daily Pass Required'
-                            : streamLimitReached
-                              ? `Daily Limit Reached (${dailyStreamingHours}h/day)`
-                              : 'Start Live Market'}
-                        </button>
+                        {liveError && (
+                          <div className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                            <span>{liveError}</span>
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          <button
+                            type="submit"
+                            disabled={!data || startingLive || isRestricted || streamLimitReached}
+                            className="relative z-10 inline-flex min-h-[44px] w-full sm:w-auto cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-[#07193f] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#102a63] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {startingLive ? (
+                              <RefreshCw className="h-4 w-4 animate-spin text-[#f5c418]" />
+                            ) : isRestricted || streamLimitReached ? (
+                              <Lock className="h-4 w-4" />
+                            ) : (
+                              <Video className="h-4 w-4 text-[#f5c418]" />
+                            )}
+                            {startingLive
+                              ? 'Starting Live Market…'
+                              : !data
+                                ? 'Loading Store…'
+                                : isRestricted
+                                  ? data.profile.verificationStatus !== 'APPROVED'
+                                    ? 'Awaiting Admin Approval'
+                                    : 'Locked — Daily Pass Required'
+                                  : streamLimitReached
+                                    ? `Daily Limit Reached (${dailyStreamingHours}h/day)`
+                                    : 'Start Live Market'}
+                          </button>
+                          {data?.profile.verificationStatus === 'APPROVED' && isRestricted && (
+                            <button
+                              type="button"
+                              onClick={() => setTab('SUBSCRIPTION')}
+                              className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700"
+                            >
+                              <CreditCard className="h-4 w-4" />
+                              Activate Daily Pass
+                            </button>
+                          )}
+                        </div>
                       </form>
                     )}
                   </div>
@@ -1726,7 +1831,7 @@ export function TraderDashboardPage() {
                               value={confirmNote}
                               onChange={(e) => setConfirmNote(e.target.value)}
                               placeholder="Optional note or receipt reference..."
-                              className="flex-1 min-w-[200px] rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs"
+                              className="flex-1 min-w-0 w-full sm:w-auto rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs"
                             />
                             <button
                               type="submit"
@@ -1972,7 +2077,7 @@ export function TraderDashboardPage() {
                 </div>
 
                 {/* Daily Pass Payment History */}
-                <div className="overflow-x-auto rounded-2xl bg-white p-6 shadow-sm border border-slate-200/70">
+                <div className="overflow-x-auto rounded-2xl bg-white p-4 sm:p-6 shadow-sm border border-slate-200/70">
                   <h3 className="font-display text-base font-extrabold text-[#07193f] mb-3">
                     Daily Pass Payment History ({data?.subscriptionPayments?.length ?? 0})
                   </h3>
@@ -2066,23 +2171,23 @@ export function TraderDashboardPage() {
               </button>
             </div>
 
-            <div className="printable-sheet mt-4 rounded-2xl border-4 border-[#07193f] bg-white p-6 text-center space-y-3">
-              <p className="font-display text-xs font-extrabold uppercase tracking-[0.22em] text-[#066e5e]">
+            <div className="printable-sheet printable-yellow-slip mt-4 rounded-2xl border-4 border-[#8a2be1] bg-[#f5c418] p-6 text-center space-y-3 text-[#8a2be1]">
+              <p className="font-display text-xs font-black uppercase tracking-[0.22em] text-[#8a2be1]">
                 Dwadie Ghana · Verified Stall Pickup Tag
               </p>
-              <p className="font-mono text-3xl sm:text-4xl font-extrabold tracking-wider text-[#07193f] py-2 border-y-2 border-dashed border-slate-300">
+              <p className="font-mono text-3xl sm:text-4xl font-black tracking-wider text-[#8a2be1] py-2 border-y-2 border-dashed border-[#8a2be1]">
                 {data.profile.pickupTag || data.profile.marketId}
               </p>
-              <p className="font-display text-xl font-extrabold text-[#07193f]">
+              <p className="font-display text-xl font-black text-[#8a2be1]">
                 {data.profile.businessName}
               </p>
-              <p className="text-sm font-semibold text-slate-700">
+              <p className="text-sm font-extrabold text-[#8a2be1]">
                 {[data.profile.marketCorner, data.profile.marketLocation].filter(Boolean).join(' · ') || data.profile.businessAddress}
               </p>
-              <p className="font-mono text-[11px] text-slate-500">
+              <p className="font-mono text-xs font-extrabold text-[#8a2be1]">
                 Trader ID: {data.profile.marketId}
               </p>
-              <p className="pt-2 text-[11px] text-slate-500">
+              <p className="pt-2 text-xs font-bold text-[#8a2be1]">
                 Paste visibly at your stall so the Khaya Assistant can verify and collect paid orders quickly.
               </p>
             </div>

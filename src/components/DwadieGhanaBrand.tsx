@@ -114,11 +114,11 @@ export function DwadieGhanaHeroBanner({ compact = false }: { compact?: boolean }
           </p>
         </div>
 
-        <div className="inline-flex shrink-0 items-center gap-3 rounded-2xl bg-[#f5c418] px-5 py-3 text-[#07193f] shadow-md">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#07193f] text-[#f5c418]">
+        <div className="inline-flex w-fit max-w-full shrink-0 items-center gap-3 rounded-2xl bg-[#f5c418] px-4 py-2.5 sm:px-5 sm:py-3 text-[#07193f] shadow-md">
+          <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-[#07193f] text-[#f5c418]">
             <Zap className="h-5 w-5" />
           </div>
-          <div className="leading-tight">
+          <div className="min-w-0 leading-tight">
             <p className="font-display text-sm font-extrabold uppercase tracking-tight">
               Same-Day Delivery
             </p>
@@ -133,9 +133,9 @@ export function DwadieGhanaHeroBanner({ compact = false }: { compact?: boolean }
 }
 
 export function DwadieTrustFooter() {
-  const { settings } = useAuth();
+  const { settings, customerCare } = useAuth();
   const brand = settings?.brandName || 'Dwadie';
-  const contact = settings?.customerCare;
+  const contact = customerCare ?? settings?.customerCare;
   const waUrl = contact?.whatsapp
     ? buildWhatsAppUrl(contact.whatsapp, `Hello ${brand} Customer Care, I need assistance.`)
     : null;
@@ -148,10 +148,10 @@ export function DwadieTrustFooter() {
   );
 
   return (
-    <footer className="mt-8 border-t border-slate-200/80 bg-white pb-safe">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 py-4 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-5 text-xs font-medium text-slate-600">
+    <footer className="mt-8 w-full overflow-x-clip border-t border-slate-200/80 bg-white pb-safe">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 px-4 py-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-slate-600">
             <button
               type="button"
               onClick={() => navigate('/support')}
@@ -174,10 +174,10 @@ export function DwadieTrustFooter() {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             <PWAInstallButton compact />
-            <div className="inline-flex items-center gap-2 rounded-full bg-[#07193f] px-4 py-1.5 text-xs font-semibold text-white">
-              <MapPin className="h-3.5 w-3.5 text-[#f5c418]" />
+            <div className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-2xl bg-[#07193f] px-3.5 py-1.5 text-xs font-semibold text-white">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#f5c418]" />
               <span className="text-[#f5c418]">{brand}</span>
               <span className="text-slate-300">— Bringing Ghana Closer Together</span>
             </div>
@@ -185,7 +185,7 @@ export function DwadieTrustFooter() {
         </div>
 
         {hasContact && (
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-xs text-slate-700">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-xs text-slate-700 break-words">
             {contact?.whatsapp?.trim() && (
               <a
                 href={waUrl || '#'}

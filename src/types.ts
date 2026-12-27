@@ -190,6 +190,10 @@ export interface TraderRecord {
   subscriptionState?: TraderSubscriptionState;
   ratingAvg: string;
   completedSalesCount: number;
+  ownerName?: string | null;
+  ownerEmail?: string | null;
+  ownerPhone?: string | null;
+  createdAt?: string | null;
   isOnline: boolean;
   isLive: boolean;
   liveSessionId?: string | null;

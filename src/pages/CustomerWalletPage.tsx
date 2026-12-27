@@ -170,6 +170,8 @@ export function CustomerWalletPage() {
         setMessage(data.message || `Payment ${ref} is still ${data.status}.`);
         await loadWallet();
       }
+    } catch {
+      setError('Network error while checking payment status. Please try again.');
     } finally {
       setVerifyingRef(null);
     }
@@ -195,56 +197,66 @@ export function CustomerWalletPage() {
         method: 'POST',
         body: JSON.stringify({ amount: num, channels }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => null)) as {
         error?: string;
         payment?: { paymentRef: string; status: string; amount: string };
         paymentInit?: PaystackInitInfo;
-      };
-      if (!res.ok) {
-        setError(data.error || 'Could not start online funding.');
+      } | null;
+      if (!res.ok || !data) {
+        setError(data?.error || `Could not reach Paystack right now (HTTP ${res.status}). Please try again.`);
         return;
       }
 
       const ref = data.payment?.paymentRef || '';
       const safeUrl = isSafePaystackUrl(data.paymentInit?.authorizationUrl);
 
-      if (data.paymentInit?.configured && data.paymentInit.accessCode) {
+      if (data.paymentInit?.status !== 'PENDING' || (!safeUrl && !data.paymentInit?.accessCode)) {
+        setError(
+          data.paymentInit?.note ||
+            data.error ||
+            'Paystack could not start this checkout right now. Please check your amount and try again.',
+        );
+        await loadWallet();
+        return;
+      }
+
+      // Always keep the hosted checkout link visible as an immediate backup (especially inside iframes/mobile browsers)
+      if (safeUrl) {
+        setPendingCheckoutRef(ref);
+        setPendingCheckoutUrl(safeUrl);
+      }
+
+      // Inside embedded iframes some browsers block or silently hide Paystack inline overlays, so avoid hanging
+      const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
+      if (!isEmbedded && data.paymentInit?.configured && data.paymentInit.accessCode) {
         const opened = await openPaystackInlineCheckout({
           accessCode: data.paymentInit.accessCode,
           onSuccess: (verifiedRef) => {
             void handleVerifyRef(verifiedRef || ref);
           },
           onCancel: () => {
-            setPendingCheckoutRef(ref);
-            setPendingCheckoutUrl(safeUrl);
-            setMessage(`Checkout closed for ${ref}. You can resume or verify anytime below.`);
+            setMessage(`Checkout closed for ${ref}. You can open Paystack Checkout or verify anytime below.`);
             void loadWallet();
           },
           onError: (msg) => {
             setError(msg);
-            setPendingCheckoutRef(ref);
-            setPendingCheckoutUrl(safeUrl);
           },
         });
         if (!opened) {
-          setPendingCheckoutRef(ref);
-          setPendingCheckoutUrl(safeUrl);
           setMessage(
-            `Funding request ${ref} (${sym} ${Number(data.payment?.amount).toFixed(2)}) is ready. Open Paystack checkout below to complete MoMo or Card payment.`,
+            `Paystack checkout is ready for ${ref} (${sym} ${Number(data.payment?.amount).toFixed(2)}). Tap "Open Paystack Checkout" below to complete payment.`,
           );
         }
         await loadWallet();
         return;
       }
 
-      if (safeUrl) {
-        setPendingCheckoutRef(ref);
-        setPendingCheckoutUrl(safeUrl);
-      }
       setMessage(
-        `Funding request ${ref} (${sym} ${Number(data.payment?.amount).toFixed(2)}) created — status: ${data.payment?.status}. ${data.paymentInit?.note || ''}`,
+        `Paystack checkout is ready for ${ref} (${sym} ${Number(data.payment?.amount).toFixed(2)}). Tap "Open Paystack Checkout" below to pay with MoMo or Card.`,
       );
       await loadWallet();
+    } catch {
+      setError('Network error while connecting to Paystack. Please check your internet and try again.');
     } finally {
       setBusy(false);
     }
@@ -304,22 +316,22 @@ export function CustomerWalletPage() {
         )}
 
         {/* Balance Hero Card */}
-        <section className="rounded-3xl bg-gradient-to-br from-[#160a2f] via-[#24104e] to-[#34166d] p-7 text-white shadow-sm">
-          <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-            <div>
+        <section className="rounded-3xl bg-gradient-to-br from-[#160a2f] via-[#24104e] to-[#34166d] p-5 sm:p-7 text-white shadow-sm">
+          <div className="flex flex-col gap-5 sm:gap-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
               <p className="text-xs font-medium uppercase tracking-wider text-violet-200/90">
                 Available Customer Funding Balance
               </p>
-              <p className="mt-2 font-mono text-4xl font-extrabold tracking-tight tabular-nums sm:text-5xl">
+              <p className="mt-2 font-mono text-3xl font-extrabold tracking-tight tabular-nums break-words sm:text-5xl">
                 {sym} {balNum.toFixed(2)}
               </p>
-              <div className="mt-4 flex flex-wrap items-center gap-5 text-xs text-violet-200">
+              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-violet-200">
                 <span className="tabular-nums">Total Funded: <strong className="text-white">{sym} {Number(wallet?.totalCredited ?? '0').toFixed(2)}</strong></span>
                 <span className="tabular-nums">Total Spent: <strong className="text-white">{sym} {Number(wallet?.totalSpent ?? '0').toFixed(2)}</strong></span>
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-sm sm:min-w-[260px]">
+            <div className="rounded-2xl border border-white/15 bg-white/10 p-4 sm:p-5 backdrop-blur-sm min-w-0 sm:min-w-[260px]">
               <p className="text-[11px] font-medium uppercase tracking-wide text-violet-200">
                 Show This ID at a Delivery Point
               </p>
@@ -380,7 +392,7 @@ export function CustomerWalletPage() {
         {/* Two Ways to Fund Your Account */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Option 1: Delivery Point Cash Funding */}
-          <section className="lg:col-span-7 rounded-2xl border border-slate-200/90 bg-white p-6 space-y-5">
+          <section className="lg:col-span-7 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 space-y-5 min-w-0">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
                 <Building2 className="h-5 w-5" />
@@ -418,7 +430,7 @@ export function CustomerWalletPage() {
           </section>
 
           {/* Option 2: Fund Online via Paystack */}
-          <section className="lg:col-span-5 rounded-2xl border border-slate-200/90 bg-white p-6 space-y-4 h-fit">
+          <section className="lg:col-span-5 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 space-y-4 h-fit min-w-0">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-900">
                 <CreditCard className="h-5 w-5" />
@@ -494,10 +506,16 @@ export function CustomerWalletPage() {
                 className="w-full rounded-lg bg-violet-950 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-60 transition-colors"
               >
                 {busy
-                  ? 'Opening Paystack...'
+                  ? 'Connecting to Paystack...'
                   : `Fund ${sym} ${Number(amount || 0).toFixed(2)} via ${channelMode === 'mobile_money' ? 'MoMo' : channelMode === 'card' ? 'Card' : 'MoMo / Card'}`}
               </button>
             </form>
+
+            {error && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">
+                {error}
+              </div>
+            )}
 
             {pendingCheckoutUrl && (
               <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-3 space-y-2 text-xs">

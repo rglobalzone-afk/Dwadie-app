@@ -41,8 +41,8 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
 
   return (
     <div className="min-h-screen bg-[#eef3fb] text-slate-900 flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md pt-safe">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-6 px-4 py-3 sm:px-6">
+      <header className="sticky top-0 z-30 w-full overflow-x-clip border-b border-slate-200/80 bg-white/95 backdrop-blur-md pt-safe">
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:flex-nowrap sm:gap-6 sm:px-6">
           <button
             type="button"
             onClick={() => navigate('/?view=market')}
@@ -51,7 +51,16 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
             <DwadieGhanaLogo dark={false} />
           </button>
 
-          <nav className="flex items-center gap-4 text-xs sm:text-sm font-semibold text-slate-600">
+          <button
+            type="button"
+            onClick={() => navigate('/?view=market')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#07193f] px-3 py-2 text-xs font-bold text-white hover:bg-[#102a63] whitespace-nowrap shrink-0 min-h-[36px] sm:order-3 sm:px-3.5 sm:min-h-[38px]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Home
+          </button>
+
+          <nav className="flex w-full items-center justify-around gap-3 border-t border-slate-100 pt-2 text-xs font-semibold text-slate-600 sm:order-2 sm:w-auto sm:justify-center sm:gap-4 sm:border-t-0 sm:pt-0 sm:text-sm">
             <button
               type="button"
               onClick={() => navigate('/privacy')}
@@ -74,20 +83,11 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
               Support
             </button>
           </nav>
-
-          <button
-            type="button"
-            onClick={() => navigate('/?view=market')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#07193f] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#102a63] whitespace-nowrap shrink-0 min-h-[38px]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Home
-          </button>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:px-6 space-y-6">
-        <div className="rounded-2xl bg-[#07193f] px-6 py-7 text-white shadow-sm">
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-6 sm:py-8 space-y-6">
+        <div className="rounded-2xl bg-[#07193f] px-5 py-6 sm:px-6 sm:py-7 text-white shadow-sm">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#f5c418] text-[#07193f]">
               <ActiveIcon className="h-5 w-5" />
@@ -201,6 +201,30 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
 
           {view === 'support' && (
             <>
+              <SectionBlock title="Customer Care & Head Office">
+                <CustomerCareContactCard variant="full" />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-2">
+                  <div className="rounded-xl bg-[#eef3fb] p-4">
+                    <p className="flex items-center gap-2 text-xs font-bold text-[#07193f]">
+                      <MapPin className="h-4 w-4 text-[#066e5e]" />
+                      In-Person Support
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Visit your assigned Dwadie Delivery Point or Collection Centre during posted operating hours with your Market ID.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#eef3fb] p-4">
+                    <p className="flex items-center gap-2 text-xs font-bold text-[#07193f]">
+                      <Mail className="h-4 w-4 text-[#07193f]" />
+                      Account &amp; Privacy Help
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Manage location updates, disputes, or account deletion anytime from your signed-in dashboard settings.
+                    </p>
+                  </div>
+                </div>
+              </SectionBlock>
+
               <SectionBlock title="How Dwadie Works">
                 <ul className="list-disc pl-5 space-y-2">
                   <li><strong>Browse &amp; Join Live Rooms:</strong> Explore verified traders and join live video rooms to inspect fresh stock and ask questions.</li>
@@ -237,30 +261,6 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
                     Open My Orders
                   </button>
                 )}
-              </SectionBlock>
-
-              <SectionBlock title="Customer Care & Head Office">
-                <CustomerCareContactCard variant="full" />
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-2">
-                  <div className="rounded-xl bg-[#eef3fb] p-4">
-                    <p className="flex items-center gap-2 text-xs font-bold text-[#07193f]">
-                      <MapPin className="h-4 w-4 text-[#066e5e]" />
-                      In-Person Support
-                    </p>
-                    <p className="mt-1 text-xs text-slate-600">
-                      Visit your assigned Dwadie Delivery Point or Collection Centre during posted operating hours with your Market ID.
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-[#eef3fb] p-4">
-                    <p className="flex items-center gap-2 text-xs font-bold text-[#07193f]">
-                      <Mail className="h-4 w-4 text-[#07193f]" />
-                      Account &amp; Privacy Help
-                    </p>
-                    <p className="mt-1 text-xs text-slate-600">
-                      Manage location updates, disputes, or account deletion anytime from your signed-in dashboard settings.
-                    </p>
-                  </div>
-                </div>
               </SectionBlock>
 
               <SectionBlock title="Managing or Deleting Your Account">

@@ -258,7 +258,7 @@ export function AdminCustomersPanel({ currencySymbol }: { currencySymbol: string
 
       {/* Search & Filter */}
       <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[240px]">
+        <div className="relative flex-1 min-w-0 w-full sm:min-w-[220px]">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
             type="text"
@@ -319,7 +319,7 @@ export function AdminCustomersPanel({ currencySymbol }: { currencySymbol: string
                   onClick={() => setExpandedId(isOpen ? null : c.id)}
                   className="w-full p-5 text-left hover:bg-slate-800/40 transition-colors flex flex-wrap items-center justify-between gap-4"
                 >
-                  <div className="min-w-[220px]">
+                  <div className="min-w-0 w-full sm:min-w-[220px]">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs text-violet-300">{c.marketId}</span>
                       {c.isActivated ? (

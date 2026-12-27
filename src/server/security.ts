@@ -12,6 +12,7 @@ import {
   idSequences,
   auditEvents,
 } from '../db/schema.ts';
+import { loadTraderByUserIdSafe } from '../db/ensureSchema.ts';
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 function getSessionSecret(): string {
@@ -355,26 +356,7 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
           .limit(1)
       : [undefined];
 
-  const [trader] =
-    user.role === 'TRADER'
-      ? await db
-          .select({
-            id: traderProfiles.id,
-            marketId: traderProfiles.marketId,
-            pickupTag: traderProfiles.pickupTag,
-            marketLocation: traderProfiles.marketLocation,
-            marketCorner: traderProfiles.marketCorner,
-            businessName: traderProfiles.businessName,
-            verificationStatus: traderProfiles.verificationStatus,
-            subscriptionStatus: traderProfiles.subscriptionStatus,
-            trialEndsAt: traderProfiles.trialEndsAt,
-            referralCode: traderProfiles.referralCode,
-            isLive: traderProfiles.isLive,
-          })
-          .from(traderProfiles)
-          .where(eq(traderProfiles.userId, user.id))
-          .limit(1)
-      : [undefined];
+  const trader = user.role === 'TRADER' ? await loadTraderByUserIdSafe(user.id) : null;
 
   return {
     userId: user.id,

@@ -181,20 +181,26 @@ export async function initiatePaymentWithProvider(params: {
       payload.callback_url = params.callbackUrl;
     }
 
-    const response = await fetch('https://api.paystack.co/transaction/initialize', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${secretKey}`,
-        'Content-Type': 'application/json',
+    const response = await fetchWithTimeout(
+      'https://api.paystack.co/transaction/initialize',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
-    });
-    const data = (await response.json()) as {
+      15_000,
+    );
+    const data = (await response.json().catch(() => null)) as {
       status?: boolean;
       message?: string;
       data?: { authorization_url?: string; access_code?: string; reference?: string };
-    };
-    if (!response.ok || !data.status || !data.data?.authorization_url) {
+    } | null;
+    if (!response.ok || !data?.status || !data.data?.authorization_url) {
+      const providerMsg = data?.message?.trim() || `HTTP ${response.status}`;
+      console.error(`Paystack initialize failed (HTTP ${response.status}): ${providerMsg}`);
       return {
         configured: true,
         mode: statusInfo.mode,
@@ -203,7 +209,7 @@ export async function initiatePaymentWithProvider(params: {
         authorizationUrl: null,
         accessCode: null,
         channels,
-        note: data.message || 'Payment provider did not return a checkout URL.',
+        note: data?.message?.trim() || `Payment provider did not return a checkout URL (HTTP ${response.status}).`,
       };
     }
     return {
@@ -217,7 +223,8 @@ export async function initiatePaymentWithProvider(params: {
       note: 'Complete your Mobile Money or Card payment via Paystack checkout.',
     };
   } catch (err) {
-    console.error('Paystack initiation error:', err);
+    const isTimeout = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError');
+    console.error('Paystack initiation error:', isTimeout ? 'Request timed out (15s)' : err instanceof Error ? err.message : String(err));
     return {
       configured: true,
       mode: statusInfo.mode,
@@ -226,7 +233,9 @@ export async function initiatePaymentWithProvider(params: {
       authorizationUrl: null,
       accessCode: null,
       channels,
-      note: 'Unable to reach Paystack right now. Payment remains unpaid.',
+      note: isTimeout
+        ? 'Paystack took too long to respond. Please try again.'
+        : 'Unable to reach Paystack right now. Payment remains unpaid.',
     };
   }
 }
@@ -252,14 +261,15 @@ export async function verifyTransactionWithPaystack(reference: string): Promise<
   }
 
   try {
-    const response = await fetch(
+    const response = await fetchWithTimeout(
       `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
       {
         method: 'GET',
         headers: { Authorization: `Bearer ${secretKey}` },
       },
+      15_000,
     );
-    const data = (await response.json()) as {
+    const data = (await response.json().catch(() => null)) as {
       status?: boolean;
       message?: string;
       data?: {
@@ -273,9 +283,11 @@ export async function verifyTransactionWithPaystack(reference: string): Promise<
         paid_at?: string | null;
         customer?: { email?: string };
       };
-    };
+    } | null;
 
-    if (!response.ok || !data.status || !data.data) {
+    if (!response.ok || !data?.status || !data.data) {
+      const providerMsg = data?.message?.trim() || `HTTP ${response.status}`;
+      console.error(`Paystack verify failed (HTTP ${response.status}): ${providerMsg}`);
       return {
         configured: true,
         reachable: true,
@@ -285,11 +297,11 @@ export async function verifyTransactionWithPaystack(reference: string): Promise<
         amountSubunits: 0,
         currency: 'GHS',
         channel: null,
-        gatewayResponse: data.message || null,
+        gatewayResponse: data?.message?.trim() || null,
         transactionId: null,
         paidAt: null,
         customerEmail: null,
-        note: data.message || 'Could not verify transaction with Paystack.',
+        note: data?.message?.trim() || `Could not verify transaction with Paystack (HTTP ${response.status}).`,
       };
     }
 
@@ -313,7 +325,8 @@ export async function verifyTransactionWithPaystack(reference: string): Promise<
         : tx.gateway_response || `Payment status: ${tx.status || 'pending'}.`,
     };
   } catch (err) {
-    console.error('Paystack verify error:', err);
+    const isTimeout = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError');
+    console.error('Paystack verify error:', isTimeout ? 'Request timed out (15s)' : err instanceof Error ? err.message : String(err));
     return {
       configured: true,
       reachable: false,
@@ -327,7 +340,9 @@ export async function verifyTransactionWithPaystack(reference: string): Promise<
       transactionId: null,
       paidAt: null,
       customerEmail: null,
-      note: 'Unable to reach Paystack verification endpoint right now.',
+      note: isTimeout
+        ? 'Paystack verification timed out. Please try verifying again in a moment.'
+        : 'Unable to reach Paystack verification endpoint right now.',
     };
   }
 }
@@ -360,8 +375,8 @@ export function getLiveVideoProviderStatus() {
     url: cfg.configured ? cfg.url : null,
     missingEnv: cfg.configured ? [] : ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'],
     note: cfg.configured
-      ? 'LiveKit SFU configured for live camera & microphone broadcasts.'
-      : 'Real-time WebSocket signaling, chat, moderation, and purchase requests are active. Set LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET for multi-viewer SFU streaming.',
+      ? 'Dwadie Live video configured for live camera & microphone broadcasts.'
+      : 'Real-time chat, moderation, and purchase requests are active. Live video credentials are not configured yet.',
   };
 }
 
@@ -1440,70 +1455,300 @@ export async function sendWhatsAppOtpViaMessageCentralNow(params: {
   }
 }
 
+// ── Infobip Messaging Center (Primary: WhatsApp + optional SMS fallback) ──────
+function getSafeInfobipBaseUrl(): string | null {
+  const rawInput = (process.env['INFOBIP_BASE_URL'] || '').trim().replace(/\/+$/, '');
+  if (!rawInput) return null;
+  const candidate = /^https?:\/\//i.test(rawInput) ? rawInput : `https://${rawInput}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const isPrivateOrLocal =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '169.254.169.254' ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+    if (isPrivateOrLocal) return null;
+    // Allow official *.api.infobip.com / *.infobip.com hosts
+    if (!host.endsWith('.infobip.com') && host !== 'api.infobip.com') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeInfobipRecipient(e164OrRaw: string, countryCode?: string): string | null {
+  const normalized = normalizeWhatsAppNumber(e164OrRaw, countryCode);
+  if (!normalized) return null;
+  return normalized.slice(1); // Infobip expects digits without leading '+'
+}
+
+export function getInfobipStatus() {
+  const baseUrl = getSafeInfobipBaseUrl();
+  const rawBaseUrl = (process.env['INFOBIP_BASE_URL'] || '').trim();
+  const apiKey = (process.env['INFOBIP_API_KEY'] || '').trim();
+  const whatsappSender = (process.env['INFOBIP_WHATSAPP_SENDER'] || '').trim().replace(/^\+/, '');
+  const smsSender = (process.env['INFOBIP_SMS_SENDER'] || '').trim();
+  const templateName = (process.env['INFOBIP_WHATSAPP_TEMPLATE_NAME'] || '').trim();
+  const templateLanguage = (process.env['INFOBIP_WHATSAPP_TEMPLATE_LANGUAGE'] || 'en').trim() || 'en';
+
+  const whatsappConfigured = Boolean(baseUrl && apiKey && whatsappSender);
+  const smsConfigured = Boolean(baseUrl && apiKey && smsSender);
+  const configured = Boolean(baseUrl && apiKey && (whatsappSender || smsSender));
+
+  const missingEnv: string[] = [];
+  if (!baseUrl) {
+    missingEnv.push(
+      rawBaseUrl ? 'INFOBIP_BASE_URL (must be your HTTPS *.api.infobip.com URL)' : 'INFOBIP_BASE_URL',
+    );
+  }
+  if (!apiKey) missingEnv.push('INFOBIP_API_KEY');
+  if (!whatsappSender && !smsSender) {
+    missingEnv.push('INFOBIP_WHATSAPP_SENDER (or INFOBIP_SMS_SENDER)');
+  }
+
+  let senderRegionHint: string | null = null;
+  if (whatsappSender) {
+    const split = splitE164ForMessageCentral(`+${whatsappSender.replace(/\D/g, '')}`);
+    if (split?.countryCode === '233') senderRegionHint = 'Ghana (+233)';
+    else if (split?.countryCode === '44') senderRegionHint = 'UK (+44)';
+    else if (split?.countryCode === '971') senderRegionHint = 'UAE (+971)';
+    else if (split?.countryCode === '1') senderRegionHint = 'US/Canada (+1)';
+    else if (split) senderRegionHint = `+${split.countryCode}`;
+  }
+
+  return {
+    provider: 'INFOBIP' as const,
+    configured,
+    whatsappConfigured,
+    smsConfigured,
+    baseUrl,
+    whatsappSender,
+    smsSender,
+    templateName,
+    templateLanguage,
+    senderRegionHint,
+    missingEnv,
+  };
+}
+
+export async function sendOtpViaInfobip(params: {
+  whatsappNumber: string;
+  countryCode?: string;
+  otpCode: string;
+  expiresInMinutes?: number;
+}): Promise<{
+  configured: boolean;
+  sent: boolean;
+  channelUsed?: 'WHATSAPP' | 'SMS';
+  messageId?: string;
+  recipientCountryCode?: string;
+  message?: string;
+}> {
+  const status = getInfobipStatus();
+  const apiKey = (process.env['INFOBIP_API_KEY'] || '').trim();
+  if (!status.configured || !status.baseUrl || !apiKey) {
+    return {
+      configured: false,
+      sent: false,
+      message: `Infobip messaging is not configured yet. Add ${status.missingEnv.join(', ')} in Settings → Secrets (from portal.infobip.com).`,
+    };
+  }
+
+  const normalizedE164 = normalizeWhatsAppNumber(params.whatsappNumber, params.countryCode);
+  const recipientDigits = normalizeInfobipRecipient(params.whatsappNumber, params.countryCode);
+  if (!normalizedE164 || !recipientDigits) {
+    return {
+      configured: true,
+      sent: false,
+      message: 'Please enter a valid Ghanaian (+233) or international phone number.',
+    };
+  }
+
+  const split = splitE164ForMessageCentral(normalizedE164, params.countryCode);
+  const expires = params.expiresInMinutes ?? 10;
+  const textBody = `Your Dwadie Ghana verification code is ${params.otpCode}. It expires in ${expires} minutes.`;
+  const authHeader = `App ${apiKey}`;
+
+  let lastErrorMsg = '';
+
+  // 1. Primary: Infobip WhatsApp API
+  if (status.whatsappConfigured && status.whatsappSender) {
+    const waSender = status.whatsappSender.replace(/\D/g, '');
+    try {
+      const useTemplate = Boolean(status.templateName);
+      const endpoint = useTemplate
+        ? `${status.baseUrl}/whatsapp/1/message/template`
+        : `${status.baseUrl}/whatsapp/1/message/text`;
+
+      const payload = useTemplate
+        ? {
+            messages: [
+              {
+                from: waSender,
+                to: recipientDigits,
+                content: {
+                  templateName: status.templateName,
+                  templateData: {
+                    body: {
+                      placeholders: [params.otpCode],
+                    },
+                  },
+                  language: status.templateLanguage,
+                },
+              },
+            ],
+          }
+        : {
+            from: waSender,
+            to: recipientDigits,
+            content: {
+              text: textBody,
+            },
+          };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        messageId?: string;
+        messages?: Array<{ messageId?: string; status?: { groupName?: string; name?: string; description?: string } }>;
+        requestError?: { serviceException?: { text?: string; messageId?: string } };
+      };
+
+      const firstMsg = body.messages?.[0];
+      const msgStatusGroup = firstMsg?.status?.groupName || '';
+      const rejected = !res.ok || msgStatusGroup === 'REJECTED';
+
+      if (!rejected) {
+        return {
+          configured: true,
+          sent: true,
+          channelUsed: 'WHATSAPP',
+          messageId: firstMsg?.messageId || body.messageId,
+          recipientCountryCode: split?.countryCode,
+        };
+      }
+
+      const providerReason =
+        firstMsg?.status?.description ||
+        body.requestError?.serviceException?.text ||
+        `HTTP ${res.status}`;
+      console.error(`Infobip WhatsApp send failed (HTTP ${res.status}): ${providerReason}`);
+      lastErrorMsg =
+        res.status === 401 || res.status === 403
+          ? 'Infobip rejected the API key. Copy an active API key with WhatsApp/SMS permissions from portal.infobip.com and update INFOBIP_API_KEY in Settings → Secrets.'
+          : `Infobip WhatsApp delivery failed: ${providerReason}`;
+    } catch (err) {
+      console.error('Infobip WhatsApp request error:', err instanceof Error ? err.message : String(err));
+      lastErrorMsg = 'Unable to reach Infobip WhatsApp service right now.';
+    }
+  }
+
+  // 2. Fallback / Primary if SMS-only: Infobip SMS API
+  if (status.smsConfigured && status.smsSender) {
+    try {
+      const res = await fetch(`${status.baseUrl}/sms/2/text/advanced`, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          messages: [
+            {
+              from: status.smsSender,
+              destinations: [{ to: recipientDigits }],
+              text: textBody,
+            },
+          ],
+        }),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        messages?: Array<{ messageId?: string; status?: { groupName?: string; name?: string; description?: string } }>;
+        requestError?: { serviceException?: { text?: string } };
+      };
+
+      const firstMsg = body.messages?.[0];
+      const msgStatusGroup = firstMsg?.status?.groupName || '';
+      const rejected = !res.ok || msgStatusGroup === 'REJECTED';
+
+      if (!rejected) {
+        return {
+          configured: true,
+          sent: true,
+          channelUsed: 'SMS',
+          messageId: firstMsg?.messageId,
+          recipientCountryCode: split?.countryCode,
+        };
+      }
+
+      const providerReason =
+        firstMsg?.status?.description ||
+        body.requestError?.serviceException?.text ||
+        `HTTP ${res.status}`;
+      console.error(`Infobip SMS send failed (HTTP ${res.status}): ${providerReason}`);
+      lastErrorMsg =
+        res.status === 401 || res.status === 403
+          ? 'Infobip rejected the API key. Verify INFOBIP_API_KEY in Settings → Secrets.'
+          : `Infobip SMS delivery failed: ${providerReason}`;
+    } catch (err) {
+      console.error('Infobip SMS request error:', err instanceof Error ? err.message : String(err));
+      lastErrorMsg = 'Unable to reach Infobip SMS service right now.';
+    }
+  }
+
+  return {
+    configured: true,
+    sent: false,
+    recipientCountryCode: split?.countryCode,
+    message: lastErrorMsg || 'Could not deliver the verification code via Infobip right now. Please try again shortly.',
+  };
+}
+
 export function getWhatsAppOtpProviderStatus() {
-  const waNow = getMessageCentralWhatsAppNowStatus();
-  const mc = getMessageCentralStatus();
+  const infobip = getInfobipStatus();
   const novu = getNovuStatus();
 
-  if (waNow.configured) {
+  if (infobip.configured) {
     return {
-      provider: 'MESSAGE_CENTRAL_NOW' as const,
+      provider: 'INFOBIP' as const,
       configured: true,
+      infobipConfigured: true,
+      smsFallbackConfigured: infobip.smsConfigured,
+      whatsappConfigured: infobip.whatsappConfigured,
       novuConfigured: novu.configured,
-      messageCentralConfigured: true,
-      senderConfigured: true,
-      senderRegionHint: waNow.senderRegionHint,
-      supportedRecipients: 'Ghana (+233) & international numbers',
-      workflowId: novu.workflowId,
-      missingEnv: [] as string[],
-    };
-  }
-
-  // If the account is clearly pointed at the new WhatsApp Now platform, do NOT fall back to the discontinued VerifyNow-WA endpoint
-  if (isMessageCentralWhatsAppNowConfiguredHint()) {
-    if (novu.configured) {
-      return {
-        provider: 'NOVU' as const,
-        configured: true,
-        novuConfigured: true,
-        messageCentralConfigured: false,
-        senderConfigured: true,
-        senderRegionHint: waNow.senderRegionHint,
-        supportedRecipients: 'Ghana (+233) & international numbers',
-        workflowId: novu.workflowId,
-        missingEnv: [] as string[],
-      };
-    }
-    return {
-      provider: 'MESSAGE_CENTRAL_NOW' as const,
-      configured: false,
-      novuConfigured: false,
       messageCentralConfigured: false,
-      senderConfigured: waNow.hasProjectId,
-      senderRegionHint: waNow.senderRegionHint,
+      senderConfigured: true,
+      senderRegionHint: infobip.senderRegionHint,
       supportedRecipients: 'Ghana (+233) & international numbers',
-      workflowId: novu.workflowId,
-      missingEnv: waNow.missingEnv,
-    };
-  }
-
-  if (mc.configured) {
-    return {
-      provider: 'MESSAGE_CENTRAL' as const,
-      configured: true,
-      novuConfigured: novu.configured,
-      messageCentralConfigured: true,
-      senderConfigured: mc.senderConfigured,
-      senderRegionHint: mc.senderRegionHint,
-      supportedRecipients: 'Ghana (+233) & international numbers',
-      workflowId: novu.workflowId,
+      workflowId: infobip.templateName || 'infobip-otp',
       missingEnv: [] as string[],
     };
   }
+
   if (novu.configured) {
     return {
       provider: 'NOVU' as const,
       configured: true,
+      infobipConfigured: false,
+      smsFallbackConfigured: false,
+      whatsappConfigured: true,
       novuConfigured: true,
       messageCentralConfigured: false,
       senderConfigured: true,
@@ -1513,16 +1758,20 @@ export function getWhatsAppOtpProviderStatus() {
       missingEnv: [] as string[],
     };
   }
+
   return {
-    provider: 'NONE' as const,
+    provider: 'INFOBIP' as const,
     configured: false,
+    infobipConfigured: false,
+    smsFallbackConfigured: false,
+    whatsappConfigured: false,
     novuConfigured: false,
     messageCentralConfigured: false,
-    senderConfigured: Boolean(process.env['MESSAGE_CENTRAL_SENDER_NUMBER']?.trim() || process.env['MESSAGE_CENTRAL_SENDER_ID']?.trim()),
-    senderRegionHint: mc.senderRegionHint,
+    senderConfigured: Boolean(infobip.whatsappSender || infobip.smsSender),
+    senderRegionHint: infobip.senderRegionHint,
     supportedRecipients: 'Ghana (+233) & international numbers',
-    workflowId: novu.workflowId,
-    missingEnv: waNow.missingEnv,
+    workflowId: infobip.templateName || 'infobip-otp',
+    missingEnv: infobip.missingEnv,
   };
 }
 

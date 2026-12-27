@@ -288,7 +288,7 @@ export const TraderVoiceControlPanel: React.FC<TraderVoiceControlPanelProps> = (
         </div>
       ) : (
         <div className="rounded-xl border border-dashed border-[#1e6a42] bg-[#042415] px-3 py-2.5 text-center text-[11px] text-emerald-200/80">
-          No active guest speakers. LiveKit stays idle to keep streaming costs minimal.
+          No active guest speakers. Live voice stays idle to keep streaming costs minimal.
         </div>
       )}
 

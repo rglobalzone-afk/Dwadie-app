@@ -895,13 +895,13 @@ export function OpsDashboardPage() {
                             {s.subOrderRef} · {s.traderBusinessName} ({s.traderMarketId}) → {s.customerMarketId}
                           </p>
                           {(s.traderPickupTag || s.traderMarketLocation || s.traderMarketCorner) && (
-                            <p className="mt-1 inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-[#eef3fb] px-2.5 py-1 text-[11px] font-semibold text-[#07193f]">
-                              <span>Khaya Pickup:</span>
-                              <span className="font-mono font-extrabold text-[#066e5e]">
+                            <p className="mt-1 inline-flex flex-wrap items-center gap-1.5 rounded-lg border-2 border-[#8a2be1] bg-[#f5c418] px-2.5 py-1 text-[11px] font-bold text-[#8a2be1]">
+                              <span className="font-extrabold">Khaya Pickup:</span>
+                              <span className="font-mono font-black text-[#8a2be1]">
                                 {s.traderPickupTag || '—'}
                               </span>
                               {(s.traderMarketCorner || s.traderMarketLocation) && (
-                                <span className="text-slate-600 font-normal">
+                                <span className="font-bold text-[#8a2be1]">
                                   · {[s.traderMarketCorner, s.traderMarketLocation].filter(Boolean).join(', ')}
                                 </span>
                               )}
@@ -1181,7 +1181,7 @@ export function OpsDashboardPage() {
               </div>
 
               <form onSubmit={handleLookupTrader} className="flex flex-wrap gap-2">
-                <div className="relative flex-1 min-w-[240px]">
+                <div className="relative flex-1 min-w-0 w-full sm:min-w-[220px]">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
                     value={traderQuery}
@@ -1573,7 +1573,7 @@ export function OpsDashboardPage() {
               </div>
 
               <form onSubmit={handleLookupCustomer} className="flex flex-wrap gap-2">
-                <div className="relative flex-1 min-w-[240px]">
+                <div className="relative flex-1 min-w-0 w-full sm:min-w-[220px]">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
                     value={lookupQuery}
@@ -1931,8 +1931,10 @@ export function OpsDashboardPage() {
                             <td className="py-2.5 pr-2">
                               <span className="inline-block h-4 w-4 rounded border-2 border-slate-500" />
                             </td>
-                            <td className="py-2.5 pr-3 font-mono font-extrabold text-[#066e5e] whitespace-nowrap">
-                              {row.traderPickupTag || row.traderMarketId}
+                            <td className="py-2.5 pr-3 whitespace-nowrap">
+                              <span className="inline-block rounded-md border-2 border-[#8a2be1] bg-[#f5c418] px-2 py-0.5 font-mono font-black text-[#8a2be1] [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
+                                {row.traderPickupTag || row.traderMarketId}
+                              </span>
                             </td>
                             <td className="py-2.5 pr-3 text-slate-800">
                               <p className="font-semibold">{row.traderMarketLocation || '—'}</p>

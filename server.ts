@@ -8,6 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { detectRestrictedContactInfo } from './src/lib/contactGuard.ts';
+import { resolveCategoryImageUrl } from './src/lib/categoryImages.ts';
 
 import { db } from './src/db/index.ts';
 import {
@@ -97,6 +98,7 @@ import {
   calculateProratedSubscription,
   normalizeWhatsAppNumber,
   getWhatsAppOtpProviderStatus,
+  sendOtpViaInfobip,
   sendWhatsAppOtpViaMessageCentral,
   sendWhatsAppOtpViaMessageCentralNow,
   verifyWhatsAppOtpViaMessageCentral,
@@ -105,7 +107,25 @@ import {
 } from './src/server/providers.ts';
 import { attachLiveWebSocketServer, broadcastToRoom, sendToUserInRoom } from './src/server/ws.ts';
 import { seedStarterMarketplaceData } from './src/server/seed.ts';
-import { ensureRuntimeSchema } from './src/db/ensureSchema.ts';
+import {
+  ensureRuntimeSchema,
+  loadPlatformSettingsSafe,
+  loadApprovedTradersSafe,
+  loadTraderByIdSafe,
+  loadTraderByUserIdSafe,
+  loadAllTradersSafe,
+  loadUsersForAdminSafe,
+  loadParentOrdersSafe,
+  insertTraderProfileSafe,
+  loadActiveLiveSessionsSafe,
+  loadLiveSessionsByTraderSafe,
+  loadAllLiveSessionsByTraderSafe,
+  loadLiveSessionByIdSafe,
+  insertLiveSessionSafe,
+  updateLiveSessionSafe,
+  hasLiveSessionColumnSafe,
+  isMissingTableOrColumnError,
+} from './src/db/ensureSchema.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
   computeTraderSubscriptionState,
@@ -327,28 +347,13 @@ async function ensureDbReady(): Promise<void> {
   throw lastErr;
 }
 
-// Helper: load settings
+// Helper: load settings (resilient against pending platform_settings column migrations)
 async function getSettings() {
-  const [row] = await db.select().from(platformSettings).where(eq(platformSettings.id, 1)).limit(1);
-  if (row) return row;
-  const [inserted] = await db
-    .insert(platformSettings)
-    .values({
-      id: 1,
-      brandName: 'Dwadie',
-      traderOrderFee: '3.00',
-      khayaAssistanceFee: '3.00',
-      productsHandlingFee: '2.00',
-      traderSubscriptionFee: '50.00',
-      traderDailyRate: '5.00',
-      dailyStreamingHours: 4,
-      traderTrialDays: 7,
-      billingDayOfMonth: 29,
-      gracePeriodDays: 1,
-    })
-    .onConflictDoNothing()
-    .returning();
-  return inserted || (await db.select().from(platformSettings).where(eq(platformSettings.id, 1)).limit(1))[0];
+  const row = await loadPlatformSettingsSafe({ createIfMissing: true });
+  if (!row) {
+    throw new Error('Platform settings could not be loaded.');
+  }
+  return row;
 }
 
 const WALLET_LEDGER_CATEGORIES = [
@@ -859,6 +864,7 @@ async function getCustomerCareContact(): Promise<CustomerCareContactPayload> {
 // ── Public Platform Settings & Dynamic Locations ─────────────────────────────
 app.get('/api/settings/public', async (_req, res) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
     const [settings, customerCare] = await Promise.all([
       getSettings(),
       getCustomerCareContact(),
@@ -882,6 +888,7 @@ app.get('/api/settings/public', async (_req, res) => {
 
 app.get('/api/support/contact', async (_req, res) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
     const customerCare = await getCustomerCareContact();
     res.json({ customerCare });
   } catch (err) {
@@ -1257,17 +1264,13 @@ async function fetchMarketplaceSnapshotFromDb(): Promise<MarketplaceSnapshot> {
   const [settings, allCategories, approvedTraders, allProducts, activeLives] = await Promise.all([
     getSettings(),
     db.select().from(categories).where(eq(categories.active, true)).orderBy(asc(categories.sortOrder), asc(categories.name)),
-    db
-      .select()
-      .from(traderProfiles)
-      .where(eq(traderProfiles.verificationStatus, 'APPROVED'))
-      .orderBy(desc(traderProfiles.completedSalesCount), desc(traderProfiles.createdAt)),
+    loadApprovedTradersSafe(),
     db
       .select()
       .from(products)
       .where(eq(products.moderationStatus, 'APPROVED'))
       .orderBy(desc(products.isFeatured), desc(products.createdAt)),
-    db.select().from(liveSessions).where(eq(liveSessions.status, 'LIVE')).orderBy(desc(liveSessions.viewerCount)),
+    loadActiveLiveSessionsSafe(),
   ]);
 
   const [allRegions, allCities, allAreas, recentSubs, livePartRows, activeSponsorAds] = await Promise.all([
@@ -1427,6 +1430,7 @@ app.get('/api/categories', async (req, res) => {
     res.json({
       categories: catRows.map((c) => ({
         ...c,
+        imageUrl: resolveCategoryImageUrl(c.slug, c.imageUrl),
         productCount: productCountByCat.get(c.id) ?? 0,
         traderCount: traderCountByCat.get(c.id)?.size ?? 0,
         liveTraderCount: liveTraderCountByCat.get(c.id)?.size ?? 0,
@@ -1752,12 +1756,24 @@ async function findUserByPhoneOrWhatsApp(rawPhone: string) {
   }
   const list = [...candidates].filter(Boolean);
   if (list.length === 0) return undefined;
-  const [found] = await db
-    .select()
-    .from(users)
-    .where(or(inArray(users.whatsappNumber, list), inArray(users.phone, list)))
-    .limit(1);
-  return found;
+  try {
+    const [found] = await db
+      .select()
+      .from(users)
+      .where(or(inArray(users.whatsappNumber, list), inArray(users.phone, list)))
+      .limit(1);
+    return found;
+  } catch (err) {
+    const code = extractSafeDbErrorCode(err);
+    if (code !== '42703') throw err;
+    void ensureRuntimeSchema({ force: true });
+    const [found] = await db
+      .select()
+      .from(users)
+      .where(inArray(users.phone, list))
+      .limit(1);
+    return found;
+  }
 }
 
 function buildSyntheticWhatsAppEmail(normalizedPhone: string): string {
@@ -1875,7 +1891,7 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
       .where(
         and(
           eq(verificationCodes.userId, user.id),
-          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_INFOBIP', 'WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
         ),
       )
       .orderBy(desc(verificationCodes.createdAt))
@@ -1902,58 +1918,39 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
       .where(
         and(
           eq(verificationCodes.userId, user.id),
-          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+          inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_INFOBIP', 'WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
           isNull(verificationCodes.usedAt),
         ),
       );
 
-    if (providerStatus.provider === 'MESSAGE_CENTRAL_NOW') {
+    if (providerStatus.provider === 'INFOBIP') {
       const otpCode = crypto.randomInt(100000, 1000000).toString();
       const codeHash = await hashPassword(otpCode);
       const [created] = await db
         .insert(verificationCodes)
         .values({
           userId: user.id,
-          channel: 'WHATSAPP_LOGIN_WA_NOW',
+          channel: 'WHATSAPP_LOGIN_INFOBIP',
           targetPhone: normalized,
           targetEmail: user.email,
           codeHash,
           expiresAt,
         })
         .returning({ id: verificationCodes.id });
-      const delivery = await sendWhatsAppOtpViaMessageCentralNow({
+      const delivery = await sendOtpViaInfobip({
         whatsappNumber: normalized,
         countryCode: parsed.data.countryCode,
         otpCode,
+        expiresInMinutes,
       });
       if (!delivery.sent) {
         await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
         res.status(delivery.configured ? 502 : 503).json({
-          error: delivery.message || 'Could not deliver the WhatsApp login code. You can also sign in with your WhatsApp number and password.',
+          error: delivery.message || 'Could not deliver the verification code via Infobip. You can also sign in with your WhatsApp number and password.',
         });
         return;
       }
-    } else if (providerStatus.provider === 'MESSAGE_CENTRAL') {
-      const delivery = await sendWhatsAppOtpViaMessageCentral({
-        whatsappNumber: normalized,
-        countryCode: parsed.data.countryCode,
-        otpLength: 6,
-      });
-      if (!delivery.sent || !delivery.verificationId) {
-        res.status(delivery.configured ? 502 : 503).json({
-          error: delivery.message || 'Could not deliver the WhatsApp login code. You can also sign in with your WhatsApp number and password.',
-        });
-        return;
-      }
-      await db.insert(verificationCodes).values({
-        userId: user.id,
-        channel: 'WHATSAPP_LOGIN_MC',
-        targetPhone: normalized,
-        targetEmail: user.email,
-        codeHash: `mc:${delivery.verificationId}`,
-        expiresAt,
-      });
-    } else {
+    } else if (providerStatus.provider === 'NOVU') {
       const otpCode = crypto.randomInt(100000, 1000000).toString();
       const codeHash = await hashPassword(otpCode);
       const [created] = await db
@@ -2027,7 +2024,7 @@ app.post('/api/auth/whatsapp/login-verify', async (req, res) => {
         .where(
           and(
             eq(verificationCodes.userId, user.id),
-            inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
+            inArray(verificationCodes.channel, ['WHATSAPP_LOGIN_INFOBIP', 'WHATSAPP_LOGIN_WA_NOW', 'WHATSAPP_LOGIN_MC', 'WHATSAPP_LOGIN_NOVU']),
             isNull(verificationCodes.usedAt),
             gt(verificationCodes.expiresAt, new Date()),
           ),
@@ -2142,7 +2139,7 @@ async function findMarketplaceUserByIdentifier(identifier: string) {
   return user;
 }
 
-const PASSWORD_RESET_CHANNELS = ['PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU', 'ADMIN_PASSWORD_RESET'] as const;
+const PASSWORD_RESET_CHANNELS = ['PASSWORD_RESET_INFOBIP', 'PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU', 'ADMIN_PASSWORD_RESET'] as const;
 
 app.post('/api/auth/forgot-password/send', async (req, res) => {
   try {
@@ -2183,7 +2180,7 @@ app.post('/api/auth/forgot-password/send', async (req, res) => {
       .where(
         and(
           eq(verificationCodes.userId, user.id),
-          inArray(verificationCodes.channel, ['PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU']),
+          inArray(verificationCodes.channel, ['PASSWORD_RESET_INFOBIP', 'PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU']),
         ),
       )
       .orderBy(desc(verificationCodes.createdAt))
@@ -2201,45 +2198,35 @@ app.post('/api/auth/forgot-password/send', async (req, res) => {
       .where(
         and(
           eq(verificationCodes.userId, user.id),
-          inArray(verificationCodes.channel, ['PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU']),
+          inArray(verificationCodes.channel, ['PASSWORD_RESET_INFOBIP', 'PASSWORD_RESET_WA_NOW', 'PASSWORD_RESET_MC', 'PASSWORD_RESET_NOVU']),
           isNull(verificationCodes.usedAt),
         ),
       );
 
-    if (providerStatus.provider === 'MESSAGE_CENTRAL_NOW') {
+    if (providerStatus.provider === 'INFOBIP') {
       const otpCode = crypto.randomInt(100000, 1000000).toString();
       const codeHash = await hashPassword(otpCode);
       const [created] = await db
         .insert(verificationCodes)
         .values({
           userId: user.id,
-          channel: 'PASSWORD_RESET_WA_NOW',
+          channel: 'PASSWORD_RESET_INFOBIP',
           targetPhone: normalizedPhone,
           targetEmail: user.email,
           codeHash,
           expiresAt,
         })
         .returning({ id: verificationCodes.id });
-      const delivery = await sendWhatsAppOtpViaMessageCentralNow({ whatsappNumber: normalizedPhone, otpCode });
+      const delivery = await sendOtpViaInfobip({
+        whatsappNumber: normalizedPhone,
+        otpCode,
+        expiresInMinutes: 10,
+      });
       if (!delivery.sent) {
         await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
-        res.status(502).json({ error: 'Could not deliver the WhatsApp reset code right now. You can request Head Admin Reset Help instead.' });
+        res.status(502).json({ error: 'Could not deliver the reset code via Infobip right now. You can request Head Admin Reset Help instead.' });
         return;
       }
-    } else if (providerStatus.provider === 'MESSAGE_CENTRAL') {
-      const delivery = await sendWhatsAppOtpViaMessageCentral({ whatsappNumber: normalizedPhone, otpLength: 6 });
-      if (!delivery.sent || !delivery.verificationId) {
-        res.status(502).json({ error: 'Could not deliver the WhatsApp reset code right now. You can request Head Admin Reset Help instead.' });
-        return;
-      }
-      await db.insert(verificationCodes).values({
-        userId: user.id,
-        channel: 'PASSWORD_RESET_MC',
-        targetPhone: normalizedPhone,
-        targetEmail: user.email,
-        codeHash: `mc:${delivery.verificationId}`,
-        expiresAt,
-      });
     } else {
       const otpCode = crypto.randomInt(100000, 1000000).toString();
       const codeHash = await hashPassword(otpCode);
@@ -3076,7 +3063,7 @@ app.post('/api/auth/register/trader', async (req, res) => {
         })
         .returning();
 
-      await tx.insert(traderProfiles).values({
+      await insertTraderProfileSafe(tx, {
         userId: u.id,
         marketId,
         marketLocation,
@@ -3311,6 +3298,8 @@ app.get('/api/auth/whatsapp/status', requireAuth, async (req: AuthRequest, res) 
       whatsappVerifiedAt: u?.whatsappVerifiedAt ?? null,
       provider: providerStatus.provider,
       configured: providerStatus.configured,
+      infobipConfigured: providerStatus.infobipConfigured,
+      smsFallbackConfigured: providerStatus.smsFallbackConfigured,
       messageCentralConfigured: providerStatus.messageCentralConfigured,
       novuConfigured: providerStatus.novuConfigured,
       senderConfigured: providerStatus.senderConfigured,
@@ -3348,11 +3337,10 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
     const providerStatus = getWhatsAppOtpProviderStatus();
     if (!providerStatus.configured) {
       res.status(503).json({
-        error: providerStatus.provider === 'MESSAGE_CENTRAL_NOW'
-          ? `Message Central WhatsApp Now needs these settings in Settings → Secrets before codes can be delivered: ${providerStatus.missingEnv.join(', ')}.`
-          : `Message Central WhatsApp OTP is not configured yet. Add ${providerStatus.missingEnv.join(', ')} in Settings → Secrets to deliver verification codes to Ghanaian (+233) and international numbers.`,
+        error: `Infobip Messaging Center is not configured yet. Add ${providerStatus.missingEnv.join(', ')} in Settings → Secrets (from portal.infobip.com) to deliver verification codes to Ghanaian (+233) and international numbers.`,
         configured: false,
-        provider: providerStatus.provider,
+        provider: 'INFOBIP',
+        infobipConfigured: false,
         novuConfigured: false,
         messageCentralConfigured: false,
         missingEnv: providerStatus.missingEnv,
@@ -3360,14 +3348,14 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
       return;
     }
 
-    // 60-second cooldown between OTP requests per user across WhatsApp channels
+    // 60-second cooldown between OTP requests per user across WhatsApp/SMS channels
     const [latest] = await db
       .select({ createdAt: verificationCodes.createdAt })
       .from(verificationCodes)
       .where(
         and(
           eq(verificationCodes.userId, actor.userId),
-          inArray(verificationCodes.channel, ['WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
+          inArray(verificationCodes.channel, ['WHATSAPP_INFOBIP', 'WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
         ),
       )
       .orderBy(desc(verificationCodes.createdAt))
@@ -3395,12 +3383,12 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
       .where(
         and(
           eq(verificationCodes.userId, actor.userId),
-          inArray(verificationCodes.channel, ['WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
+          inArray(verificationCodes.channel, ['WHATSAPP_INFOBIP', 'WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
           isNull(verificationCodes.usedAt),
         ),
       );
 
-    if (providerStatus.provider === 'MESSAGE_CENTRAL_NOW') {
+    if (providerStatus.provider === 'INFOBIP') {
       const otpCode = crypto.randomInt(100000, 1000000).toString();
       const codeHash = await hashPassword(otpCode);
 
@@ -3408,7 +3396,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
         .insert(verificationCodes)
         .values({
           userId: actor.userId,
-          channel: 'WHATSAPP_WA_NOW',
+          channel: 'WHATSAPP_INFOBIP',
           targetPhone: normalized,
           targetEmail: actor.email,
           codeHash,
@@ -3416,10 +3404,11 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
         })
         .returning({ id: verificationCodes.id });
 
-      const delivery = await sendWhatsAppOtpViaMessageCentralNow({
+      const delivery = await sendOtpViaInfobip({
         whatsappNumber: normalized,
         countryCode: parsed.data.countryCode,
         otpCode,
+        expiresInMinutes,
       });
 
       if (!delivery.sent) {
@@ -3428,24 +3417,27 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
           .set({ usedAt: new Date() })
           .where(eq(verificationCodes.id, created.id));
         res.status(delivery.configured ? 502 : 503).json({
-          error: delivery.message || 'Could not send the WhatsApp verification code via Message Central WhatsApp Now.',
+          error: delivery.message || 'Could not send the verification code via Infobip.',
           configured: delivery.configured,
-          provider: 'MESSAGE_CENTRAL_NOW',
-          messageCentralConfigured: delivery.configured,
+          provider: 'INFOBIP',
+          infobipConfigured: delivery.configured,
         });
         return;
       }
+
+      const deliveredViaLabel = delivery.channelUsed === 'SMS' ? 'SMS' : 'WhatsApp';
 
       await logAuditEvent({
         actorUserId: actor.userId,
         actorEmail: actor.email,
         actorRole: actor.role,
-        action: 'WHATSAPP_OTP_SENT_MESSAGE_CENTRAL_NOW',
+        action: 'WHATSAPP_OTP_SENT_INFOBIP',
         entityType: 'USER',
         entityId: actor.userId,
         newValue: {
           whatsappNumber: normalized,
-          provider: 'MESSAGE_CENTRAL_NOW',
+          provider: 'INFOBIP',
+          channelUsed: delivery.channelUsed ?? 'WHATSAPP',
           recipientCountryCode: delivery.recipientCountryCode,
           messageId: delivery.messageId ?? null,
         },
@@ -3453,62 +3445,12 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
 
       res.json({
         ok: true,
-        provider: 'MESSAGE_CENTRAL_NOW',
+        provider: 'INFOBIP',
+        channelUsed: delivery.channelUsed ?? 'WHATSAPP',
         whatsappNumber: normalized,
         expiresInMinutes,
         retryAfterSeconds: 60,
-        message: `A 6-digit verification code has been sent via WhatsApp to ${normalized}.`,
-      });
-      return;
-    }
-
-    if (providerStatus.provider === 'MESSAGE_CENTRAL') {
-      const delivery = await sendWhatsAppOtpViaMessageCentral({
-        whatsappNumber: normalized,
-        countryCode: parsed.data.countryCode,
-        otpLength: 6,
-      });
-
-      if (!delivery.sent || !delivery.verificationId) {
-        res.status(delivery.configured ? 502 : 503).json({
-          error: delivery.message || 'Could not send the WhatsApp verification code via Message Central.',
-          configured: delivery.configured,
-          provider: 'MESSAGE_CENTRAL',
-          messageCentralConfigured: delivery.configured,
-        });
-        return;
-      }
-
-      await db.insert(verificationCodes).values({
-        userId: actor.userId,
-        channel: 'WHATSAPP_MESSAGE_CENTRAL',
-        targetPhone: normalized,
-        targetEmail: actor.email,
-        codeHash: `mc:${delivery.verificationId}`,
-        expiresAt,
-      });
-
-      await logAuditEvent({
-        actorUserId: actor.userId,
-        actorEmail: actor.email,
-        actorRole: actor.role,
-        action: 'WHATSAPP_OTP_SENT_MESSAGE_CENTRAL',
-        entityType: 'USER',
-        entityId: actor.userId,
-        newValue: {
-          whatsappNumber: normalized,
-          provider: 'MESSAGE_CENTRAL',
-          recipientCountryCode: delivery.recipientCountryCode,
-        },
-      });
-
-      res.json({
-        ok: true,
-        provider: 'MESSAGE_CENTRAL',
-        whatsappNumber: normalized,
-        expiresInMinutes,
-        retryAfterSeconds: 60,
-        message: `A 6-digit verification code has been sent via WhatsApp to ${normalized}.`,
+        message: `A 6-digit verification code has been sent via ${deliveredViaLabel} to ${normalized}.`,
       });
       return;
     }
@@ -3594,7 +3536,7 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
         .where(
           and(
             eq(verificationCodes.userId, actor.userId),
-            inArray(verificationCodes.channel, ['WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
+            inArray(verificationCodes.channel, ['WHATSAPP_INFOBIP', 'WHATSAPP_WA_NOW', 'WHATSAPP_MESSAGE_CENTRAL', 'WHATSAPP_NOVU']),
             isNull(verificationCodes.usedAt),
             gt(verificationCodes.expiresAt, new Date()),
           ),
@@ -3693,7 +3635,12 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
         ok: true as const,
         whatsappNumber: record.targetPhone,
         verifiedAt: now.toISOString(),
-        provider: isMessageCentral ? 'MESSAGE_CENTRAL' : 'NOVU',
+        provider:
+          record.channel === 'WHATSAPP_INFOBIP'
+            ? 'INFOBIP'
+            : isMessageCentral
+              ? 'MESSAGE_CENTRAL'
+              : 'NOVU',
       };
     });
 
@@ -3838,6 +3785,7 @@ app.get('/api/marketplace/home', async (req, res) => {
 
     const categoriesWithCounts = allCategories.map((c) => ({
       ...c,
+      imageUrl: resolveCategoryImageUrl(c.slug, c.imageUrl),
       productCount: productCountByCat.get(c.id) ?? 0,
       traderCount: traderSetByCat.get(c.id)?.size ?? 0,
       liveTraderCount: liveTraderSetByCat.get(c.id)?.size ?? 0,
@@ -3989,13 +3937,12 @@ app.get('/api/products/:id', async (req, res) => {
       res.status(404).json({ error: 'Product not found.' });
       return;
     }
-    const [traderRows, catRows, liveRows, relatedRows] = await Promise.all([
-      db.select().from(traderProfiles).where(eq(traderProfiles.id, product.traderId)).limit(1),
+    const [trader, catRows, liveRows, relatedRows] = await Promise.all([
+      loadTraderByIdSafe(product.traderId),
       product.categoryId ? db.select().from(categories).where(eq(categories.id, product.categoryId)).limit(1) : Promise.resolve([]),
-      db.select().from(liveSessions).where(and(eq(liveSessions.traderId, product.traderId), eq(liveSessions.status, 'LIVE'))).limit(1),
+      loadLiveSessionsByTraderSafe(product.traderId, 1),
       db.select().from(products).where(and(eq(products.traderId, product.traderId), eq(products.available, true), eq(products.moderationStatus, 'APPROVED'))).limit(8),
     ]);
-    const trader = traderRows[0] ?? null;
     const [regionRows, cityRows, areaRows] = trader
       ? await Promise.all([
           trader.regionId ? db.select().from(regions).where(eq(regions.id, trader.regionId)).limit(1) : Promise.resolve([]),
@@ -4078,11 +4025,7 @@ app.get('/api/traders/:id', async (req, res) => {
       res.status(404).json({ error: 'Trader not found.' });
       return;
     }
-    const [trader] = await db
-      .select()
-      .from(traderProfiles)
-      .where(eq(traderProfiles.id, req.params.id))
-      .limit(1);
+    const trader = await loadTraderByIdSafe(req.params.id);
     if (!trader) {
       res.status(404).json({ error: 'Trader not found.' });
       return;
@@ -4090,7 +4033,7 @@ app.get('/api/traders/:id', async (req, res) => {
     const [traderProducts, traderReviews, activeSessions, areaRow, recentSubs] = await Promise.all([
       db.select().from(products).where(and(eq(products.traderId, trader.id), eq(products.available, true))),
       db.select().from(reviews).where(eq(reviews.traderId, trader.id)).orderBy(desc(reviews.createdAt)),
-      db.select().from(liveSessions).where(and(eq(liveSessions.traderId, trader.id), eq(liveSessions.status, 'LIVE'))),
+      loadLiveSessionsByTraderSafe(trader.id),
       trader.areaId ? db.select().from(areas).where(eq(areas.id, trader.areaId)).limit(1) : Promise.resolve([]),
       db.select().from(traderSubOrders).where(eq(traderSubOrders.traderId, trader.id)).orderBy(desc(traderSubOrders.createdAt)).limit(12),
     ]);
@@ -5250,54 +5193,49 @@ app.get('/api/live/sessions/:id', async (req, res) => {
   try {
     const actor = await resolveActorFromRequest(req);
     const settings = await getSettings();
-    const [session] = await db
-      .select()
-      .from(liveSessions)
-      .where(eq(liveSessions.id, req.params.id))
-      .limit(1);
+    const session = await loadLiveSessionByIdSafe(req.params.id);
     if (!session) {
       res.status(404).json({ error: 'Live session not found.' });
       return;
     }
-    const [trader] = await db
-      .select({
-        id: traderProfiles.id,
-        userId: traderProfiles.userId,
-        marketId: traderProfiles.marketId,
-        businessName: traderProfiles.businessName,
-        description: traderProfiles.description,
-        logoUrl: traderProfiles.logoUrl,
-        bannerUrl: traderProfiles.bannerUrl,
-        categoryId: traderProfiles.categoryId,
-        countryId: traderProfiles.countryId,
-        regionId: traderProfiles.regionId,
-        cityId: traderProfiles.cityId,
-        areaId: traderProfiles.areaId,
-        marketLocation: traderProfiles.marketLocation,
-        marketCorner: traderProfiles.marketCorner,
-        pickupTag: traderProfiles.pickupTag,
-        businessAddress: traderProfiles.businessAddress,
-        operatingHours: traderProfiles.operatingHours,
-        verificationStatus: traderProfiles.verificationStatus,
-        subscriptionStatus: traderProfiles.subscriptionStatus,
-        trialEndsAt: traderProfiles.trialEndsAt,
-        subscriptionRenewsAt: traderProfiles.subscriptionRenewsAt,
-        ratingAvg: traderProfiles.ratingAvg,
-        completedSalesCount: traderProfiles.completedSalesCount,
-        isOnline: traderProfiles.isOnline,
-        isLive: traderProfiles.isLive,
-        premiumLiveEnabled: traderProfiles.premiumLiveEnabled,
-        premiumLiveSuspended: traderProfiles.premiumLiveSuspended,
-        premiumLiveExpiresAt: traderProfiles.premiumLiveExpiresAt,
-        premiumVoiceCapacityOverride: traderProfiles.premiumVoiceCapacityOverride,
-        customStreamingHoursOverride: traderProfiles.customStreamingHoursOverride,
-        referralCode: traderProfiles.referralCode,
-        createdAt: traderProfiles.createdAt,
-        updatedAt: traderProfiles.updatedAt,
-      })
-      .from(traderProfiles)
-      .where(eq(traderProfiles.id, session.traderId))
-      .limit(1);
+    const fullTrader = await loadTraderByIdSafe(session.traderId);
+    const trader = fullTrader
+      ? {
+          id: fullTrader.id,
+          userId: fullTrader.userId,
+          marketId: fullTrader.marketId,
+          businessName: fullTrader.businessName,
+          description: fullTrader.description,
+          logoUrl: fullTrader.logoUrl,
+          bannerUrl: fullTrader.bannerUrl,
+          categoryId: fullTrader.categoryId,
+          countryId: fullTrader.countryId,
+          regionId: fullTrader.regionId,
+          cityId: fullTrader.cityId,
+          areaId: fullTrader.areaId,
+          marketLocation: fullTrader.marketLocation,
+          marketCorner: fullTrader.marketCorner,
+          pickupTag: fullTrader.pickupTag,
+          businessAddress: fullTrader.businessAddress,
+          operatingHours: fullTrader.operatingHours,
+          verificationStatus: fullTrader.verificationStatus,
+          subscriptionStatus: fullTrader.subscriptionStatus,
+          trialEndsAt: fullTrader.trialEndsAt,
+          subscriptionRenewsAt: fullTrader.subscriptionRenewsAt,
+          ratingAvg: fullTrader.ratingAvg,
+          completedSalesCount: fullTrader.completedSalesCount,
+          isOnline: fullTrader.isOnline,
+          isLive: fullTrader.isLive,
+          premiumLiveEnabled: fullTrader.premiumLiveEnabled,
+          premiumLiveSuspended: fullTrader.premiumLiveSuspended,
+          premiumLiveExpiresAt: fullTrader.premiumLiveExpiresAt,
+          premiumVoiceCapacityOverride: fullTrader.premiumVoiceCapacityOverride,
+          customStreamingHoursOverride: fullTrader.customStreamingHoursOverride,
+          referralCode: fullTrader.referralCode,
+          createdAt: fullTrader.createdAt,
+          updatedAt: fullTrader.updatedAt,
+        }
+      : undefined;
 
     const isPrivileged =
       actor?.role === 'TRADER' ||
@@ -5368,7 +5306,11 @@ app.get('/api/live/sessions/:id', async (req, res) => {
         })
         .from(voiceRequests)
         .where(and(eq(voiceRequests.sessionId, session.id), eq(voiceRequests.status, 'WAITING')))
-        .orderBy(asc(voiceRequests.queuePosition), asc(voiceRequests.createdAt)),
+        .orderBy(asc(voiceRequests.queuePosition), asc(voiceRequests.createdAt))
+        .catch((err) => {
+          if (isMissingTableOrColumnError(err)) return [];
+          throw err;
+        }),
       db
         .select()
         .from(voiceSessions)
@@ -5378,7 +5320,11 @@ app.get('/api/live/sessions/:id', async (req, res) => {
             inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
           ),
         )
-        .orderBy(asc(voiceSessions.startedAt)),
+        .orderBy(asc(voiceSessions.startedAt))
+        .catch((err) => {
+          if (isMissingTableOrColumnError(err)) return [];
+          throw err;
+        }),
     ]);
 
     const subIds = recentSubs.map((s) => s.id);
@@ -5439,6 +5385,10 @@ app.get('/api/live/sessions/:id', async (req, res) => {
             .from(voiceUsageRecords)
             .where(and(eq(voiceUsageRecords.traderId, trader.id), eq(voiceUsageRecords.monthKey, monthKey)))
             .limit(1)
+            .catch((err) => {
+              if (isMissingTableOrColumnError(err)) return [];
+              throw err;
+            })
         )[0] ?? null
       : null;
 
@@ -5482,7 +5432,7 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
       return;
     }
     const settings = await getSettings();
-    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
+    const freshTrader = await loadTraderByIdSafe(trader.id);
     const dailyHours = getEffectiveTraderStreamingHours(freshTrader, settings);
     const streamingUsage = await getTraderStreamingUsageToday(trader.id, dailyHours);
     const subState = computeTraderSubscriptionState(
@@ -5509,14 +5459,18 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
       return;
     }
     const schema = z.object({
-      title: z.string().min(3).max(120),
+      title: z.string().trim().min(3, 'Session title must be at least 3 characters.').max(120),
       announcement: z.string().max(240).optional(),
-      activeProductId: z.string().uuid().optional(),
+      activeProductId: z.string().optional().nullable(),
       recordingEnabled: z.boolean().optional(),
       requestedTier: z.enum(['STANDARD', 'PREMIUM']).optional(),
       voiceMaxParticipants: z.number().int().min(1).max(20).optional(),
     });
-    const body = schema.parse(req.body);
+    const body = schema.parse(req.body ?? {});
+    const safeActiveProductId =
+      body.activeProductId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.activeProductId)
+        ? body.activeProductId
+        : null;
     const titleGuard = detectRestrictedContactInfo(body.title);
     const annGuard = detectRestrictedContactInfo(body.announcement || '');
     if (titleGuard.blocked || annGuard.blocked) {
@@ -5536,6 +5490,7 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
         premiumLiveSuspended: false,
         premiumLiveExpiresAt: null,
         premiumVoiceCapacityOverride: null,
+        customStreamingHoursOverride: null,
       },
       settings,
     );
@@ -5545,16 +5500,17 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
     const voiceMaxParticipants = Math.max(1, Math.min(allowedMax, body.voiceMaxParticipants ?? allowedMax));
 
     const streamingStatus = getHybridStreamingStatus();
+    const supportsCloudflareCols = await hasLiveSessionColumnSafe('cloudflare_live_input_id');
     const roomName = `${trader.marketId.toLowerCase()}-${Date.now()}`;
 
     let provider: 'HYBRID_CLOUDFLARE' | 'LIVEKIT' | 'SIGNALING_ONLY' =
-      streamingStatus.mode === 'HYBRID_CLOUDFLARE'
+      streamingStatus.mode === 'HYBRID_CLOUDFLARE' && supportsCloudflareCols
         ? 'HYBRID_CLOUDFLARE'
-        : streamingStatus.mode === 'LIVEKIT_FALLBACK'
+        : streamingStatus.livekit.configured
           ? 'LIVEKIT'
           : 'SIGNALING_ONLY';
     let cfInput: Awaited<ReturnType<typeof createCloudflareLiveInput>> | null = null;
-    if (streamingStatus.cloudflare.configured) {
+    if (streamingStatus.cloudflare.configured && supportsCloudflareCols) {
       cfInput = await createCloudflareLiveInput({
         metaName: `${trader.marketId} · ${body.title.trim()}`,
         recordingEnabled: Boolean(body.recordingEnabled),
@@ -5566,31 +5522,32 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
       }
     }
 
-    const [session] = await db
-      .insert(liveSessions)
-      .values({
-        traderId: trader.id,
-        title: body.title.trim(),
-        announcement: body.announcement?.trim() ?? '',
-        pinnedAnnouncement: body.announcement?.trim() ?? '',
-        provider,
-        streamTier,
-        roomName,
-        activeProductId: body.activeProductId ?? null,
-        status: 'LIVE',
-        recordingEnabled: Boolean(body.recordingEnabled),
-        voiceMaxParticipants,
-        cloudflareLiveInputId: cfInput?.uid ?? null,
-        cloudflareWhipUrl: cfInput?.whipUrl ?? null,
-        cloudflareWhepUrl: cfInput?.whepUrl ?? null,
-        cloudflareHlsUrl: cfInput?.hlsUrl ?? null,
-        cloudflareRtmpsUrl: cfInput?.rtmpsUrl ?? null,
-        cloudflareStreamKeyEnc: cfInput?.streamKey ? encryptStreamSecret(cfInput.streamKey) : null,
-        startedAt: new Date(),
-      })
-      .returning();
+    const session = await insertLiveSessionSafe({
+      traderId: trader.id,
+      title: body.title.trim(),
+      announcement: body.announcement?.trim() ?? '',
+      pinnedAnnouncement: body.announcement?.trim() ?? '',
+      provider,
+      streamTier,
+      roomName,
+      activeProductId: safeActiveProductId,
+      status: 'LIVE',
+      recordingEnabled: Boolean(body.recordingEnabled),
+      voiceMaxParticipants,
+      cloudflareLiveInputId: cfInput?.uid ?? null,
+      cloudflareWhipUrl: cfInput?.whipUrl ?? null,
+      cloudflareWhepUrl: cfInput?.whepUrl ?? null,
+      cloudflareHlsUrl: cfInput?.hlsUrl ?? null,
+      cloudflareRtmpsUrl: cfInput?.rtmpsUrl ?? null,
+      cloudflareStreamKeyEnc: cfInput?.streamKey ? encryptStreamSecret(cfInput.streamKey) : null,
+      startedAt: new Date(),
+    });
 
-    await db.update(traderProfiles).set({ isLive: true, isOnline: true }).where(eq(traderProfiles.id, trader.id));
+    await db
+      .update(traderProfiles)
+      .set({ isLive: true, isOnline: true })
+      .where(eq(traderProfiles.id, trader.id))
+      .catch((err) => console.warn('Could not mark trader isLive:', err));
 
     await logAuditEvent({
       actorUserId: req.actor!.userId,
@@ -5606,7 +5563,7 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
         recordingEnabled: Boolean(body.recordingEnabled),
         cloudflareConfigured: Boolean(cfInput?.uid),
       },
-    });
+    }).catch((err) => console.warn('Audit log skipped on live start:', err));
 
     const { cloudflareStreamKeyEnc: _k, cloudflareRtmpsUrl: _r, ...safeSession } = session;
     res.status(201).json({
@@ -5672,11 +5629,7 @@ app.post('/api/live/sessions/:id/join', requireAuth, async (req: AuthRequest, re
 app.post('/api/live/sessions/:id/token', async (req, res) => {
   try {
     const actor = await resolveActorFromRequest(req);
-    const [session] = await db
-      .select()
-      .from(liveSessions)
-      .where(eq(liveSessions.id, req.params.id))
-      .limit(1);
+    const session = await loadLiveSessionByIdSafe(req.params.id);
     if (!session) {
       res.status(404).json({ error: 'Live session not found.' });
       return;
@@ -5700,7 +5653,11 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
             inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
           ),
         )
-        .limit(1);
+        .limit(1)
+        .catch((err) => {
+          if (isMissingTableOrColumnError(err)) return [];
+          throw err;
+        });
       activeGuestVoiceSession = vs ?? null;
     }
 
@@ -5709,7 +5666,7 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
         configured: false,
         provider: 'CLOUDFLARE_STREAM',
         reason: 'CLOUDFLARE_VIEWER_ONLY',
-        note: 'Watching via Cloudflare Stream. LiveKit activates strictly when the trader approves your voice request.',
+        note: 'Watching live broadcast. Interactive voice activates strictly when the trader approves your request to speak.',
       });
       return;
     }
@@ -5724,11 +5681,7 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       return;
     }
 
-    const [trader] = await db
-      .select()
-      .from(traderProfiles)
-      .where(eq(traderProfiles.id, session.traderId))
-      .limit(1);
+    const trader = await loadTraderByIdSafe(session.traderId);
     const settings = await getSettings();
     const dailyHours = getEffectiveTraderStreamingHours(trader, settings);
     const streamingUsage = trader ? await getTraderStreamingUsageToday(trader.id, dailyHours) : null;
@@ -5878,11 +5831,9 @@ app.post('/api/live/sessions/:id/active-product', requireRoles('TRADER'), async 
   try {
     const schema = z.object({ productId: z.string().uuid() });
     const body = schema.parse(req.body);
-    const [updated] = await db
-      .update(liveSessions)
-      .set({ activeProductId: body.productId })
-      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, req.actor!.traderProfile!.id)))
-      .returning();
+    const updated = await updateLiveSessionSafe(req.params.id, req.actor!.traderProfile!.id, {
+      activeProductId: body.productId,
+    });
     if (!updated) {
       res.status(404).json({ error: 'Live session not found.' });
       return;
@@ -5900,11 +5851,8 @@ app.post('/api/live/sessions/:id/status', requireRoles('TRADER'), async (req: Au
     const schema = z.object({ status: z.enum(['LIVE', 'PAUSED', 'ENDED']) });
     const body = schema.parse(req.body);
     const trader = req.actor!.traderProfile!;
-    const [existing] = await db
-      .select()
-      .from(liveSessions)
-      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
-      .limit(1);
+    const existingRaw = await loadLiveSessionByIdSafe(req.params.id);
+    const existing = existingRaw && existingRaw.traderId === trader.id ? existingRaw : null;
     if (!existing) {
       res.status(404).json({ error: 'Session not found.' });
       return;
@@ -5916,21 +5864,22 @@ app.post('/api/live/sessions/:id/status', requireRoles('TRADER'), async (req: Au
         ? Math.max(0, Math.round((now.getTime() - new Date(existing.startedAt).getTime()) / 1000))
         : existing.streamDurationSeconds;
 
-    const [updated] = await db
-      .update(liveSessions)
-      .set({
-        status: body.status,
-        endedAt: body.status === 'ENDED' ? now : null,
-        streamDurationSeconds: durationSeconds,
-        ...(body.status === 'ENDED' ? { audioMixStatus: 'IDLE', livekitEgressId: null } : {}),
-      })
-      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
-      .returning();
+    const updated = await updateLiveSessionSafe(req.params.id, trader.id, {
+      status: body.status,
+      endedAt: body.status === 'ENDED' ? now : null,
+      streamDurationSeconds: durationSeconds,
+      ...(body.status === 'ENDED' ? { audioMixStatus: 'IDLE', livekitEgressId: null } : {}),
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Session not found.' });
+      return;
+    }
 
     await db
       .update(traderProfiles)
       .set({ isLive: body.status === 'LIVE' })
-      .where(eq(traderProfiles.id, trader.id));
+      .where(eq(traderProfiles.id, trader.id))
+      .catch(() => {});
 
     if (body.status === 'ENDED') {
       const settings = await getSettings();
@@ -5943,19 +5892,26 @@ app.post('/api/live/sessions/:id/status', requireRoles('TRADER'), async (req: Au
             eq(voiceSessions.sessionId, existing.id),
             inArray(voiceSessions.status, ['ACTIVE', 'MUTED', 'RECONNECTING']),
           ),
-        );
+        )
+        .catch((err) => {
+          if (isMissingTableOrColumnError(err)) return [];
+          throw err;
+        });
       for (const vs of openVoice) {
         await finalizeVoiceSessionRecord({
           voiceSession: vs,
           reason: 'BROADCAST_ENDED',
           settings,
-        });
+        }).catch(() => {});
       }
       // Cancel remaining waiting queue requests cleanly
       await db
         .update(voiceRequests)
         .set({ status: 'ENDED', endedAt: now, updatedAt: now })
-        .where(and(eq(voiceRequests.sessionId, existing.id), eq(voiceRequests.status, 'WAITING')));
+        .where(and(eq(voiceRequests.sessionId, existing.id), eq(voiceRequests.status, 'WAITING')))
+        .catch((err) => {
+          if (!isMissingTableOrColumnError(err)) throw err;
+        });
 
       if (existing.livekitEgressId) {
         await stopLiveKitEgress(existing.livekitEgressId);
@@ -5969,6 +5925,8 @@ app.post('/api/live/sessions/:id/status', requireRoles('TRADER'), async (req: Au
         broadcastSeconds: durationSeconds,
         estimatedViewerMinutes: estimatedViewerMins,
         settings,
+      }).catch((err) => {
+        if (!isMissingTableOrColumnError(err)) console.warn('Broadcast cost snapshot skipped:', err);
       });
 
       await logAuditEvent({
@@ -6009,17 +5967,16 @@ app.post('/api/live/sessions/:id/pin-announcement', requireRoles('TRADER'), asyn
       });
       return;
     }
-    const [updated] = await db
-      .update(liveSessions)
-      .set({ pinnedAnnouncement: body.text })
-      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, req.actor!.traderProfile!.id)))
-      .returning({ id: liveSessions.id, pinnedAnnouncement: liveSessions.pinnedAnnouncement });
+    const updated = await updateLiveSessionSafe(req.params.id, req.actor!.traderProfile!.id, {
+      pinnedAnnouncement: body.text,
+      announcement: body.text,
+    });
     if (!updated) {
       res.status(404).json({ error: 'Live session not found.' });
       return;
     }
-    broadcastToRoom(req.params.id, 'announcement:pinned', { text: updated.pinnedAnnouncement || '' });
-    res.json({ pinnedAnnouncement: updated.pinnedAnnouncement || '' });
+    broadcastToRoom(req.params.id, 'announcement:pinned', { text: updated.pinnedAnnouncement || updated.announcement || '' });
+    res.json({ pinnedAnnouncement: updated.pinnedAnnouncement || updated.announcement || '' });
   } catch (err) {
     handleRouteError(res, err, 'Failed to pin announcement.');
   }
@@ -6243,8 +6200,17 @@ app.post('/api/live/sessions/:id/voice-requests/:requestId/decide', requireRoles
 
     // Backend-authoritative capacity enforcement (Standard vs Premium Trader Live)
     const settings = await getSettings();
-    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
-    const entitlement = computeTraderVoiceEntitlement(freshTrader || trader, settings);
+    const freshTrader = await loadTraderByIdSafe(trader.id);
+    const entitlement = computeTraderVoiceEntitlement(
+      freshTrader || {
+        premiumLiveEnabled: false,
+        premiumLiveSuspended: false,
+        premiumLiveExpiresAt: null,
+        premiumVoiceCapacityOverride: null,
+        customStreamingHoursOverride: null,
+      },
+      settings,
+    );
     const allowedMax =
       sessionRow.streamTier === 'PREMIUM' && entitlement.premiumEligible
         ? Math.min(sessionRow.voiceMaxParticipants, entitlement.maxVoiceParticipants)
@@ -6508,8 +6474,17 @@ app.post('/api/live/sessions/:id/voice-sessions/:voiceSessionId/mic', requireRol
     // Enforce max concurrent unmuted speakers on Premium Trader Live
     if (!body.muted) {
       const settings = await getSettings();
-      const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
-      const entitlement = computeTraderVoiceEntitlement(freshTrader || trader, settings);
+      const freshTrader = await loadTraderByIdSafe(trader.id);
+      const entitlement = computeTraderVoiceEntitlement(
+        freshTrader || {
+          premiumLiveEnabled: false,
+          premiumLiveSuspended: false,
+          premiumLiveExpiresAt: null,
+          premiumVoiceCapacityOverride: null,
+          customStreamingHoursOverride: null,
+        },
+        settings,
+      );
       const openUnmuted = await db
         .select({ id: voiceSessions.id })
         .from(voiceSessions)
@@ -6821,15 +6796,20 @@ app.post('/api/live/sessions/:id/capacity', requireRoles('TRADER'), async (req: 
     const body = schema.parse(req.body ?? {});
 
     const settings = await getSettings();
-    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
-    const entitlement = computeTraderVoiceEntitlement(freshTrader || trader, settings);
+    const freshTrader = await loadTraderByIdSafe(trader.id);
+    const entitlement = computeTraderVoiceEntitlement(
+      freshTrader || {
+        premiumLiveEnabled: false,
+        premiumLiveSuspended: false,
+        premiumLiveExpiresAt: null,
+        premiumVoiceCapacityOverride: null,
+        customStreamingHoursOverride: null,
+      },
+      settings,
+    );
     const clamped = Math.max(1, Math.min(entitlement.maxVoiceParticipants, body.voiceMaxParticipants));
 
-    const [updated] = await db
-      .update(liveSessions)
-      .set({ voiceMaxParticipants: clamped })
-      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
-      .returning({ id: liveSessions.id, voiceMaxParticipants: liveSessions.voiceMaxParticipants });
+    const updated = await updateLiveSessionSafe(req.params.id, trader.id, { voiceMaxParticipants: clamped });
     if (!updated) {
       res.status(404).json({ error: 'Live session not found.' });
       return;
@@ -6847,11 +6827,8 @@ app.post('/api/live/sessions/:id/egress', requireRoles('TRADER'), async (req: Au
     const schema = z.object({ action: z.enum(['START', 'STOP']) });
     const body = schema.parse(req.body ?? {});
 
-    const [sessionRow] = await db
-      .select()
-      .from(liveSessions)
-      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
-      .limit(1);
+    const sessionRaw = await loadLiveSessionByIdSafe(req.params.id);
+    const sessionRow = sessionRaw && sessionRaw.traderId === trader.id ? sessionRaw : null;
     if (!sessionRow) {
       res.status(404).json({ error: 'Live session not found.' });
       return;
@@ -6871,7 +6848,7 @@ app.post('/api/live/sessions/:id/egress', requireRoles('TRADER'), async (req: Au
 
     const streamKey = decryptStreamSecret(sessionRow.cloudflareStreamKeyEnc);
     if (!sessionRow.cloudflareRtmpsUrl || !streamKey) {
-      res.status(400).json({ error: 'Cloudflare Stream RTMPS relay is not configured for this session. Browser WebAudio mixing is used instead.' });
+      res.status(400).json({ error: 'Server audio relay is not configured for this session. Browser audio mixing is used instead.' });
       return;
     }
     const result = await startLiveKitEgressToCloudflare({
@@ -6881,7 +6858,7 @@ app.post('/api/live/sessions/:id/egress', requireRoles('TRADER'), async (req: Au
     });
     if (!result.egressId) {
       await db.update(liveSessions).set({ audioMixStatus: 'FAILED' }).where(eq(liveSessions.id, sessionRow.id));
-      res.status(502).json({ error: result.error || 'Could not start LiveKit Egress relay.' });
+      res.status(502).json({ error: result.error || 'Could not start live audio relay.' });
       return;
     }
     await db
@@ -6890,7 +6867,7 @@ app.post('/api/live/sessions/:id/egress', requireRoles('TRADER'), async (req: Au
       .where(eq(liveSessions.id, sessionRow.id));
     res.json({ ok: true, egressId: result.egressId, audioMixStatus: 'MIXING_PUBLIC' });
   } catch (err) {
-    handleRouteError(res, err, 'Failed to manage LiveKit Egress relay.');
+    handleRouteError(res, err, 'Failed to manage live audio relay.');
   }
 });
 
@@ -6899,8 +6876,17 @@ app.get('/api/trader/voice-usage', requireRoles('TRADER'), async (req: AuthReque
   try {
     const trader = req.actor!.traderProfile!;
     const settings = await getSettings();
-    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
-    const entitlement = computeTraderVoiceEntitlement(freshTrader || trader, settings);
+    const freshTrader = await loadTraderByIdSafe(trader.id);
+    const entitlement = computeTraderVoiceEntitlement(
+      freshTrader || {
+        premiumLiveEnabled: false,
+        premiumLiveSuspended: false,
+        premiumLiveExpiresAt: null,
+        premiumVoiceCapacityOverride: null,
+        customStreamingHoursOverride: null,
+      },
+      settings,
+    );
     const monthKey = typeof req.query['monthKey'] === 'string' && /^\d{4}-\d{2}$/.test(req.query['monthKey'])
       ? req.query['monthKey']
       : getMonthKey();
@@ -6909,7 +6895,11 @@ app.get('/api/trader/voice-usage', requireRoles('TRADER'), async (req: AuthReque
       .select()
       .from(voiceUsageRecords)
       .where(and(eq(voiceUsageRecords.traderId, trader.id), eq(voiceUsageRecords.monthKey, monthKey)))
-      .limit(1);
+      .limit(1)
+      .catch((err) => {
+        if (isMissingTableOrColumnError(err)) return [];
+        throw err;
+      });
 
     res.json({
       monthKey,
@@ -7323,7 +7313,7 @@ app.post('/api/live/sessions/:id/moderate', requireRoles('TRADER'), async (req: 
   try {
     const trader = req.actor!.traderProfile!;
     const subSettings = await getSettings();
-    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
+    const freshTrader = await loadTraderByIdSafe(trader.id);
     const subState = computeTraderSubscriptionState(freshTrader || { ...trader, subscriptionRenewsAt: null }, subSettings);
     if (subState.isRestricted) {
       res.status(403).json({
@@ -7333,11 +7323,8 @@ app.post('/api/live/sessions/:id/moderate', requireRoles('TRADER'), async (req: 
       });
       return;
     }
-    const [sessionRow] = await db
-      .select()
-      .from(liveSessions)
-      .where(and(eq(liveSessions.id, req.params.id), eq(liveSessions.traderId, trader.id)))
-      .limit(1);
+    const sessionRaw = await loadLiveSessionByIdSafe(req.params.id);
+    const sessionRow = sessionRaw && sessionRaw.traderId === trader.id ? sessionRaw : null;
     if (!sessionRow) {
       res.status(404).json({ error: 'Live session not found or not owned by your shop.' });
       return;
@@ -7406,11 +7393,7 @@ app.post('/api/live/sessions/:id/report', requireAuth, async (req: AuthRequest, 
     });
     const body = schema.parse(req.body ?? {});
 
-    const [sessionRow] = await db
-      .select({ id: liveSessions.id, title: liveSessions.title, traderId: liveSessions.traderId })
-      .from(liveSessions)
-      .where(eq(liveSessions.id, req.params.id))
-      .limit(1);
+    const sessionRow = await loadLiveSessionByIdSafe(req.params.id);
     if (!sessionRow) {
       res.status(404).json({ error: 'Live session not found.' });
       return;
@@ -7472,7 +7455,7 @@ app.post('/api/purchase-requests', requireRoles('TRADER'), async (req: AuthReque
       return;
     }
     const subSettings = await getSettings();
-    const [freshTrader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
+    const freshTrader = await loadTraderByIdSafe(trader.id);
     const subState = computeTraderSubscriptionState(freshTrader || { ...trader, subscriptionRenewsAt: null }, subSettings);
     if (subState.isRestricted) {
       res.status(403).json({
@@ -7625,7 +7608,7 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
       return;
     }
     const settings = await getSettings();
-    const [trader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, pr.traderId)).limit(1);
+    const trader = await loadTraderByIdSafe(pr.traderId);
     const dp = customer.defaultDeliveryPointId
       ? (await db.select().from(deliveryPoints).where(eq(deliveryPoints.id, customer.defaultDeliveryPointId)).limit(1))[0] ?? null
       : await assignBestDeliveryPoint(customer.areaId);
@@ -7878,12 +7861,16 @@ app.post('/api/webhooks/paystack', async (req: express.Request & { rawBody?: str
 app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest, res) => {
   try {
     const trader = req.actor!.traderProfile!;
-    const [profile] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, trader.id)).limit(1);
+    const profile = await loadTraderByIdSafe(trader.id);
+    if (!profile) {
+      res.status(404).json({ error: 'Trader profile not found.' });
+      return;
+    }
     const settings = await getSettings();
     const [myProducts, mySubOrders, mySessions, myRequests, myRefs, subPayments] = await Promise.all([
       db.select().from(products).where(eq(products.traderId, trader.id)).orderBy(desc(products.createdAt)),
       db.select().from(traderSubOrders).where(eq(traderSubOrders.traderId, trader.id)).orderBy(desc(traderSubOrders.createdAt)),
-      db.select().from(liveSessions).where(eq(liveSessions.traderId, trader.id)).orderBy(desc(liveSessions.createdAt)),
+      loadAllLiveSessionsByTraderSafe(trader.id),
       db.select().from(purchaseRequests).where(eq(purchaseRequests.traderId, trader.id)).orderBy(desc(purchaseRequests.createdAt)),
       db.select().from(referralRewards).where(eq(referralRewards.referrerUserId, req.actor!.userId)),
       db
@@ -9480,6 +9467,7 @@ app.post(
 // ── Main Head Admin Global Control Centre (/admin) ───────────────────────────
 app.get('/api/admin/overview', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
     const [
       customerCount,
       traderRows,
@@ -9496,9 +9484,9 @@ app.get('/api/admin/overview', requireRoles('MAIN_HEAD_ADMIN'), async (_req, res
       settings,
     ] = await Promise.all([
       db.select({ count: sql<number>`count(*)::int` }).from(customerProfiles),
-      db.select().from(traderProfiles),
-      db.select().from(parentOrders),
-      db.select().from(liveSessions).where(eq(liveSessions.status, 'LIVE')),
+      loadAllTradersSafe(),
+      loadParentOrdersSafe(),
+      loadActiveLiveSessionsSafe(),
       db.select().from(disputes),
       db.select().from(collectionCentres),
       db.select().from(deliveryPoints),
@@ -9905,6 +9893,7 @@ app.get('/api/admin/transactions', requireRoles('MAIN_HEAD_ADMIN'), async (req, 
 
 app.get('/api/admin/customers', requireRoles('MAIN_HEAD_ADMIN'), async (req, res) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
     const q = String(req.query.q ?? '').trim().toLowerCase();
     const [
       customerRows,
@@ -9919,68 +9908,14 @@ app.get('/api/admin/customers', requireRoles('MAIN_HEAD_ADMIN'), async (req, res
       podRows,
     ] = await Promise.all([
       db.select().from(customerProfiles).orderBy(desc(customerProfiles.createdAt)),
-      db
-        .select({
-          id: users.id,
-          fullName: users.fullName,
-          email: users.email,
-          phone: users.phone,
-          whatsappNumber: users.whatsappNumber,
-          whatsappVerified: users.whatsappVerified,
-          status: users.status,
-          createdAt: users.createdAt,
-        })
-        .from(users),
+      loadUsersForAdminSafe(),
       db.select({ id: regions.id, name: regions.name }).from(regions),
       db.select({ id: cities.id, name: cities.name }).from(cities),
       db.select({ id: areas.id, name: areas.name }).from(areas),
-      db
-        .select({
-          id: parentOrders.id,
-          orderRef: parentOrders.orderRef,
-          customerId: parentOrders.customerId,
-          customerMarketId: parentOrders.customerMarketId,
-          deliveryMethod: parentOrders.deliveryMethod,
-          serviceLevel: parentOrders.serviceLevel,
-          snapshotCountryName: parentOrders.snapshotCountryName,
-          snapshotRegionName: parentOrders.snapshotRegionName,
-          snapshotCityName: parentOrders.snapshotCityName,
-          snapshotAreaName: parentOrders.snapshotAreaName,
-          snapshotStreetAddress: parentOrders.snapshotStreetAddress,
-          snapshotDeliveryCode: parentOrders.snapshotDeliveryCode,
-          snapshotDeliveryPointName: parentOrders.snapshotDeliveryPointName,
-          snapshotDeliveryPointAddress: parentOrders.snapshotDeliveryPointAddress,
-          subtotalAmount: parentOrders.subtotalAmount,
-          deliveryFeeAmount: parentOrders.deliveryFeeAmount,
-          khayaAssistanceFee: parentOrders.khayaAssistanceFee,
-          productsHandlingFee: parentOrders.productsHandlingFee,
-          serviceFeeTotal: parentOrders.serviceFeeTotal,
-          activationFeeAmount: parentOrders.activationFeeAmount,
-          totalPayableAmount: parentOrders.totalPayableAmount,
-          status: parentOrders.status,
-          paymentStatus: parentOrders.paymentStatus,
-          specialDeliveryRequired: parentOrders.specialDeliveryRequired,
-          specialDeliveryNote: parentOrders.specialDeliveryNote,
-          deliveryOtpConfirmedAt: parentOrders.deliveryOtpConfirmedAt,
-          createdAt: parentOrders.createdAt,
-        })
-        .from(parentOrders)
-        .orderBy(desc(parentOrders.createdAt)),
+      loadParentOrdersSafe(),
       db.select().from(traderSubOrders).orderBy(desc(traderSubOrders.createdAt)),
       db.select().from(orderItems),
-      db
-        .select({
-          id: traderProfiles.id,
-          userId: traderProfiles.userId,
-          marketId: traderProfiles.marketId,
-          pickupTag: traderProfiles.pickupTag,
-          businessName: traderProfiles.businessName,
-          marketLocation: traderProfiles.marketLocation,
-          marketCorner: traderProfiles.marketCorner,
-          businessAddress: traderProfiles.businessAddress,
-          verificationStatus: traderProfiles.verificationStatus,
-        })
-        .from(traderProfiles),
+      loadAllTradersSafe(),
       db
         .select({
           id: proofOfDelivery.id,
@@ -10231,18 +10166,21 @@ app.get('/api/admin/customers', requireRoles('MAIN_HEAD_ADMIN'), async (req, res
 
 app.get('/api/admin/traders', requireRoles('MAIN_HEAD_ADMIN'), async (req, res) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
     const regionId = typeof req.query.regionId === 'string' && req.query.regionId ? req.query.regionId : null;
     const cityId = typeof req.query.cityId === 'string' && req.query.cityId ? req.query.cityId : null;
     const status = typeof req.query.status === 'string' && req.query.status ? req.query.status : null;
-    const [rows, allRegions, allCities, allAreas, allCats, allProducts, activeLives] = await Promise.all([
-      db.select().from(traderProfiles).orderBy(desc(traderProfiles.createdAt)),
+    const [rows, allUsers, allRegions, allCities, allAreas, allCats, allProducts, activeLives] = await Promise.all([
+      loadAllTradersSafe('created_desc'),
+      loadUsersForAdminSafe(),
       db.select().from(regions),
       db.select().from(cities),
       db.select().from(areas),
       db.select().from(categories),
       db.select({ traderId: products.traderId }).from(products),
-      db.select({ traderId: liveSessions.traderId }).from(liveSessions).where(eq(liveSessions.status, 'LIVE')),
+      loadActiveLiveSessionsSafe(),
     ]);
+    const userMap = new Map(allUsers.map((u) => [u.id, u]));
     const regionMap = new Map(allRegions.map((r) => [r.id, r.name]));
     const cityMap = new Map(allCities.map((c) => [c.id, c.name]));
     const areaMap = new Map(allAreas.map((a) => [a.id, a.name]));
@@ -10253,15 +10191,21 @@ app.get('/api/admin/traders', requireRoles('MAIN_HEAD_ADMIN'), async (req, res) 
 
     const enriched = rows
       .filter((t) => (!regionId || t.regionId === regionId) && (!cityId || t.cityId === cityId) && (!status || t.verificationStatus === status))
-      .map((t) => ({
-        ...t,
-        isLive: liveSet.has(t.id),
-        regionName: t.regionId ? regionMap.get(t.regionId) ?? '' : '',
-        cityName: t.cityId ? cityMap.get(t.cityId) ?? '' : '',
-        areaName: t.areaId ? areaMap.get(t.areaId) ?? '' : '',
-        categoryName: t.categoryId ? catMap.get(t.categoryId) ?? '' : '',
-        productCount: pCount.get(t.id) ?? 0,
-      }));
+      .map((t) => {
+        const owner = userMap.get(t.userId);
+        return {
+          ...t,
+          isLive: liveSet.has(t.id),
+          regionName: t.regionId ? regionMap.get(t.regionId) ?? '' : '',
+          cityName: t.cityId ? cityMap.get(t.cityId) ?? '' : '',
+          areaName: t.areaId ? areaMap.get(t.areaId) ?? '' : '',
+          categoryName: t.categoryId ? catMap.get(t.categoryId) ?? '' : '',
+          productCount: pCount.get(t.id) ?? 0,
+          ownerName: owner?.fullName ?? null,
+          ownerEmail: owner?.email ?? null,
+          ownerPhone: owner?.whatsappNumber || owner?.phone || null,
+        };
+      });
     res.json({ traders: enriched });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load traders.');
@@ -10276,7 +10220,7 @@ app.post('/api/admin/traders/:id/review', requireRoles('MAIN_HEAD_ADMIN'), async
     });
     const body = schema.parse(req.body);
     const settings = await getSettings();
-    const [trader] = await db.select().from(traderProfiles).where(eq(traderProfiles.id, req.params.id)).limit(1);
+    const trader = await loadTraderByIdSafe(req.params.id);
     if (!trader) {
       res.status(404).json({ error: 'Trader not found.' });
       return;
@@ -10287,17 +10231,29 @@ app.post('/api/admin/traders/:id/review', requireRoles('MAIN_HEAD_ADMIN'), async
         ? new Date(Date.now() + settings.traderTrialDays * 86400000)
         : trader.trialEndsAt;
 
-    const [updated] = await db
+    const now = new Date();
+    const nextRejectionReason = body.decision === 'REJECTED' ? body.reason ?? 'Missing verification details.' : null;
+    const nextSubscriptionStatus = body.decision === 'APPROVED' ? 'TRIAL' : trader.subscriptionStatus;
+
+    await db
       .update(traderProfiles)
       .set({
         verificationStatus: body.decision,
-        rejectionReason: body.decision === 'REJECTED' ? body.reason ?? 'Missing verification details.' : null,
-        subscriptionStatus: body.decision === 'APPROVED' ? 'TRIAL' : trader.subscriptionStatus,
+        rejectionReason: nextRejectionReason,
+        subscriptionStatus: nextSubscriptionStatus,
         trialEndsAt,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
-      .where(eq(traderProfiles.id, trader.id))
-      .returning();
+      .where(eq(traderProfiles.id, trader.id));
+
+    const updated = {
+      ...trader,
+      verificationStatus: body.decision,
+      rejectionReason: nextRejectionReason,
+      subscriptionStatus: nextSubscriptionStatus,
+      trialEndsAt,
+      updatedAt: now,
+    };
 
     await db.insert(notifications).values({
       userId: trader.userId,
@@ -10616,7 +10572,7 @@ app.get('/api/admin/products', requireRoles('MAIN_HEAD_ADMIN'), async (req, res)
 
     const [pRows, tRows, cRows, rRows, cityRows] = await Promise.all([
       db.select().from(products).orderBy(desc(products.createdAt)),
-      db.select().from(traderProfiles),
+      loadAllTradersSafe(),
       db.select().from(categories),
       db.select().from(regions),
       db.select().from(cities),
@@ -10698,7 +10654,7 @@ app.get('/api/admin/product-reports', requireRoles('MAIN_HEAD_ADMIN'), async (_r
     const [reportRows, pRows, tRows, uRows] = await Promise.all([
       db.select().from(productReports).orderBy(desc(productReports.createdAt)),
       db.select().from(products),
-      db.select().from(traderProfiles),
+      loadAllTradersSafe(),
       db.select({ id: users.id, email: users.email }).from(users),
     ]);
     const pMap = new Map(pRows.map((p) => [p.id, p]));
@@ -11330,7 +11286,7 @@ app.get('/api/admin/trader-subscriptions', requireRoles('MAIN_HEAD_ADMIN'), asyn
     const settings = await getSettings();
     const [subPayments, allTraders, allUsers] = await Promise.all([
       db.select().from(payments).where(eq(payments.purpose, 'TRADER_SUBSCRIPTION')).orderBy(desc(payments.createdAt)).limit(150),
-      db.select().from(traderProfiles),
+      loadAllTradersSafe(),
       db.select({ id: users.id, fullName: users.fullName, email: users.email }).from(users),
     ]);
     const traderByUser = new Map(allTraders.map((t) => [t.userId, t]));
