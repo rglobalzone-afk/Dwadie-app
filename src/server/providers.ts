@@ -91,13 +91,13 @@ export function resolvePaystackEmail(rawEmail: string | undefined | null, fallba
   if (isValidPublicEmail(configuredEmail)) {
     return { email: configuredEmail, usedFallback: true };
   }
-  const configuredDomain = (process.env['PAYSTACK_FALLBACK_EMAIL_DOMAIN'] || 'dwadie.com')
+  const configuredDomain = (process.env['PAYSTACK_FALLBACK_EMAIL_DOMAIN'] || 'dwadiegh.com')
     .trim()
     .toLowerCase()
     .replace(/^@+/, '');
   const safeDomain = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(configuredDomain)
     ? configuredDomain
-    : 'dwadie.com';
+    : 'dwadiegh.com';
   const rawLocal = cleaned.includes('@') ? cleaned.split('@')[0] : fallbackRef;
   const safeLocal = (rawLocal || fallbackRef || 'payer')
     .toLowerCase()
@@ -1063,7 +1063,7 @@ export async function sendWhatsAppOtpViaMessageCentral(params: {
     return {
       configured: false,
       sent: false,
-      message: `WhatsApp OTP delivery via Message Central is not configured yet. Add ${status.missingEnv.join(' and ')} in Settings → Secrets.`,
+      message: `WhatsApp OTP delivery via Message Central is not configured yet. Add ${status.missingEnv.join(' and ')} in your server environment variables.`,
     };
   }
 
@@ -1341,7 +1341,7 @@ export async function sendWhatsAppOtpViaMessageCentralNow(params: {
     return {
       configured: false,
       sent: false,
-      message: `Message Central WhatsApp Now is missing: ${status.missingEnv.join(', ')}. Add these in Settings → Secrets from your WhatsApp Now dashboard (whatsapp.messagecentral.com).`,
+      message: `Message Central WhatsApp Now is missing: ${status.missingEnv.join(', ')}. Add these in your server environment variables from your WhatsApp Now dashboard (whatsapp.messagecentral.com).`,
     };
   }
 
@@ -1409,7 +1409,7 @@ export async function sendWhatsAppOtpViaMessageCentralNow(params: {
           sent: false,
           recipientCountryCode: split.countryCode,
           message:
-            'Message Central WhatsApp Now rejected the API key (Invalid API key). Copy your active API key from whatsapp.messagecentral.com → API Keys and update MESSAGE_CENTRAL_WA_API_KEY (or MESSAGE_CENTRAL_KEY) in Settings → Secrets.',
+            'Message Central WhatsApp Now rejected the API key (Invalid API key). Copy your active API key from whatsapp.messagecentral.com → API Keys and update MESSAGE_CENTRAL_WA_API_KEY (or MESSAGE_CENTRAL_KEY) in your server environment variables.',
         };
       }
       if (/template/i.test(providerMsg)) {
@@ -1557,7 +1557,7 @@ export async function sendOtpViaInfobip(params: {
     return {
       configured: false,
       sent: false,
-      message: `Infobip messaging is not configured yet. Add ${status.missingEnv.join(', ')} in Settings → Secrets (from portal.infobip.com).`,
+      message: `Infobip messaging is not configured yet. Add ${status.missingEnv.join(', ')} in your server environment variables (from portal.infobip.com).`,
     };
   }
 
@@ -1650,7 +1650,7 @@ export async function sendOtpViaInfobip(params: {
       console.error(`Infobip WhatsApp send failed (HTTP ${res.status}): ${providerReason}`);
       lastErrorMsg =
         res.status === 401 || res.status === 403
-          ? 'Infobip rejected the API key. Copy an active API key with WhatsApp/SMS permissions from portal.infobip.com and update INFOBIP_API_KEY in Settings → Secrets.'
+          ? 'Infobip rejected the API key. Copy an active API key with WhatsApp/SMS permissions from portal.infobip.com and update INFOBIP_API_KEY in your server environment variables.'
           : `Infobip WhatsApp delivery failed: ${providerReason}`;
     } catch (err) {
       console.error('Infobip WhatsApp request error:', err instanceof Error ? err.message : String(err));
@@ -1705,7 +1705,7 @@ export async function sendOtpViaInfobip(params: {
       console.error(`Infobip SMS send failed (HTTP ${res.status}): ${providerReason}`);
       lastErrorMsg =
         res.status === 401 || res.status === 403
-          ? 'Infobip rejected the API key. Verify INFOBIP_API_KEY in Settings → Secrets.'
+          ? 'Infobip rejected the API key. Verify INFOBIP_API_KEY in your server environment variables.'
           : `Infobip SMS delivery failed: ${providerReason}`;
     } catch (err) {
       console.error('Infobip SMS request error:', err instanceof Error ? err.message : String(err));
@@ -1824,7 +1824,7 @@ export async function sendWhatsAppOtpViaNovu(params: {
     return {
       configured: false,
       sent: false,
-      message: 'WhatsApp verification delivery via Novu is not configured yet. Add NOVU_API_KEY (and optional NOVU_WORKFLOW_ID) in Settings → Secrets.',
+      message: 'WhatsApp verification delivery via Novu is not configured yet. Add NOVU_API_KEY (and optional NOVU_WORKFLOW_ID) in your server environment variables.',
     };
   }
 

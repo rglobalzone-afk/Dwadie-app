@@ -40,8 +40,13 @@ export function DwadieCompanyShareCard({
   const tagline = settings?.tagline || 'Trade. Connect. Discover.';
 
   const origin = useMemo(() => {
-    if (typeof window === 'undefined') return 'https://dwadie.com';
-    return window.location.origin;
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname.toLowerCase();
+      if (host === 'dwadiegh.com' || host === 'www.dwadiegh.com') {
+        return window.location.origin;
+      }
+    }
+    return 'https://dwadiegh.com';
   }, []);
 
   const cleanCode = (referralCode || '').trim();

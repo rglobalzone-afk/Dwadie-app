@@ -11,7 +11,7 @@ npx cap add ios
 npx cap sync
 ```
 
-> Note: Point API/WebSocket calls to your live HTTPS domain (e.g., `https://api.dwadie.gh`) via your build environment before running `npx cap sync`.
+> Note: Point API/WebSocket calls to your live HTTPS domain (`https://dwadiegh.com`) via your build environment before running `npx cap sync`.
 
 ## 2. Required Native Permissions
 

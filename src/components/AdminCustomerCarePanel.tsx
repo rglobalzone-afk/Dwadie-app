@@ -194,7 +194,7 @@ export function AdminCustomerCarePanel() {
                   maxLength={120}
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="e.g. support@dwadie.com"
+                  placeholder="e.g. support@dwadiegh.com"
                   className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
                 />
               </div>

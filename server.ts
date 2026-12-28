@@ -3337,7 +3337,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
     const providerStatus = getWhatsAppOtpProviderStatus();
     if (!providerStatus.configured) {
       res.status(503).json({
-        error: `Infobip Messaging Center is not configured yet. Add ${providerStatus.missingEnv.join(', ')} in Settings → Secrets (from portal.infobip.com) to deliver verification codes to Ghanaian (+233) and international numbers.`,
+        error: `Infobip Messaging Center is not configured yet. Add ${providerStatus.missingEnv.join(', ')} in your server environment variables (from portal.infobip.com) to deliver verification codes to Ghanaian (+233) and international numbers.`,
         configured: false,
         provider: 'INFOBIP',
         infobipConfigured: false,

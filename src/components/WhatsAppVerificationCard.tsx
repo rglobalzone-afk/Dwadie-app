@@ -247,7 +247,7 @@ export function WhatsAppVerificationCard() {
               {idx < missingEnvList.length - 1 ? ', ' : ''}
             </React.Fragment>
           ))}{' '}
-          in Settings → Secrets (from <span className="font-mono">portal.infobip.com</span> → API Keys &amp; Senders) to turn on live WhatsApp &amp; SMS OTP delivery for Ghana (<span className="font-mono">+233</span>) and international numbers.
+          in your server environment variables (from <span className="font-mono">portal.infobip.com</span> → API Keys &amp; Senders) to turn on live WhatsApp &amp; SMS OTP delivery for Ghana (<span className="font-mono">+233</span>) and international numbers.
         </div>
       )}
 

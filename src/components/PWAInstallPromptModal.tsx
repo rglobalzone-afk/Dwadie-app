@@ -16,8 +16,13 @@ export function PWAInstallPromptModal() {
 
   const isStaffPortal = path.startsWith('/admin') || path.startsWith('/ops') || path === '/login';
   const appUrl = useMemo(() => {
-    if (typeof window === 'undefined') return 'https://dwadie.com';
-    return window.location.origin;
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname.toLowerCase();
+      if (host === 'dwadiegh.com' || host === 'www.dwadiegh.com') {
+        return window.location.origin;
+      }
+    }
+    return 'https://dwadiegh.com';
   }, []);
 
   useEffect(() => {
