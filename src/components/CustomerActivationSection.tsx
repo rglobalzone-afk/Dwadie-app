@@ -124,7 +124,7 @@ export function CustomerActivationSection({
       };
       if (!res.ok) {
         if (data.retryAfterSeconds) setOtpCooldown(data.retryAfterSeconds);
-        setError(data.error || 'Could not send the WhatsApp verification code.');
+        setError(data.error || 'Could not send the SMS verification code.');
         return false;
       }
       setOtpSentTo(data.whatsappNumber || targetNumber);
@@ -141,7 +141,7 @@ export function CustomerActivationSection({
     setError('');
     setFeedback('');
     if (!whatsappNumber.trim()) {
-      setError('Enter your WhatsApp phone number to continue.');
+      setError('Enter your phone number to continue.');
       return;
     }
     if (!areaId) {
@@ -166,7 +166,7 @@ export function CustomerActivationSection({
         location?: { area: string; city: string; covered: boolean; deliveryPoint?: { name: string; deliveryCode: string } | null };
       };
       if (!res.ok) {
-        setError(data.error || 'Could not save your location and WhatsApp number.');
+        setError(data.error || 'Could not save your location and phone number.');
         return;
       }
       const savedNumber = data.whatsappNumber || whatsappNumber.trim();
@@ -181,7 +181,7 @@ export function CustomerActivationSection({
           data.specialDeliveryNotice ||
             (data.location?.deliveryPoint
               ? `Details saved. Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).`
-              : 'Location and WhatsApp number saved. Ready for activation payment.'),
+              : 'Location and phone number saved. Ready for activation payment.'),
         );
       } else {
         await sendWhatsAppOtp(savedNumber);
@@ -197,7 +197,7 @@ export function CustomerActivationSection({
     setFeedback('');
     const trimmed = otpCode.trim();
     if (!/^\d{6}$/.test(trimmed)) {
-      setError('Enter the 6-digit code sent to your WhatsApp.');
+      setError('Enter the 6-digit SMS code sent to your phone.');
       return;
     }
     setOtpVerifying(true);
@@ -336,8 +336,8 @@ export function CustomerActivationSection({
     subtitle: string;
     done: boolean;
   }> = [
-    { num: 1, title: '01. Location & WhatsApp', subtitle: hasStep1Done ? 'Completed' : 'Delivery details', done: hasStep1Done && !editingDetails },
-    { num: 2, title: '02. Verify WhatsApp', subtitle: hasStep2Done ? 'Verified' : '6-digit code', done: hasStep2Done },
+    { num: 1, title: '01. Location & Phone', subtitle: hasStep1Done ? 'Completed' : 'Delivery details', done: hasStep1Done && !editingDetails },
+    { num: 2, title: '02. Verify SMS', subtitle: hasStep2Done ? 'Verified' : '6-digit code', done: hasStep2Done },
     { num: 3, title: '03. Activation Payment', subtitle: `${sym} ${feeNum.toFixed(2)} one-time`, done: false },
   ];
 
@@ -446,23 +446,23 @@ export function CustomerActivationSection({
             </div>
           )}
 
-          {/* STEP 1: Delivery Location & WhatsApp Number */}
+          {/* STEP 1: Delivery Location & Phone Number */}
           {activeStep === 1 && (
             <form onSubmit={handleSaveDetails} className="space-y-5">
               <div className="border-b border-slate-100 pb-4">
                 <h2 className="font-display text-lg font-bold text-[#07193f] flex items-center gap-2">
                   <MapPin className="h-5 w-5 text-[#07193f]" />
-                  Step 1 — Confirm Delivery Location &amp; WhatsApp Number
+                  Step 1 — Confirm Delivery Location &amp; Phone Number
                 </h2>
                 <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  We use your delivery location to assign the closest Delivery Point (or Special Delivery) and your WhatsApp number for order updates and Pickup PIN alerts.
+                  We use your delivery location to assign the closest Delivery Point (or Special Delivery) and your phone number for SMS verification, order updates, and Pickup PIN alerts.
                 </p>
               </div>
 
               <div className="space-y-4">
                 <div>
                   <label htmlFor="activation-whatsapp-number" className="mb-1.5 block text-xs font-semibold text-slate-800">
-                    WhatsApp Phone Number
+                    Phone Number (SMS Verification)
                   </label>
                   <div className="relative">
                     <Phone className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
@@ -477,7 +477,7 @@ export function CustomerActivationSection({
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    Ghana (+233) and international WhatsApp numbers are accepted.
+                    Ghana (+233) and international mobile numbers are accepted.
                   </p>
                 </div>
 
@@ -545,19 +545,19 @@ export function CustomerActivationSection({
             </form>
           )}
 
-          {/* STEP 2: Verify 6-Digit WhatsApp Code */}
+          {/* STEP 2: Verify 6-Digit SMS Code */}
           {activeStep === 2 && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
                 <div>
                   <h2 className="font-display text-lg font-bold text-[#07193f] flex items-center gap-2">
                     <MessageCircle className="h-5 w-5 text-[#066e5e]" />
-                    Step 2 — Verify Your WhatsApp Number
+                    Step 2 — Verify Your Phone Number (SMS)
                   </h2>
                   <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
                     Verify{' '}
                     <span className="font-mono font-semibold text-[#07193f] tabular-nums">{savedWhatsAppLabel}</span>{' '}
-                    with a 6-digit code before paying the one-time activation fee.
+                    with a 6-digit SMS code before paying the one-time activation fee.
                   </p>
                 </div>
                 <button
@@ -572,7 +572,7 @@ export function CustomerActivationSection({
               {!otpSentTo && (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#eef3fb] px-4 py-4">
                   <p className="text-xs text-slate-700 leading-relaxed">
-                    Tap the button to send a fresh 6-digit verification code to your WhatsApp number.
+                    Tap the button to send a fresh 6-digit SMS verification code to your phone number.
                   </p>
                   <button
                     type="button"
@@ -596,7 +596,7 @@ export function CustomerActivationSection({
               <form onSubmit={handleVerifyOtp} className="space-y-4">
                 <div>
                   <label htmlFor="page-activation-otp" className="mb-1.5 block text-xs font-semibold text-slate-800">
-                    Enter 6-Digit WhatsApp Code
+                    Enter 6-Digit SMS Code
                   </label>
                   <input
                     id="page-activation-otp"
@@ -626,7 +626,7 @@ export function CustomerActivationSection({
                       ? 'Sending...'
                       : otpCooldown > 0
                         ? `Resend code in ${otpCooldown}s`
-                        : 'Resend WhatsApp code'}
+                        : 'Resend SMS code'}
                   </button>
 
                   <button
@@ -650,7 +650,7 @@ export function CustomerActivationSection({
                   Step 3 — Complete One-Time Activation
                 </h2>
                 <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Your delivery location and WhatsApp number are verified. Pay the one-time activation fee below to permanently unlock live shopping and ordering.
+                  Your delivery location and phone number are verified via SMS. Pay the one-time activation fee below to permanently unlock live shopping and ordering.
                 </p>
               </div>
 
@@ -668,7 +668,7 @@ export function CustomerActivationSection({
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 py-3.5">
-                  <span className="text-slate-600">Verified WhatsApp</span>
+                  <span className="text-slate-600">Verified Phone (SMS)</span>
                   <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
                     {savedWhatsAppLabel}
                   </span>
@@ -769,7 +769,7 @@ export function CustomerActivationSection({
               <span className="text-right font-semibold text-white">{savedLocationLabel}</span>
             </div>
             <div className="flex items-start justify-between gap-3">
-              <span className="text-blue-200">WhatsApp</span>
+              <span className="text-blue-200">Phone (SMS)</span>
               <span className="text-right font-mono font-semibold text-white tabular-nums">
                 {savedWhatsAppLabel}
                 {hasStep2Done ? ' (Verified)' : ''}
@@ -796,7 +796,7 @@ export function CustomerActivationSection({
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f5c418]" />
-                <span>Receive WhatsApp order tracking and Pickup PIN alerts</span>
+                <span>Receive SMS order tracking and Pickup PIN alerts</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f5c418]" />

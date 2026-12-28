@@ -253,7 +253,7 @@ export function AdminSecurityRecoveryPanel() {
             required
             value={resetIdentifier}
             onChange={(e) => setResetIdentifier(e.target.value)}
-            placeholder="Customer/Trader Email, WhatsApp number, or Market ID"
+            placeholder="Customer/Trader Email, phone number, or Market ID"
             className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-teal-500 focus:outline-none"
           />
           <button

@@ -1494,13 +1494,14 @@ export function getInfobipStatus() {
   const rawBaseUrl = (process.env['INFOBIP_BASE_URL'] || '').trim();
   const apiKey = (process.env['INFOBIP_API_KEY'] || '').trim();
   const whatsappSender = (process.env['INFOBIP_WHATSAPP_SENDER'] || '').trim().replace(/^\+/, '');
-  const smsSender = (process.env['INFOBIP_SMS_SENDER'] || '').trim();
+  const rawSmsSender = (process.env['INFOBIP_SMS_SENDER'] || '').trim();
+  const smsSender = /^\+?\d[\d\s-]*$/.test(rawSmsSender) ? rawSmsSender.replace(/\D/g, '') : rawSmsSender;
   const templateName = (process.env['INFOBIP_WHATSAPP_TEMPLATE_NAME'] || '').trim();
   const templateLanguage = (process.env['INFOBIP_WHATSAPP_TEMPLATE_LANGUAGE'] || 'en').trim() || 'en';
 
   const whatsappConfigured = Boolean(baseUrl && apiKey && whatsappSender);
   const smsConfigured = Boolean(baseUrl && apiKey && smsSender);
-  const configured = Boolean(baseUrl && apiKey && (whatsappSender || smsSender));
+  const configured = Boolean(baseUrl && apiKey && (smsSender || whatsappSender));
 
   const missingEnv: string[] = [];
   if (!baseUrl) {
@@ -1509,13 +1510,14 @@ export function getInfobipStatus() {
     );
   }
   if (!apiKey) missingEnv.push('INFOBIP_API_KEY');
-  if (!whatsappSender && !smsSender) {
-    missingEnv.push('INFOBIP_WHATSAPP_SENDER (or INFOBIP_SMS_SENDER)');
+  if (!smsSender && !whatsappSender) {
+    missingEnv.push('INFOBIP_SMS_SENDER (or INFOBIP_WHATSAPP_SENDER)');
   }
 
   let senderRegionHint: string | null = null;
-  if (whatsappSender) {
-    const split = splitE164ForMessageCentral(`+${whatsappSender.replace(/\D/g, '')}`);
+  const numericSenderForHint = /^\d+$/.test(smsSender) ? smsSender : whatsappSender;
+  if (numericSenderForHint) {
+    const split = splitE164ForMessageCentral(`+${numericSenderForHint.replace(/\D/g, '')}`);
     if (split?.countryCode === '233') senderRegionHint = 'Ghana (+233)';
     else if (split?.countryCode === '44') senderRegionHint = 'UK (+44)';
     else if (split?.countryCode === '971') senderRegionHint = 'UAE (+971)';
@@ -1578,7 +1580,62 @@ export async function sendOtpViaInfobip(params: {
 
   let lastErrorMsg = '';
 
-  // 1. Primary: Infobip WhatsApp API
+  // 1. Primary: Infobip SMS API
+  if (status.smsConfigured && status.smsSender) {
+    try {
+      const res = await fetch(`${status.baseUrl}/sms/2/text/advanced`, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          messages: [
+            {
+              from: status.smsSender,
+              destinations: [{ to: recipientDigits }],
+              text: textBody,
+            },
+          ],
+        }),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        messages?: Array<{ messageId?: string; status?: { groupName?: string; name?: string; description?: string } }>;
+        requestError?: { serviceException?: { text?: string } };
+      };
+
+      const firstMsg = body.messages?.[0];
+      const msgStatusGroup = firstMsg?.status?.groupName || '';
+      const rejected = !res.ok || msgStatusGroup === 'REJECTED';
+
+      if (!rejected) {
+        return {
+          configured: true,
+          sent: true,
+          channelUsed: 'SMS',
+          messageId: firstMsg?.messageId,
+          recipientCountryCode: split?.countryCode,
+        };
+      }
+
+      const providerReason =
+        firstMsg?.status?.description ||
+        body.requestError?.serviceException?.text ||
+        `HTTP ${res.status}`;
+      console.error(`Infobip SMS send failed (HTTP ${res.status}): ${providerReason}`);
+      lastErrorMsg =
+        res.status === 401 || res.status === 403
+          ? 'Infobip rejected the API key. Verify INFOBIP_API_KEY in your server environment variables.'
+          : `Infobip SMS delivery failed: ${providerReason}`;
+    } catch (err) {
+      console.error('Infobip SMS request error:', err instanceof Error ? err.message : String(err));
+      lastErrorMsg = 'Unable to reach Infobip SMS service right now.';
+    }
+  }
+
+  // 2. Fallback (only if SMS is unconfigured or fails): Infobip WhatsApp API
   if (status.whatsappConfigured && status.whatsappSender) {
     const waSender = status.whatsappSender.replace(/\D/g, '');
     try {
@@ -1647,69 +1704,16 @@ export async function sendOtpViaInfobip(params: {
         firstMsg?.status?.description ||
         body.requestError?.serviceException?.text ||
         `HTTP ${res.status}`;
-      console.error(`Infobip WhatsApp send failed (HTTP ${res.status}): ${providerReason}`);
+      console.error(`Infobip WhatsApp fallback send failed (HTTP ${res.status}): ${providerReason}`);
       lastErrorMsg =
         res.status === 401 || res.status === 403
-          ? 'Infobip rejected the API key. Copy an active API key with WhatsApp/SMS permissions from portal.infobip.com and update INFOBIP_API_KEY in your server environment variables.'
-          : `Infobip WhatsApp delivery failed: ${providerReason}`;
+          ? 'Infobip rejected the API key. Copy an active API key with SMS permissions from portal.infobip.com and update INFOBIP_API_KEY in your server environment variables.'
+          : `Infobip delivery failed: ${providerReason}`;
     } catch (err) {
       console.error('Infobip WhatsApp request error:', err instanceof Error ? err.message : String(err));
-      lastErrorMsg = 'Unable to reach Infobip WhatsApp service right now.';
-    }
-  }
-
-  // 2. Fallback / Primary if SMS-only: Infobip SMS API
-  if (status.smsConfigured && status.smsSender) {
-    try {
-      const res = await fetch(`${status.baseUrl}/sms/2/text/advanced`, {
-        method: 'POST',
-        headers: {
-          Authorization: authHeader,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          messages: [
-            {
-              from: status.smsSender,
-              destinations: [{ to: recipientDigits }],
-              text: textBody,
-            },
-          ],
-        }),
-      });
-
-      const body = (await res.json().catch(() => ({}))) as {
-        messages?: Array<{ messageId?: string; status?: { groupName?: string; name?: string; description?: string } }>;
-        requestError?: { serviceException?: { text?: string } };
-      };
-
-      const firstMsg = body.messages?.[0];
-      const msgStatusGroup = firstMsg?.status?.groupName || '';
-      const rejected = !res.ok || msgStatusGroup === 'REJECTED';
-
-      if (!rejected) {
-        return {
-          configured: true,
-          sent: true,
-          channelUsed: 'SMS',
-          messageId: firstMsg?.messageId,
-          recipientCountryCode: split?.countryCode,
-        };
+      if (!lastErrorMsg) {
+        lastErrorMsg = 'Unable to reach Infobip messaging service right now.';
       }
-
-      const providerReason =
-        firstMsg?.status?.description ||
-        body.requestError?.serviceException?.text ||
-        `HTTP ${res.status}`;
-      console.error(`Infobip SMS send failed (HTTP ${res.status}): ${providerReason}`);
-      lastErrorMsg =
-        res.status === 401 || res.status === 403
-          ? 'Infobip rejected the API key. Verify INFOBIP_API_KEY in your server environment variables.'
-          : `Infobip SMS delivery failed: ${providerReason}`;
-    } catch (err) {
-      console.error('Infobip SMS request error:', err instanceof Error ? err.message : String(err));
-      lastErrorMsg = 'Unable to reach Infobip SMS service right now.';
     }
   }
 

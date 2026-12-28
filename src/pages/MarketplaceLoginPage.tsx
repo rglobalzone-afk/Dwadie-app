@@ -142,7 +142,7 @@ export function MarketplaceLoginPage() {
   const handleSendResetCode = async () => {
     const id = identifier.trim();
     if (id.length < 3) {
-      setError('Enter your registered email address, WhatsApp number, or Market ID first.');
+      setError('Enter your registered email address, phone number, or Market ID first.');
       return;
     }
     setError('');
@@ -163,7 +163,7 @@ export function MarketplaceLoginPage() {
       setOtpConfigured(typeof data?.otpConfigured === 'boolean' ? data.otpConfigured : null);
       setResetMessage(
         data?.message ||
-          'If your account matches, a 6-digit reset code has been sent to your WhatsApp number.',
+          'If your account matches, a 6-digit reset code has been sent via SMS to your phone number.',
       );
     } catch {
       setError('Network error. Please check your connection and try again.');
@@ -175,7 +175,7 @@ export function MarketplaceLoginPage() {
   const handleRequestResetHelp = async () => {
     const id = identifier.trim();
     if (id.length < 3) {
-      setError('Enter your registered email address, WhatsApp number, or Market ID first.');
+      setError('Enter your registered email address, phone number, or Market ID first.');
       return;
     }
     setError('');
@@ -213,7 +213,7 @@ export function MarketplaceLoginPage() {
     const id = identifier.trim();
     const code = resetCode.trim();
     if (id.length < 3) {
-      setError('Enter your registered email address, WhatsApp number, or Market ID.');
+      setError('Enter your registered email address, phone number, or Market ID.');
       return;
     }
     if (!/^\d{6}$/.test(code)) {
@@ -434,11 +434,11 @@ export function MarketplaceLoginPage() {
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-blocked') {
-        setError('Google sign-in popup was blocked by your browser. Allow popups or sign in with your email/WhatsApp and password.');
+        setError('Google sign-in popup was blocked by your browser. Allow popups or sign in with your email/phone number and password.');
       } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setError('Google sign-in window was closed before completing.');
       } else if (code === 'auth/unauthorized-domain') {
-        setError('This domain is not yet authorized for Google Sign-In. Please sign in with your email or WhatsApp number and password.');
+        setError('This domain is not yet authorized for Google Sign-In. Please sign in with your email or phone number and password.');
       } else {
         setError(err instanceof Error ? err.message : 'Google sign-in failed.');
       }
@@ -616,7 +616,7 @@ export function MarketplaceLoginPage() {
             <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950">
               <strong className="font-bold">2 quick steps to join the live conversation:</strong>{' '}
               (1) Register below as a <strong>Customer</strong> or choose <strong>Sell as Trader</strong>, then (2) complete{' '}
-              <strong>Account Activation</strong> by confirming your delivery location and WhatsApp number.
+              <strong>Account Activation</strong> by confirming your delivery location and verifying your phone number via SMS.
             </div>
           )}
 
@@ -659,7 +659,7 @@ export function MarketplaceLoginPage() {
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Email, WhatsApp Number, or Market ID
+                        Email, Phone Number, or Market ID
                       </label>
                       <div className="relative">
                         <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -679,15 +679,15 @@ export function MarketplaceLoginPage() {
                       disabled={sendingReset || busy}
                       className="w-full rounded-lg bg-[#07193f] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0e2a66] disabled:opacity-60 transition-colors"
                     >
-                      {sendingReset ? 'Sending code...' : 'Send Reset Code via WhatsApp'}
+                      {sendingReset ? 'Sending code...' : 'Send Reset Code via SMS'}
                     </button>
 
                     <div className="border-t border-slate-200 pt-3">
                       <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
                         <HelpCircle className="h-3.5 w-3.5 text-slate-400" />
                         {otpConfigured === false
-                          ? 'WhatsApp reset is unavailable — ask Dwadie Head Admin for a reset code:'
-                          : 'No WhatsApp access? Ask Dwadie Head Admin for a reset code:'}
+                          ? 'SMS reset is unavailable — ask Dwadie Head Admin for a reset code:'
+                          : 'No SMS access? Ask Dwadie Head Admin for a reset code:'}
                       </p>
                       <input
                         type="text"
@@ -796,7 +796,7 @@ export function MarketplaceLoginPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === 'LOGIN' ? (
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Email / WhatsApp</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Email / Phone Number</label>
                 <div className="relative">
                   <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
@@ -808,7 +808,7 @@ export function MarketplaceLoginPage() {
                     className="w-full rounded-lg border border-slate-200 pl-10 pr-3 py-2.5 text-sm focus:border-violet-600 focus:outline-none"
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">Enter your email address or WhatsApp number with your password below.</p>
+                <p className="mt-1 text-[11px] text-slate-500">Enter your email address or phone number with your password below.</p>
               </div>
             ) : (
               <>
@@ -847,7 +847,7 @@ export function MarketplaceLoginPage() {
                     </div>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">WhatsApp / Phone Number</label>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">Phone Number (SMS)</label>
                     <div className="relative">
                       <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                       <input
@@ -865,7 +865,7 @@ export function MarketplaceLoginPage() {
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Email Address <span className="font-normal text-slate-400">(optional — leave blank to use WhatsApp only)</span>
+                    Email Address <span className="font-normal text-slate-400">(optional — leave blank to use phone only)</span>
                   </label>
                   <input
                     type="email"

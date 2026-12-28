@@ -1820,7 +1820,7 @@ app.post('/api/auth/login', async (req, res) => {
     }
     if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
       res.status(401).json({
-        error: 'Invalid email, WhatsApp number, or password. If you signed up with Google, tap Continue with Google below.',
+        error: 'Invalid email, phone number, or password. If you signed up with Google, tap Continue with Google below.',
       });
       return;
     }
@@ -1850,13 +1850,13 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international WhatsApp number.' });
+      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international phone number.' });
       return;
     }
     const normalized = normalizeWhatsAppNumber(parsed.data.whatsappNumber, parsed.data.countryCode);
     if (!normalized) {
       res.status(400).json({
-        error: 'Enter a valid WhatsApp number (e.g. 0241234567, +233241234567, or an international +countrycode number).',
+        error: 'Enter a valid phone number (e.g. 0241234567, +233241234567, or an international +countrycode number).',
       });
       return;
     }
@@ -1864,7 +1864,7 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
     const providerStatus = getWhatsAppOtpProviderStatus();
     if (!providerStatus.configured) {
       res.status(503).json({
-        error: 'WhatsApp OTP sign-in is not active right now. Sign in with your WhatsApp number and password instead.',
+        error: 'SMS OTP sign-in is not active right now. Sign in with your phone number and password instead.',
         configured: false,
       });
       return;
@@ -1874,7 +1874,7 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
     const user = await findUserByPhoneOrWhatsApp(normalized);
     if (!user) {
       res.status(404).json({
-        error: 'No customer or trader account is registered with this WhatsApp number yet. Please create an account first.',
+        error: 'No customer or trader account is registered with this phone number yet. Please create an account first.',
       });
       return;
     }
@@ -1946,7 +1946,7 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
       if (!delivery.sent) {
         await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
         res.status(delivery.configured ? 502 : 503).json({
-          error: delivery.message || 'Could not deliver the verification code via Infobip. You can also sign in with your WhatsApp number and password.',
+          error: delivery.message || 'Could not deliver the SMS verification code via Infobip. You can also sign in with your phone number and password.',
         });
         return;
       }
@@ -1975,7 +1975,7 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
       if (!delivery.sent) {
         await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
         res.status(delivery.configured ? 502 : 503).json({
-          error: delivery.message || 'Could not deliver the WhatsApp login code right now.',
+          error: delivery.message || 'Could not deliver the SMS login code right now.',
         });
         return;
       }
@@ -1986,10 +1986,10 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
       whatsappNumber: normalized,
       expiresInMinutes,
       retryAfterSeconds: 60,
-      message: `A 6-digit sign-in code has been sent to your WhatsApp (${normalized}).`,
+      message: `A 6-digit sign-in code has been sent via SMS to ${normalized}.`,
     });
   } catch (err) {
-    handleRouteError(res, err, 'Could not send WhatsApp sign-in code.');
+    handleRouteError(res, err, 'Could not send SMS sign-in code.');
   }
 });
 
@@ -1998,7 +1998,7 @@ app.post('/api/auth/whatsapp/login-verify', async (req, res) => {
     const schema = z.object({
       whatsappNumber: z.string().min(6).max(30),
       countryCode: z.string().regex(/^\+?\d{1,3}$/).optional(),
-      code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code sent to your WhatsApp.'),
+      code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit SMS code sent to your phone.'),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -2007,7 +2007,7 @@ app.post('/api/auth/whatsapp/login-verify', async (req, res) => {
     }
     const normalized = normalizeWhatsAppNumber(parsed.data.whatsappNumber, parsed.data.countryCode);
     if (!normalized) {
-      res.status(400).json({ error: 'Invalid WhatsApp phone number.' });
+      res.status(400).json({ error: 'Invalid phone number.' });
       return;
     }
 
@@ -2099,7 +2099,7 @@ app.post('/api/auth/whatsapp/login-verify', async (req, res) => {
     setSessionCookie(res, token, req);
     res.json({ user: await loadActorByUserId(user.id), sessionToken: token });
   } catch (err) {
-    handleRouteError(res, err, 'WhatsApp sign-in failed.');
+    handleRouteError(res, err, 'SMS sign-in failed.');
   }
 });
 
@@ -2145,7 +2145,7 @@ app.post('/api/auth/forgot-password/send', async (req, res) => {
   try {
     const parsed = z.object({ identifier: z.string().trim().min(3).max(160) }).safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Enter your registered email address, WhatsApp number, or Market ID.' });
+      res.status(400).json({ error: 'Enter your registered email address, phone number, or Market ID.' });
       return;
     }
 
@@ -2154,14 +2154,14 @@ app.post('/api/auth/forgot-password/send', async (req, res) => {
       res.json({
         ok: true,
         otpConfigured: false,
-        message: 'WhatsApp reset codes are not active right now. Enter a 6-digit reset code issued by Dwadie Head Admin, or tap "Request Head Admin Reset Help" below.',
+        message: 'SMS reset codes are not active right now. Enter a 6-digit reset code issued by Dwadie Head Admin, or tap "Request Head Admin Reset Help" below.',
       });
       return;
     }
 
     await ensureDbReady();
     const user = await findMarketplaceUserByIdentifier(parsed.data.identifier);
-    const neutralMessage = 'If a customer or trader account matches those details, a 6-digit password reset code has been sent to its WhatsApp number.';
+    const neutralMessage = 'If a customer or trader account matches those details, a 6-digit password reset code has been sent via SMS to its phone number.';
 
     if (!user || (user.role !== 'CUSTOMER' && user.role !== 'TRADER')) {
       res.json({ ok: true, otpConfigured: true, message: neutralMessage });
@@ -2251,7 +2251,7 @@ app.post('/api/auth/forgot-password/send', async (req, res) => {
       });
       if (!delivery.sent) {
         await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
-        res.status(502).json({ error: 'Could not deliver the WhatsApp reset code right now. You can request Head Admin Reset Help instead.' });
+        res.status(502).json({ error: 'Could not deliver the SMS reset code right now. You can request Head Admin Reset Help instead.' });
         return;
       }
     }
@@ -2269,7 +2269,7 @@ app.post('/api/auth/forgot-password/request-help', async (req, res) => {
       contactNote: z.string().trim().max(240).optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Enter your registered email address, WhatsApp number, or Market ID.' });
+      res.status(400).json({ error: 'Enter your registered email address, phone number, or Market ID.' });
       return;
     }
 
@@ -2504,12 +2504,12 @@ app.post('/api/admin/users/issue-reset-code', requireRoles('MAIN_HEAD_ADMIN'), a
   try {
     const parsed = z.object({ identifier: z.string().trim().min(3).max(160) }).safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Enter the customer or trader email, WhatsApp number, or Market ID.' });
+      res.status(400).json({ error: 'Enter the customer or trader email, phone number, or Market ID.' });
       return;
     }
     const user = await findMarketplaceUserByIdentifier(parsed.data.identifier);
     if (!user || (user.role !== 'CUSTOMER' && user.role !== 'TRADER')) {
-      res.status(404).json({ error: 'No customer or trader account matched that email, WhatsApp number, or Market ID.' });
+      res.status(404).json({ error: 'No customer or trader account matched that email, phone number, or Market ID.' });
       return;
     }
 
@@ -2861,7 +2861,7 @@ app.post('/api/auth/register/customer', async (req, res) => {
     const normalizedPhone = normalizeWhatsAppNumber(body.phone);
     if (!normalizedPhone) {
       res.status(400).json({
-        error: 'Enter a valid Ghanaian (+233) or international WhatsApp phone number.',
+        error: 'Enter a valid Ghanaian (+233) or international phone number.',
       });
       return;
     }
@@ -2874,13 +2874,13 @@ app.post('/api/auth/register/customer', async (req, res) => {
       res.status(409).json({
         error: rawEmail
           ? 'An account with this email already exists.'
-          : 'An account with this WhatsApp number already exists.',
+          : 'An account with this phone number already exists.',
       });
       return;
     }
     const existingPhone = await findUserByPhoneOrWhatsApp(normalizedPhone);
     if (existingPhone) {
-      res.status(409).json({ error: 'An account with this WhatsApp/phone number already exists.' });
+      res.status(409).json({ error: 'An account with this phone number already exists.' });
       return;
     }
 
@@ -3001,7 +3001,7 @@ app.post('/api/auth/register/trader', async (req, res) => {
     const normalizedPhone = normalizeWhatsAppNumber(body.phone);
     if (!normalizedPhone) {
       res.status(400).json({
-        error: 'Enter a valid Ghanaian (+233) or international WhatsApp phone number.',
+        error: 'Enter a valid Ghanaian (+233) or international phone number.',
       });
       return;
     }
@@ -3014,13 +3014,13 @@ app.post('/api/auth/register/trader', async (req, res) => {
       res.status(409).json({
         error: rawEmail
           ? 'An account with this email already exists.'
-          : 'An account with this WhatsApp number already exists.',
+          : 'An account with this phone number already exists.',
       });
       return;
     }
     const existingPhone = await findUserByPhoneOrWhatsApp(normalizedPhone);
     if (existingPhone) {
-      res.status(409).json({ error: 'An account with this WhatsApp/phone number already exists.' });
+      res.status(409).json({ error: 'An account with this phone number already exists.' });
       return;
     }
 
@@ -3309,7 +3309,7 @@ app.get('/api/auth/whatsapp/status', requireAuth, async (req: AuthRequest, res) 
       missingEnv: providerStatus.missingEnv,
     });
   } catch (err) {
-    handleRouteError(res, err, 'Could not load WhatsApp activation status.');
+    handleRouteError(res, err, 'Could not load SMS verification status.');
   }
 });
 
@@ -3322,14 +3322,14 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international WhatsApp phone number.' });
+      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international phone number.' });
       return;
     }
 
     const normalized = normalizeWhatsAppNumber(parsed.data.whatsappNumber, parsed.data.countryCode);
     if (!normalized) {
       res.status(400).json({
-        error: 'Enter a valid WhatsApp phone number (e.g. 0241234567, +233241234567, or an international +countrycode number).',
+        error: 'Enter a valid phone number (e.g. 0241234567, +233241234567, or an international +countrycode number).',
       });
       return;
     }
@@ -3425,7 +3425,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
         return;
       }
 
-      const deliveredViaLabel = delivery.channelUsed === 'SMS' ? 'SMS' : 'WhatsApp';
+      const deliveredViaLabel = delivery.channelUsed === 'WHATSAPP' ? 'WhatsApp' : 'SMS';
 
       await logAuditEvent({
         actorUserId: actor.userId,
@@ -3437,7 +3437,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
         newValue: {
           whatsappNumber: normalized,
           provider: 'INFOBIP',
-          channelUsed: delivery.channelUsed ?? 'WHATSAPP',
+          channelUsed: delivery.channelUsed ?? 'SMS',
           recipientCountryCode: delivery.recipientCountryCode,
           messageId: delivery.messageId ?? null,
         },
@@ -3446,7 +3446,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
       res.json({
         ok: true,
         provider: 'INFOBIP',
-        channelUsed: delivery.channelUsed ?? 'WHATSAPP',
+        channelUsed: delivery.channelUsed ?? 'SMS',
         whatsappNumber: normalized,
         expiresInMinutes,
         retryAfterSeconds: 60,
@@ -3486,7 +3486,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
         .set({ usedAt: new Date() })
         .where(eq(verificationCodes.id, created.id));
       res.status(delivery.configured ? 502 : 503).json({
-        error: delivery.message || 'Could not send the verification code via WhatsApp.',
+        error: delivery.message || 'Could not send the verification code via SMS.',
         configured: delivery.configured,
         provider: 'NOVU',
         novuConfigured: delivery.configured,
@@ -3510,10 +3510,10 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
       whatsappNumber: normalized,
       expiresInMinutes,
       retryAfterSeconds: 60,
-      message: `A 6-digit verification code has been sent via WhatsApp to ${normalized}.`,
+      message: `A 6-digit verification code has been sent via SMS to ${normalized}.`,
     });
   } catch (err) {
-    handleRouteError(res, err, 'Could not send WhatsApp verification code.');
+    handleRouteError(res, err, 'Could not send SMS verification code.');
   }
 });
 
@@ -3521,7 +3521,7 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
   try {
     const actor = req.actor!;
     const schema = z.object({
-      code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code sent to your WhatsApp.'),
+      code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit SMS code sent to your phone.'),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -3666,7 +3666,7 @@ app.post('/api/auth/whatsapp/verify-code', requireAuth, async (req: AuthRequest,
       whatsappVerifiedAt: result.verifiedAt,
     });
   } catch (err) {
-    handleRouteError(res, err, 'Could not verify WhatsApp code.');
+    handleRouteError(res, err, 'Could not verify SMS code.');
   }
 });
 
@@ -4218,13 +4218,13 @@ app.post('/api/customer/activation-details', requireRoles('CUSTOMER'), async (re
 
     const normalizedPhone = normalizeWhatsAppNumber(body.whatsappNumber, body.countryCode);
     if (!normalizedPhone) {
-      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international WhatsApp number.' });
+      res.status(400).json({ error: 'Enter a valid Ghanaian (+233) or international phone number.' });
       return;
     }
 
     const existingOwner = await findUserByPhoneOrWhatsApp(normalizedPhone);
     if (existingOwner && existingOwner.id !== actor.userId) {
-      res.status(409).json({ error: 'This WhatsApp number is already linked to another Dwadie account.' });
+      res.status(409).json({ error: 'This phone number is already linked to another Dwadie account.' });
       return;
     }
 
@@ -4565,14 +4565,14 @@ app.post('/api/payments/customer-activation', requireRoles('CUSTOMER'), async (r
     if (!customer.areaId || !hasWhatsApp) {
       res.status(400).json({
         code: 'ACTIVATION_DETAILS_REQUIRED',
-        error: 'Please provide your delivery location and WhatsApp number before completing account activation.',
+        error: 'Please provide your delivery location and phone number before completing account activation.',
       });
       return;
     }
     if (!freshUser?.whatsappVerified) {
       res.status(400).json({
         code: 'WHATSAPP_VERIFICATION_REQUIRED',
-        error: 'Please verify your WhatsApp number with the 6-digit activation code before paying the activation fee.',
+        error: 'Please verify your phone number with the 6-digit SMS activation code before paying the activation fee.',
       });
       return;
     }
@@ -4775,13 +4775,13 @@ app.post('/api/wallet/pay-activation', requireRoles('CUSTOMER'), async (req: Aut
         .limit(1);
       if (!cp.areaId || !(freshUser?.whatsappNumber || freshUser?.phone)) {
         throw Object.assign(
-          new Error('Please provide your delivery location and WhatsApp number before completing account activation.'),
+          new Error('Please provide your delivery location and phone number before completing account activation.'),
           { statusCode: 400, code: 'ACTIVATION_DETAILS_REQUIRED' },
         );
       }
       if (!freshUser?.whatsappVerified) {
         throw Object.assign(
-          new Error('Please verify your WhatsApp number with the 6-digit activation code before paying the activation fee.'),
+          new Error('Please verify your phone number with the 6-digit SMS activation code before paying the activation fee.'),
           { statusCode: 400, code: 'WHATSAPP_VERIFICATION_REQUIRED' },
         );
       }

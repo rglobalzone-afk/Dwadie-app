@@ -122,7 +122,7 @@ export function ActivationGateModal({
       };
       if (!res.ok) {
         if (data.retryAfterSeconds) setOtpCooldown(data.retryAfterSeconds);
-        setError(data.error || 'Could not send the WhatsApp verification code.');
+        setError(data.error || 'Could not send the SMS verification code.');
         return false;
       }
       setOtpSentTo(data.whatsappNumber || targetNumber);
@@ -139,7 +139,7 @@ export function ActivationGateModal({
     setError('');
     setFeedback('');
     if (!whatsappNumber.trim()) {
-      setError('Please enter your WhatsApp phone number.');
+      setError('Please enter your phone number.');
       return;
     }
     if (!areaId) {
@@ -164,7 +164,7 @@ export function ActivationGateModal({
         location?: { area: string; city: string; covered: boolean; deliveryPoint?: { name: string; deliveryCode: string } | null };
       };
       if (!res.ok) {
-        setError(data.error || 'Could not save your location and WhatsApp number.');
+        setError(data.error || 'Could not save your location and phone number.');
         return;
       }
       const savedNumber = data.whatsappNumber || whatsappNumber.trim();
@@ -182,7 +182,7 @@ export function ActivationGateModal({
             `Details saved! Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}). Complete activation below.`,
           );
         } else {
-          setFeedback('Location and verified WhatsApp number saved. Complete activation below.');
+          setFeedback('Location and verified phone number saved. Complete activation below.');
         }
       } else {
         // Automatically send the 6-digit WhatsApp verification code right away
@@ -199,7 +199,7 @@ export function ActivationGateModal({
     setFeedback('');
     const trimmed = otpCode.trim();
     if (!/^\d{6}$/.test(trimmed)) {
-      setError('Enter the 6-digit code sent to your WhatsApp.');
+      setError('Enter the 6-digit SMS code sent to your phone.');
       return;
     }
     setOtpVerifying(true);
@@ -220,7 +220,7 @@ export function ActivationGateModal({
       setLocalVerified(true);
       setOtpCode('');
       setOtpSentTo(null);
-      setFeedback(`WhatsApp number ${data.whatsappNumber || whatsappNumber} verified! Complete your one-time activation fee below.`);
+      setFeedback(`Phone number ${data.whatsappNumber || whatsappNumber} verified via SMS! Complete your one-time activation fee below.`);
       await refreshAuth();
     } finally {
       setOtpVerifying(false);
@@ -368,8 +368,8 @@ export function ActivationGateModal({
         </h2>
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
           {!user
-            ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, verify your WhatsApp number with a 6-digit code, then complete activation.'
-            : 'Complete activation in 3 quick steps: confirm your location & WhatsApp number, verify the 6-digit WhatsApp code, then pay the one-time activation fee.'}
+            ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, verify your phone number with a 6-digit SMS code, then complete activation.'
+            : 'Complete activation in 3 quick steps: confirm your location & phone number, verify the 6-digit SMS code, then pay the one-time activation fee.'}
         </p>
 
         {/* Step clarity indicator */}
@@ -402,7 +402,7 @@ export function ActivationGateModal({
                     : 'border-slate-200 bg-slate-50 text-slate-500'
               }`}
             >
-              2. Verify WhatsApp
+              2. Verify SMS
             </div>
             <div
               className={`rounded-xl border px-2.5 py-2 font-semibold ${
@@ -432,7 +432,7 @@ export function ActivationGateModal({
             <ul className="mb-3 space-y-1.5 text-xs text-slate-600">
               <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Join every verified trader&apos;s live room</li>
               <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Chat, raise hand, speak &amp; bargain directly</li>
-              <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Get Delivery Point or Special Delivery updates on WhatsApp</li>
+              <li className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" /> Get Delivery Point or Special Delivery updates via SMS</li>
             </ul>
             <button
               onClick={() => {
@@ -470,10 +470,10 @@ export function ActivationGateModal({
               <form onSubmit={handleSaveDetails} className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
                 <p className="text-xs font-bold text-[#07193f] flex items-center gap-1.5">
                   <MapPin className="h-4 w-4 text-[#07193f]" />
-                  Step 1 — Your Delivery Location &amp; WhatsApp Number
+                  Step 1 — Your Delivery Location &amp; Phone Number
                 </p>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">WhatsApp Number</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Phone Number (SMS)</label>
                   <div className="relative">
                     <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                     <input
@@ -486,7 +486,7 @@ export function ActivationGateModal({
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    We&apos;ll send a 6-digit verification code to this WhatsApp number before payment.
+                    We&apos;ll send a 6-digit SMS verification code to this phone number before payment.
                   </p>
                 </div>
 
@@ -532,19 +532,19 @@ export function ActivationGateModal({
                   disabled={detailsBusy || otpSending}
                   className="w-full rounded-xl bg-[#07193f] py-2.5 text-xs font-bold text-white hover:bg-[#12337d] disabled:opacity-60 transition-colors"
                 >
-                  {detailsBusy || otpSending ? 'Saving & Sending Code...' : 'Save & Send WhatsApp Verification Code'}
+                  {detailsBusy || otpSending ? 'Saving & Sending Code...' : 'Save & Send SMS Verification Code'}
                 </button>
               </form>
             )}
 
-            {/* Step 2: Mandatory WhatsApp 6-Digit Code Verification */}
+            {/* Step 2: Mandatory SMS 6-Digit Code Verification */}
             {isCustomer && activeCustomerStep === 2 && (
               <div className="space-y-3 rounded-2xl border border-emerald-200/90 bg-emerald-50/50 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-xs font-bold text-[#07193f] flex items-center gap-1.5">
                       <MessageCircle className="h-4 w-4 text-[#066e5e]" />
-                      Step 2 — Verify Your WhatsApp Number
+                      Step 2 — Verify Your Phone Number (SMS)
                     </p>
                     <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
                       Enter the 6-digit activation code sent to{' '}
@@ -576,14 +576,14 @@ export function ActivationGateModal({
                       ? 'Sending Verification Code...'
                       : otpCooldown > 0
                         ? `Wait ${otpCooldown}s to Resend Code`
-                        : 'Send WhatsApp Code to Activate'}
+                        : 'Send SMS Code to Activate'}
                   </button>
                 )}
 
                 <form onSubmit={handleVerifyOtp} className="space-y-2.5">
                   <div>
                     <label htmlFor="activation-whatsapp-otp" className="mb-1 block text-xs font-semibold text-slate-700">
-                      6-Digit WhatsApp Code
+                      6-Digit SMS Code
                     </label>
                     <input
                       id="activation-whatsapp-otp"
@@ -602,7 +602,7 @@ export function ActivationGateModal({
                     disabled={otpVerifying || otpCode.length !== 6}
                     className="w-full rounded-xl bg-[#066e5e] py-2.5 text-xs font-bold text-white hover:bg-[#05584b] disabled:opacity-55 transition-colors"
                   >
-                    {otpVerifying ? 'Verifying...' : 'Verify WhatsApp Code'}
+                    {otpVerifying ? 'Verifying...' : 'Verify SMS Code'}
                   </button>
                 </form>
 
@@ -623,8 +623,8 @@ export function ActivationGateModal({
                       : otpCooldown > 0
                         ? `Resend in ${otpCooldown}s`
                         : otpSentTo
-                          ? 'Resend WhatsApp Code'
-                          : 'Send WhatsApp Code'}
+                          ? 'Resend SMS Code'
+                          : 'Send SMS Code'}
                   </button>
                 </div>
               </div>
@@ -638,10 +638,10 @@ export function ActivationGateModal({
                     <div className="space-y-0.5 min-w-0">
                       <p className="font-bold flex items-center gap-1.5">
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                        Location &amp; WhatsApp Verified
+                        Location &amp; Phone Verified
                       </p>
                       <p className="truncate text-[11px] text-emerald-900">
-                        WhatsApp: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong> (Verified)
+                        Phone: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong> (SMS Verified)
                       </p>
                       <p className="truncate text-[11px] text-emerald-900">
                         Delivery:{' '}

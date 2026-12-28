@@ -422,7 +422,7 @@ export function CustomerAccountPage() {
                 }}
                 onActivated={() => {
                   setNav('DASHBOARD');
-                  setMessage('Account activated! Your delivery location and WhatsApp number are verified — you can now join live market rooms and place orders.');
+                  setMessage('Account activated! Your delivery location and phone number are verified via SMS — you can now join live market rooms and place orders.');
                   if (typeof window !== 'undefined' && (window.location.search.includes('activate=1') || window.location.pathname === '/activate')) {
                     window.history.replaceState({}, '', '/account');
                   }
@@ -439,7 +439,7 @@ export function CustomerAccountPage() {
                         Complete Your Account Activation
                       </p>
                       <p className="leading-relaxed text-amber-900">
-                        Confirm your <strong>delivery location</strong> and <strong>WhatsApp number</strong>, then pay the one-time activation fee ({sym} {fee}) to join live conversations, bargain, and place orders.
+                        Confirm your <strong>delivery location</strong> and <strong>phone number</strong> (SMS verification), then pay the one-time activation fee ({sym} {fee}) to join live conversations, bargain, and place orders.
                       </p>
                     </div>
                     <button
@@ -482,7 +482,7 @@ export function CustomerAccountPage() {
                             className="inline-flex items-center gap-1.5 rounded-lg bg-[#fef3c7] border border-[#f5c418] px-3 py-1 text-xs font-bold text-[#07193f] hover:bg-[#fde68a]"
                           >
                             <Lock className="h-3.5 w-3.5" />
-                            Complete Activation (Location, WhatsApp &amp; {sym} {fee})
+                            Complete Activation (Location, SMS &amp; {sym} {fee})
                           </button>
                         )}
                         <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-600">

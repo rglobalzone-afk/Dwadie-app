@@ -331,7 +331,7 @@ export function AdminCustomersPanel({ currencySymbol }: { currencySymbol: string
                       )}
                       {c.whatsappVerified && (
                         <span className="rounded-full border border-teal-500/40 bg-teal-950/60 px-2 py-0.5 text-[10px] font-semibold text-teal-300">
-                          WhatsApp Verified
+                          SMS Verified
                         </span>
                       )}
                     </div>

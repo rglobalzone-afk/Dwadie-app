@@ -87,7 +87,7 @@ export function WhatsAppVerificationCard() {
   const missingEnvList =
     status?.missingEnv && status.missingEnv.length > 0
       ? status.missingEnv
-      : ['INFOBIP_BASE_URL', 'INFOBIP_API_KEY', 'INFOBIP_WHATSAPP_SENDER (or INFOBIP_SMS_SENDER)'];
+      : ['INFOBIP_BASE_URL', 'INFOBIP_API_KEY', 'INFOBIP_SMS_SENDER'];
 
   const handleSendCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,7 +95,7 @@ export function WhatsAppVerificationCard() {
     setMessage('');
     const trimmedPhone = phone.trim();
     if (!trimmedPhone) {
-      setError('Enter your WhatsApp phone number first.');
+      setError('Enter your phone number first.');
       return;
     }
 
@@ -147,7 +147,7 @@ export function WhatsAppVerificationCard() {
       setCodeSentTo(data.whatsappNumber || trimmedPhone);
       setShowCodeInput(true);
       setCooldown(data.retryAfterSeconds ?? 60);
-      setMessage(data.message || 'Verification code sent via WhatsApp.');
+      setMessage(data.message || 'Verification code sent via SMS.');
     } finally {
       setSending(false);
     }
@@ -159,7 +159,7 @@ export function WhatsAppVerificationCard() {
     setMessage('');
     const trimmed = code.trim();
     if (!/^\d{6}$/.test(trimmed)) {
-      setError('Enter the 6-digit verification code sent to your WhatsApp.');
+      setError('Enter the 6-digit verification code sent to your phone via SMS.');
       return;
     }
 
@@ -199,7 +199,7 @@ export function WhatsAppVerificationCard() {
       setCode('');
       setCodeSentTo(null);
       setShowCodeInput(false);
-      setMessage(`WhatsApp number ${data.whatsappNumber || phone.trim()} is now verified and active.`);
+      setMessage(`Phone number ${data.whatsappNumber || phone.trim()} is now verified via SMS and active.`);
       await refreshAuth();
     } finally {
       setVerifying(false);
@@ -212,10 +212,10 @@ export function WhatsAppVerificationCard() {
         <div>
           <h2 className="font-display text-lg font-bold text-[#07193f] flex items-center gap-2">
             <MessageCircle className="h-5 w-5 text-[#066e5e]" />
-            WhatsApp Number Activation
+            SMS Phone Number Verification
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Verify your Ghanaian (<span className="font-mono">+233</span>) or international WhatsApp number via {activeProviderLabel} to receive one-time activation codes and delivery updates.
+            Verify your Ghanaian (<span className="font-mono">+233</span>) or international phone number via {activeProviderLabel} SMS to receive one-time activation codes and delivery updates.
           </p>
         </div>
 
@@ -234,20 +234,20 @@ export function WhatsAppVerificationCard() {
 
       {isVerified && verifiedNumber && (
         <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-4 py-3 text-xs text-emerald-900">
-          Active WhatsApp number: <strong className="font-mono">{verifiedNumber}</strong>. You can update and re-verify it below anytime.
+          Active verified phone number: <strong className="font-mono">{verifiedNumber}</strong>. You can update and re-verify it via SMS below anytime.
         </div>
       )}
 
       {status && !isProviderConfigured && (
         <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-4 py-3 text-xs leading-relaxed text-amber-900">
-          <strong>Infobip Messaging Center setup pending:</strong> Add{' '}
+          <strong>Infobip SMS setup pending:</strong> Add{' '}
           {missingEnvList.map((name, idx) => (
             <React.Fragment key={name}>
               <span className="font-mono font-semibold">{name}</span>
               {idx < missingEnvList.length - 1 ? ', ' : ''}
             </React.Fragment>
           ))}{' '}
-          in your server environment variables (from <span className="font-mono">portal.infobip.com</span> → API Keys &amp; Senders) to turn on live WhatsApp &amp; SMS OTP delivery for Ghana (<span className="font-mono">+233</span>) and international numbers.
+          in your server environment variables (from <span className="font-mono">portal.infobip.com</span> → API Keys &amp; Senders) to turn on live SMS OTP delivery for Ghana (<span className="font-mono">+233</span>) and international numbers.
         </div>
       )}
 
@@ -264,7 +264,7 @@ export function WhatsAppVerificationCard() {
 
       <form onSubmit={handleSendCode} className="space-y-2">
         <label htmlFor="whatsapp-number-input" className="block text-xs font-semibold text-slate-700">
-          WhatsApp Phone Number
+          Phone Number (SMS Verification)
         </label>
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
           <div className="flex flex-1 gap-2">
@@ -301,7 +301,7 @@ export function WhatsAppVerificationCard() {
                 ? `Resend in ${cooldown}s`
                 : codeSentTo
                   ? 'Resend Code'
-                  : 'Send WhatsApp Code'}
+                  : 'Send SMS Code'}
           </button>
         </div>
         <p className="text-[11px] text-slate-500">
