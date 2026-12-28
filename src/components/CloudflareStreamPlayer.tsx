@@ -13,6 +13,7 @@ import {
   MapPin,
   RefreshCw,
   Minimize2,
+  SwitchCamera,
 } from 'lucide-react';
 
 interface CloudflareStreamPlayerProps {
@@ -63,6 +64,8 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
 
   const [camEnabled, setCamEnabled] = useState(true);
   const [micEnabled, setMicEnabled] = useState(true);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [switchingCam, setSwitchingCam] = useState(false);
   const [muted, setMuted] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [broadcasting, setBroadcasting] = useState(false);
@@ -113,7 +116,7 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
       setError(null);
       try {
         const rawStream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode },
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
@@ -332,6 +335,94 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
     }
   };
 
+  const flipCamera = async () => {
+    if (!isHost || switchingCam) return;
+    const nextFacing: 'user' | 'environment' = facingMode === 'user' ? 'environment' : 'user';
+    const currentStream = localStreamRef.current;
+
+    if (!currentStream) {
+      setFacingMode(nextFacing);
+      return;
+    }
+
+    setSwitchingCam(true);
+    setError(null);
+    const oldVideoTrack = currentStream.getVideoTracks()[0] || null;
+    const oldDeviceId = oldVideoTrack?.getSettings?.().deviceId;
+
+    const acquireNewVideoStream = async (): Promise<MediaStream> => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: { exact: nextFacing } },
+          audio: false,
+        });
+      } catch {
+        // Fallback: enumerate physical cameras and pick a different deviceId
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+          if (videoInputs.length > 1) {
+            const labelMatch = videoInputs.find((d) =>
+              nextFacing === 'environment'
+                ? /back|rear|environment/i.test(d.label)
+                : /front|user|selfie/i.test(d.label),
+            );
+            const fallbackOther = videoInputs.find((d) => d.deviceId && d.deviceId !== oldDeviceId);
+            const chosen = labelMatch && labelMatch.deviceId !== oldDeviceId ? labelMatch : fallbackOther;
+            if (chosen?.deviceId) {
+              return await navigator.mediaDevices.getUserMedia({
+                video: { width: { ideal: 1280 }, height: { ideal: 720 }, deviceId: { exact: chosen.deviceId } },
+                audio: false,
+              });
+            }
+          }
+        } catch {
+          // fall through to soft facingMode constraint
+        }
+        return await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: nextFacing },
+          audio: false,
+        });
+      }
+    };
+
+    try {
+      const nextStream = await acquireNewVideoStream();
+      const newVideoTrack = nextStream.getVideoTracks()[0];
+      if (!newVideoTrack) {
+        nextStream.getTracks().forEach((t) => t.stop());
+        throw new Error('No camera stream available.');
+      }
+      newVideoTrack.enabled = camEnabled;
+
+      // Replace outbound WebRTC track cleanly without dropping the live broadcast
+      const pc = pcRef.current;
+      if (pc) {
+        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (videoSender) {
+          await videoSender.replaceTrack(newVideoTrack);
+        }
+      }
+
+      if (oldVideoTrack) {
+        currentStream.removeTrack(oldVideoTrack);
+        oldVideoTrack.stop();
+      }
+      currentStream.addTrack(newVideoTrack);
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = currentStream;
+        await videoRef.current.play().catch(() => {});
+      }
+
+      setFacingMode(nextFacing);
+    } catch (err) {
+      setError(err instanceof Error ? `Could not switch camera: ${err.message}` : 'Could not switch camera.');
+    } finally {
+      setSwitchingCam(false);
+    }
+  };
+
   const toggleFullscreen = () => {
     if (!containerRef.current) return;
     if (document.fullscreenElement) {
@@ -355,7 +446,9 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
         playsInline
         autoPlay
         muted={isHost || muted}
-        className={`h-full w-full ${fitMode === 'contain' ? 'object-contain bg-black' : 'object-cover'}`}
+        className={`h-full w-full ${fitMode === 'contain' ? 'object-contain bg-black' : 'object-cover'} ${
+          isHost && facingMode === 'user' ? 'scale-x-[-1]' : ''
+        }`}
       />
 
       {/* Top status badges (hidden in viewerMode where the overlay header shows host & live status) */}
@@ -451,7 +544,7 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
         </div>
       ) : (
         <div
-          className={`absolute inset-x-0 flex items-end justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 pt-10 sm:px-4 ${
+          className={`absolute inset-x-0 z-20 flex items-end justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 pt-10 sm:px-4 ${
             fullStage ? 'bottom-0 pb-3' : 'bottom-0 pb-3'
           }`}
         >
@@ -490,6 +583,17 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
                   title={camEnabled ? 'Turn Camera Off' : 'Turn Camera On'}
                 >
                   {camEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  disabled={switchingCam}
+                  onClick={() => void flipCamera()}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-white/25 bg-black/60 px-2.5 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25 disabled:opacity-50"
+                  title={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
+                  aria-label={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
+                >
+                  <SwitchCamera className="h-4 w-4" />
+                  <span>{facingMode === 'user' ? 'Back' : 'Front'}</span>
                 </button>
               </>
             )}

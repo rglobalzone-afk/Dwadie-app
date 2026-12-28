@@ -11746,6 +11746,8 @@ async function startServer() {
           throw new Error('Schema bootstrap did not complete');
         }
         await seedStarterMarketplaceData();
+        invalidateLocationsCache();
+        invalidateMarketplaceCache();
         await ensureHeadAdminFromEnv();
         await loadLocationsTreeWithRetry();
         console.log('Database bootstrap & marketplace catalog ready.');

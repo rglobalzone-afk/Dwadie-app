@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   Maximize2,
   Minimize2,
+  SwitchCamera,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 
@@ -351,14 +352,46 @@ export function LiveKitStage({
 
   const flipCamera = async () => {
     const room = roomRef.current;
-    if (!room || !camOn) return;
-    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
+    const nextFacing: 'user' | 'environment' = facingMode === 'user' ? 'environment' : 'user';
+    if (!room || !camOn) {
+      setFacingMode(nextFacing);
+      onNotice?.(
+        nextFacing === 'environment'
+          ? 'Back camera selected. Turn on your camera to broadcast with the rear lens.'
+          : 'Front camera selected. Turn on your camera to broadcast with the selfie lens.',
+      );
+      return;
+    }
     setMediaBusy(true);
     try {
       const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
       const localVideo = camPub?.track as LocalVideoTrack | undefined;
+      const oldDeviceId = localVideo?.mediaStreamTrack?.getSettings?.().deviceId;
+
       if (localVideo && typeof localVideo.restartTrack === 'function') {
-        await localVideo.restartTrack({ facingMode: nextFacing });
+        let switchedByDevice = false;
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+          if (videoInputs.length > 1) {
+            const labelMatch = videoInputs.find((d) =>
+              nextFacing === 'environment'
+                ? /back|rear|environment/i.test(d.label)
+                : /front|user|selfie/i.test(d.label),
+            );
+            const other = videoInputs.find((d) => d.deviceId && d.deviceId !== oldDeviceId);
+            const chosen = labelMatch && labelMatch.deviceId !== oldDeviceId ? labelMatch : other;
+            if (chosen?.deviceId) {
+              await localVideo.restartTrack({ deviceId: { exact: chosen.deviceId } });
+              switchedByDevice = true;
+            }
+          }
+        } catch {
+          // fall through to facingMode constraint
+        }
+        if (!switchedByDevice) {
+          await localVideo.restartTrack({ facingMode: nextFacing });
+        }
       } else {
         await room.localParticipant.setCameraEnabled(false);
         await room.localParticipant.setCameraEnabled(true, { facingMode: nextFacing });
@@ -524,7 +557,7 @@ export function LiveKitStage({
             )}
           </div>
         ) : (
-          <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-medium text-white drop-shadow">
               {hostTile ? `${hostTile.displayName} ${hostTile.role === 'HOST' ? '(Host)' : ''}` : traderName}
             </div>
@@ -561,15 +594,17 @@ export function LiveKitStage({
                   </button>
                 )}
 
-                {canPublishVideo && camOn && (
+                {canPublishVideo && (
                   <button
+                    type="button"
                     disabled={mediaBusy}
                     onClick={() => void flipCamera()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-black/70 border border-white/25 px-2.5 py-2 text-xs text-white hover:bg-white/20"
-                    title="Switch front/rear camera"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-black/70 px-2.5 py-2 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-50"
+                    title={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
+                    aria-label={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Flip
+                    <SwitchCamera className="h-3.5 w-3.5" />
+                    {facingMode === 'user' ? 'Back' : 'Front'}
                   </button>
                 )}
 

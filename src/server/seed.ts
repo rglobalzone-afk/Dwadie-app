@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   platformSettings,
@@ -36,6 +39,365 @@ const DEFAULT_CATEGORIES = [
   { slug: 'other-products', name: 'Other Products', description: 'Everyday essentials & general market goods', iconKey: 'package', imageUrl: '/images/product_greens.jpg', subcategories: ['General', 'Gifts', 'Seasonal'], sortOrder: 19 },
 ];
 
+interface BundledLocationFile {
+  countries: Array<{ id: string; code: string; name: string; currencyCode?: string; phonePrefix?: string; active?: boolean }>;
+  regions: Array<{ id: string; countryId: string; code: string; name: string; active?: boolean }>;
+  cities: Array<{ id: string; regionId: string; code: string; name: string; active?: boolean }>;
+  areas: Array<{
+    id: string;
+    cityId: string;
+    code: string;
+    name: string;
+    district?: string;
+    landmark?: string;
+    serviceZone?: string;
+    deliveryPointEnabled?: boolean;
+    homeDeliveryEnabled?: boolean;
+    premiumDeliveryEnabled?: boolean;
+    active?: boolean;
+  }>;
+  deliveryPoints?: Array<{
+    id: string;
+    deliveryCode: string;
+    name: string;
+    countryId: string;
+    regionId: string;
+    cityId: string;
+    areaId: string;
+    district?: string;
+    landmark?: string;
+    streetAddress: string;
+    pickupInstructions?: string;
+    operatingHours?: string;
+    capacityUnits?: number;
+    active?: boolean;
+  }>;
+  collectionCentres?: Array<{
+    id: string;
+    collectionCode: string;
+    name: string;
+    countryId: string;
+    regionId: string;
+    cityId: string;
+    areaId: string;
+    streetAddress: string;
+    operatingHours?: string;
+    capacityUnits?: number;
+    active?: boolean;
+  }>;
+}
+
+function loadBundledGhanaLocations(): BundledLocationFile | null {
+  try {
+    const filePath = path.resolve(process.cwd(), 'src/data/ghanaLocations.json');
+    if (!fs.existsSync(filePath)) return null;
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<BundledLocationFile>;
+    if (
+      Array.isArray(raw.countries) &&
+      raw.countries.length > 0 &&
+      Array.isArray(raw.regions) &&
+      Array.isArray(raw.cities) &&
+      Array.isArray(raw.areas)
+    ) {
+      return raw as BundledLocationFile;
+    }
+  } catch (err) {
+    console.warn('Could not read bundled ghanaLocations.json:', err instanceof Error ? err.message : String(err));
+  }
+  return null;
+}
+
+async function seedFullGhanaLocationsIdempotent(): Promise<{ addedLocations: boolean; regionCount: number; cityCount: number; areaCount: number }> {
+  const bundled = loadBundledGhanaLocations();
+  if (!bundled) {
+    // Fallback minimal seed only if JSON file is somehow absent
+    const existingCountries = await db.select({ id: countries.id }).from(countries).limit(1);
+    if (existingCountries.length > 0) {
+      return { addedLocations: false, regionCount: 0, cityCount: 0, areaCount: 0 };
+    }
+    const [gh] = await db
+      .insert(countries)
+      .values({ code: 'GH', name: 'Ghana', currencyCode: 'GHS', phonePrefix: '+233', active: true })
+      .onConflictDoNothing({ target: countries.code })
+      .returning();
+    if (!gh) return { addedLocations: false, regionCount: 0, cityCount: 0, areaCount: 0 };
+    const [ga] = await db
+      .insert(regions)
+      .values({ countryId: gh.id, code: 'GA', name: 'Greater Accra Region', active: true })
+      .onConflictDoNothing({ target: [regions.countryId, regions.code] })
+      .returning();
+    if (ga) {
+      const [acc] = await db
+        .insert(cities)
+        .values({ regionId: ga.id, code: 'ACC', name: 'Accra', active: true })
+        .onConflictDoNothing({ target: [cities.regionId, cities.code] })
+        .returning();
+      if (acc) {
+        await db
+          .insert(areas)
+          .values({ cityId: acc.id, code: 'TUDU', name: 'Tudu / Makola', serviceZone: 'ACC-CENTRAL', active: true })
+          .onConflictDoNothing({ target: [areas.cityId, areas.code] });
+      }
+    }
+    return { addedLocations: true, regionCount: 1, cityCount: 1, areaCount: 1 };
+  }
+
+  // 1. Countries (upsert by code, keep any existing DB UUIDs intact)
+  const existingCountryRows = await db.select().from(countries);
+  const beforeRegions = await db.select({ id: regions.id }).from(regions);
+  const beforeCities = await db.select({ id: cities.id }).from(cities);
+  const beforeAreas = await db.select({ id: areas.id }).from(areas);
+
+  await db
+    .insert(countries)
+    .values(
+      bundled.countries.map((c) => ({
+        id: c.id,
+        code: c.code,
+        name: c.name,
+        currencyCode: c.currencyCode ?? 'GHS',
+        phonePrefix: c.phonePrefix ?? '+233',
+        active: c.active ?? true,
+      })),
+    )
+    .onConflictDoNothing({ target: countries.code });
+
+  const dbCountries = await db.select().from(countries);
+  const dbCountryByCode = new Map(dbCountries.map((c) => [c.code, c]));
+  const countryIdMap = new Map<string, string>();
+  for (const jc of bundled.countries) {
+    const match = dbCountryByCode.get(jc.code);
+    if (match) countryIdMap.set(jc.id, match.id);
+  }
+
+  // 2. All 16 Regions (mapped to actual DB country IDs so existing DBs never hit FK errors)
+  const regionValues = bundled.regions
+    .map((r) => {
+      const dbCountryId = countryIdMap.get(r.countryId);
+      if (!dbCountryId) return null;
+      return {
+        id: r.id,
+        countryId: dbCountryId,
+        code: r.code,
+        name: r.name,
+        active: r.active ?? true,
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null);
+
+  if (regionValues.length > 0) {
+    await db
+      .insert(regions)
+      .values(regionValues)
+      .onConflictDoNothing({ target: [regions.countryId, regions.code] });
+  }
+
+  // Align starter label "Greater Accra" -> "Greater Accra Region" to match AI Studio display
+  await db
+    .update(regions)
+    .set({ name: 'Greater Accra Region' })
+    .where(eq(regions.name, 'Greater Accra'));
+
+  const dbRegions = await db.select().from(regions);
+  const dbRegionByKey = new Map(dbRegions.map((r) => [`${r.countryId}:${r.code}`, r]));
+  const regionIdMap = new Map<string, string>();
+  for (const jr of bundled.regions) {
+    const dbCountryId = countryIdMap.get(jr.countryId);
+    if (!dbCountryId) continue;
+    const match = dbRegionByKey.get(`${dbCountryId}:${jr.code}`);
+    if (match) regionIdMap.set(jr.id, match.id);
+  }
+
+  // 3. All 92 Cities / Towns
+  const cityValues = bundled.cities
+    .map((c) => {
+      const dbRegionId = regionIdMap.get(c.regionId);
+      if (!dbRegionId) return null;
+      return {
+        id: c.id,
+        regionId: dbRegionId,
+        code: c.code,
+        name: c.name,
+        active: c.active ?? true,
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null);
+
+  if (cityValues.length > 0) {
+    await db
+      .insert(cities)
+      .values(cityValues)
+      .onConflictDoNothing({ target: [cities.regionId, cities.code] });
+  }
+
+  const dbCities = await db.select().from(cities);
+  const dbCityByKey = new Map(dbCities.map((c) => [`${c.regionId}:${c.code}`, c]));
+  const cityIdMap = new Map<string, string>();
+  for (const jc of bundled.cities) {
+    const dbRegionId = regionIdMap.get(jc.regionId);
+    if (!dbRegionId) continue;
+    const match = dbCityByKey.get(`${dbRegionId}:${jc.code}`);
+    if (match) cityIdMap.set(jc.id, match.id);
+  }
+
+  // 4. All 101 Areas
+  const areaValues = bundled.areas
+    .map((a) => {
+      const dbCityId = cityIdMap.get(a.cityId);
+      if (!dbCityId) return null;
+      return {
+        id: a.id,
+        cityId: dbCityId,
+        code: a.code,
+        name: a.name,
+        district: a.district ?? '',
+        landmark: a.landmark ?? '',
+        serviceZone: a.serviceZone ?? 'ZONE-A',
+        deliveryPointEnabled: a.deliveryPointEnabled ?? true,
+        homeDeliveryEnabled: a.homeDeliveryEnabled ?? true,
+        premiumDeliveryEnabled: a.premiumDeliveryEnabled ?? true,
+        active: a.active ?? true,
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null);
+
+  if (areaValues.length > 0) {
+    await db
+      .insert(areas)
+      .values(areaValues)
+      .onConflictDoNothing({ target: [areas.cityId, areas.code] });
+  }
+
+  const dbAreas = await db.select().from(areas);
+  const dbAreaByKey = new Map(dbAreas.map((a) => [`${a.cityId}:${a.code}`, a]));
+  const areaIdMap = new Map<string, string>();
+  for (const ja of bundled.areas) {
+    const dbCityId = cityIdMap.get(ja.cityId);
+    if (!dbCityId) continue;
+    const match = dbAreaByKey.get(`${dbCityId}:${ja.code}`);
+    if (match) areaIdMap.set(ja.id, match.id);
+  }
+
+  // 5. Starter Collection Centres & Delivery Points (idempotent by unique code)
+  const colValues = (bundled.collectionCentres ?? [])
+    .map((col) => {
+      const countryId = countryIdMap.get(col.countryId);
+      const regionId = regionIdMap.get(col.regionId);
+      const cityId = cityIdMap.get(col.cityId);
+      const areaId = areaIdMap.get(col.areaId);
+      if (!countryId || !regionId || !cityId || !areaId) return null;
+      return {
+        collectionCode: col.collectionCode,
+        name: col.name,
+        countryId,
+        regionId,
+        cityId,
+        areaId,
+        streetAddress: col.streetAddress,
+        operatingHours: col.operatingHours ?? '07:00 - 18:30',
+        coverageAreaIds: [areaId],
+        capacityUnits: col.capacityUnits ?? 450,
+        active: col.active ?? true,
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null);
+
+  if (colValues.length > 0) {
+    await db
+      .insert(collectionCentres)
+      .values(colValues)
+      .onConflictDoNothing({ target: collectionCentres.collectionCode });
+  }
+
+  const dpValues = (bundled.deliveryPoints ?? [])
+    .map((dp) => {
+      const countryId = countryIdMap.get(dp.countryId);
+      const regionId = regionIdMap.get(dp.regionId);
+      const cityId = cityIdMap.get(dp.cityId);
+      const areaId = areaIdMap.get(dp.areaId);
+      if (!countryId || !regionId || !cityId || !areaId) return null;
+      return {
+        deliveryCode: dp.deliveryCode,
+        name: dp.name,
+        countryId,
+        regionId,
+        cityId,
+        areaId,
+        streetAddress: dp.streetAddress,
+        pickupInstructions: dp.pickupInstructions ?? 'Present your 4-digit Pickup PIN to the desk officer.',
+        operatingHours: dp.operatingHours ?? '08:00 - 19:00',
+        coverageAreaIds: [areaId],
+        capacityUnits: dp.capacityUnits ?? 300,
+        active: dp.active ?? true,
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null);
+
+  if (dpValues.length > 0) {
+    await db
+      .insert(deliveryPoints)
+      .values(dpValues)
+      .onConflictDoNothing({ target: deliveryPoints.deliveryCode });
+  }
+
+  // 6. Default Configurable Delivery Pricing Rules (only when empty so admin edits are preserved)
+  const existingRules = await db.select({ id: deliveryPricingRules.id }).from(deliveryPricingRules).limit(1);
+  const ghCountry = dbCountryByCode.get('GH');
+  if (existingRules.length === 0 && ghCountry) {
+    await db.insert(deliveryPricingRules).values([
+      {
+        name: 'Standard Delivery Point Pickup (Ghana)',
+        countryId: ghCountry.id,
+        deliveryMethod: 'DELIVERY_POINT',
+        serviceLevel: 'STANDARD',
+        baseFee: '10.00',
+        perKgFee: '1.50',
+        active: true,
+      },
+      {
+        name: 'Premium Fast Delivery Point Pickup (Ghana)',
+        countryId: ghCountry.id,
+        deliveryMethod: 'DELIVERY_POINT',
+        serviceLevel: 'PREMIUM',
+        baseFee: '22.00',
+        perKgFee: '2.00',
+        active: true,
+      },
+      {
+        name: 'Standard Home Delivery (Ghana)',
+        countryId: ghCountry.id,
+        deliveryMethod: 'HOME_DELIVERY',
+        serviceLevel: 'STANDARD',
+        baseFee: '20.00',
+        perKgFee: '2.00',
+        active: true,
+      },
+      {
+        name: 'Premium Fast Home Delivery (Ghana)',
+        countryId: ghCountry.id,
+        deliveryMethod: 'HOME_DELIVERY',
+        serviceLevel: 'PREMIUM',
+        baseFee: '35.00',
+        perKgFee: '2.50',
+        active: true,
+      },
+    ]);
+  }
+
+  const addedLocations =
+    existingCountryRows.length === 0 ||
+    dbRegions.length > beforeRegions.length ||
+    dbCities.length > beforeCities.length ||
+    dbAreas.length > beforeAreas.length;
+
+  return {
+    addedLocations,
+    regionCount: dbRegions.length,
+    cityCount: dbCities.length,
+    areaCount: dbAreas.length,
+  };
+}
+
 export async function seedStarterMarketplaceData() {
   if (seedInitialized) {
     return { seeded: false, message: 'Starter marketplace catalog is already initialized.' };
@@ -55,176 +417,14 @@ export async function seedStarterMarketplaceData() {
         .values(DEFAULT_CATEGORIES)
         .onConflictDoNothing({ target: categories.slug });
 
-      // Check if locations already seeded first (read-only fast path)
-      const existingCountries = await db.select({ id: countries.id }).from(countries).limit(1);
-      if (existingCountries.length > 0) {
-        seedInitialized = true;
-        return { seeded: false, message: 'Starter marketplace catalog is already initialized.' };
-      }
+      // Always ensure full Ghana hierarchy (all 16 regions, 92 towns/cities, 101 areas) exists idempotently
+      const locResult = await seedFullGhanaLocationsIdempotent();
 
-  // 2. Countries → Regions → Cities → Areas
-  const [gh] = await db
-    .insert(countries)
-    .values({ code: 'GH', name: 'Ghana', currencyCode: 'GHS', phonePrefix: '+233', active: true })
-    .returning();
-
-  const [ga] = await db
-    .insert(regions)
-    .values({ countryId: gh.id, code: 'GA', name: 'Greater Accra', active: true })
-    .returning();
-  const [ah] = await db
-    .insert(regions)
-    .values({ countryId: gh.id, code: 'AH', name: 'Ashanti Region', active: true })
-    .returning();
-
-  const [acc] = await db
-    .insert(cities)
-    .values({ regionId: ga.id, code: 'ACC', name: 'Accra', active: true })
-    .returning();
-  const [kum] = await db
-    .insert(cities)
-    .values({ regionId: ah.id, code: 'KUM', name: 'Kumasi', active: true })
-    .returning();
-
-  const [osu] = await db
-    .insert(areas)
-    .values({ cityId: acc.id, code: 'OSU', name: 'Osu / Mante', serviceZone: 'ACC-CENTRAL', active: true })
-    .returning();
-  const [tudu] = await db
-    .insert(areas)
-    .values({ cityId: acc.id, code: 'TUDU', name: 'Tudu / Makola', serviceZone: 'ACC-CENTRAL', active: true })
-    .returning();
-  const [eastLegon] = await db
-    .insert(areas)
-    .values({ cityId: acc.id, code: 'ELG', name: 'East Legon', serviceZone: 'ACC-NORTH', active: true })
-    .returning();
-  const [madina] = await db
-    .insert(areas)
-    .values({ cityId: acc.id, code: 'MAD', name: 'Madina Market', serviceZone: 'ACC-NORTH', active: true })
-    .returning();
-  const [adum] = await db
-    .insert(areas)
-    .values({ cityId: kum.id, code: 'ADM', name: 'Adum / Kejetia', serviceZone: 'KUM-CENTRAL', active: true })
-    .returning();
-
-  // 3. Collection Centres & Delivery Points (starter operational template)
-  await db.insert(collectionCentres).values([
-    {
-      collectionCode: 'COL-GH-ACC-TUDU-001',
-      name: 'Tudu Central Collection Centre',
-      countryId: gh.id,
-      regionId: ga.id,
-      cityId: acc.id,
-      areaId: tudu.id,
-      streetAddress: 'Plot 14 Kinbu Road, Tudu, Accra',
-      operatingHours: '06:30 - 19:00',
-      coverageAreaIds: [tudu.id, osu.id, eastLegon.id, madina.id],
-      capacityUnits: 600,
-      active: true,
-    },
-    {
-      collectionCode: 'COL-GH-KUM-ADM-001',
-      name: 'Kejetia Trade Collection Centre',
-      countryId: gh.id,
-      regionId: ah.id,
-      cityId: kum.id,
-      areaId: adum.id,
-      streetAddress: 'Gate B, Kejetia Market Road, Kumasi',
-      operatingHours: '07:00 - 18:30',
-      coverageAreaIds: [adum.id],
-      capacityUnits: 450,
-      active: true,
-    },
-  ]);
-
-  await db.insert(deliveryPoints).values([
-    {
-      deliveryCode: 'DLV-GH-ACC-OSU-001',
-      name: 'Osu Mante Delivery Point',
-      countryId: gh.id,
-      regionId: ga.id,
-      cityId: acc.id,
-      areaId: osu.id,
-      streetAddress: 'Oxford Street Annex, Osu, Accra',
-      pickupInstructions: 'Bring your 4-digit Pickup PIN and permanent Customer Market ID.',
-      operatingHours: '08:00 - 20:00',
-      coverageAreaIds: [osu.id, tudu.id],
-      capacityUnits: 400,
-      active: true,
-    },
-    {
-      deliveryCode: 'DLV-GH-ACC-ELG-001',
-      name: 'East Legon Pickup Hub',
-      countryId: gh.id,
-      regionId: ga.id,
-      cityId: acc.id,
-      areaId: eastLegon.id,
-      streetAddress: 'Lagos Avenue Plaza, East Legon, Accra',
-      pickupInstructions: 'Present your 4-digit Pickup PIN at Counter 2.',
-      operatingHours: '08:00 - 20:00',
-      coverageAreaIds: [eastLegon.id, madina.id],
-      capacityUnits: 350,
-      active: true,
-    },
-    {
-      deliveryCode: 'DLV-GH-KUM-ADM-001',
-      name: 'Adum Delivery Point',
-      countryId: gh.id,
-      regionId: ah.id,
-      cityId: kum.id,
-      areaId: adum.id,
-      streetAddress: 'Prempeh II Street, Adum, Kumasi',
-      pickupInstructions: 'Present your 4-digit Pickup PIN to the desk officer.',
-      operatingHours: '08:00 - 19:00',
-      coverageAreaIds: [adum.id],
-      capacityUnits: 300,
-      active: true,
-    },
-  ]);
-
-  // 4. Default Configurable Delivery Pricing Rules (Standard & Premium paid by default)
-  await db.insert(deliveryPricingRules).values([
-    {
-      name: 'Standard Delivery Point Pickup (Ghana)',
-      countryId: gh.id,
-      deliveryMethod: 'DELIVERY_POINT',
-      serviceLevel: 'STANDARD',
-      baseFee: '10.00',
-      perKgFee: '1.50',
-      active: true,
-    },
-    {
-      name: 'Premium Fast Delivery Point Pickup (Ghana)',
-      countryId: gh.id,
-      deliveryMethod: 'DELIVERY_POINT',
-      serviceLevel: 'PREMIUM',
-      baseFee: '22.00',
-      perKgFee: '2.00',
-      active: true,
-    },
-    {
-      name: 'Standard Home Delivery (Ghana)',
-      countryId: gh.id,
-      deliveryMethod: 'HOME_DELIVERY',
-      serviceLevel: 'STANDARD',
-      baseFee: '20.00',
-      perKgFee: '2.00',
-      active: true,
-    },
-    {
-      name: 'Premium Fast Home Delivery (Ghana)',
-      countryId: gh.id,
-      deliveryMethod: 'HOME_DELIVERY',
-      serviceLevel: 'PREMIUM',
-      baseFee: '35.00',
-      perKgFee: '2.50',
-      active: true,
-    },
-  ]);
-
-      // 5. All 19 default categories already ensured above via onConflictDoNothing
       seedInitialized = true;
-      return { seeded: true, message: 'Platform locations, facilities, pricing rules, and all 19 categories initialized.' };
+      return {
+        seeded: locResult.addedLocations,
+        message: `Marketplace catalog ready (${locResult.regionCount} regions, ${locResult.cityCount} towns/cities, ${locResult.areaCount} areas, 19 default categories).`,
+      };
     } finally {
       seedInFlight = null;
     }
