@@ -11735,23 +11735,30 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Dwadie Live Marketplace server listening on http://0.0.0.0:${PORT}`);
-    // Pre-warm locations cache persistently so Cloud SQL proxy wake-ups never leave the cache empty
-    const warmDelays = [5000, 15000, 30000, 60000];
-    const warmLocations = (attempt = 0) => {
-      loadLocationsTreeWithRetry().catch((err) => {
+    // On fresh or restarting databases, strictly run:
+    // 1) schema bootstrap (all 44 tables), 2) starter Ghana catalog seed,
+    // 3) optional Head Admin env bootstrap, 4) locations cache warm-up.
+    const bootDelays = [5000, 15000, 30000, 60000];
+    const bootstrapDatabase = async (attempt = 0): Promise<void> => {
+      try {
+        const schemaOk = await ensureRuntimeSchema({ force: attempt > 0 });
+        if (!schemaOk) {
+          throw new Error('Schema bootstrap did not complete');
+        }
+        await seedStarterMarketplaceData();
+        await ensureHeadAdminFromEnv();
+        await loadLocationsTreeWithRetry();
+        console.log('Database bootstrap & marketplace catalog ready.');
+      } catch (err) {
         const code = extractSafeDbErrorCode(err);
-        console.warn(`Locations cache warm-up deferred (attempt=${attempt + 1}, code=${code})`);
-        const delay = warmDelays[Math.min(attempt, warmDelays.length - 1)];
-        setTimeout(() => warmLocations(attempt + 1), delay);
-      });
+        const delay = bootDelays[Math.min(attempt, bootDelays.length - 1)];
+        console.warn(`Database bootstrap deferred (attempt=${attempt + 1}, code=${code}); retrying in ${delay / 1000}s`);
+        setTimeout(() => {
+          void bootstrapDatabase(attempt + 1);
+        }, delay);
+      }
     };
-    warmLocations(0);
-    // Ensure newly added columns/tables exist on both dev and published/shared databases
-    void ensureRuntimeSchema()
-      .then(() => ensureHeadAdminFromEnv())
-      .catch((err) => {
-        console.warn('Head Admin env bootstrap deferred:', extractSafeDbErrorCode(err));
-      });
+    void bootstrapDatabase(0);
 
     // Reap only disconnected/dropped voice sessions past the configured idle grace period
     // (never disconnects active or merely silent conversations!).

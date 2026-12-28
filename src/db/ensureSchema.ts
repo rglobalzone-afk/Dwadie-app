@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 import { db } from './index.ts';
@@ -944,6 +946,41 @@ let lastSuccessAt = 0;
  * never execute unnecessary DDL (avoiding PostgreSQL 15+ code 42501 permission errors).
  * Only runs missing ALTER TABLE / CREATE TABLE statements when drift is actually detected.
  */
+const CORE_BOOTSTRAP_TABLES = [
+  'platform_settings',
+  'countries',
+  'regions',
+  'cities',
+  'areas',
+  'collection_centres',
+  'delivery_points',
+  'delivery_pricing_rules',
+  'users',
+  'admin_accounts',
+  'id_sequences',
+  'customer_profiles',
+  'categories',
+  'trader_profiles',
+  'products',
+  'live_sessions',
+  'parent_orders',
+  'trader_sub_orders',
+  'order_items',
+  'payments',
+  'verification_codes',
+  'product_reports',
+];
+
+function explainPgError(code: string): string {
+  if (code === 'ECONNREFUSED') return ' (cannot reach PostgreSQL host/port — check SQL_HOST and that PostgreSQL is running)';
+  if (code === 'ENOTFOUND') return ' (SQL_HOST DNS not found — use the internal Coolify Postgres hostname)';
+  if (code === '28P01') return ' (authentication failed — check SQL_USER and SQL_PASSWORD)';
+  if (code === '3D000') return ' (database does not exist — check SQL_DB_NAME)';
+  if (code === '42501') return ' (permission denied — grant CREATE/ALTER on schema public to SQL_USER)';
+  if (code === '42P01') return ' (core table missing)';
+  return '';
+}
+
 export async function ensureRuntimeSchema(options?: { force?: boolean }): Promise<boolean> {
   if (!options?.force && lastSuccessAt > 0 && Date.now() - lastSuccessAt < 5 * 60_000) {
     return true;
@@ -953,6 +990,7 @@ export async function ensureRuntimeSchema(options?: { force?: boolean }): Promis
   }
 
   const host = process.env['SQL_HOST'];
+  const port = Number(process.env['SQL_PORT'] || 5432);
   const database = process.env['SQL_DB_NAME'];
   const user = process.env['SQL_ADMIN_USER'] || process.env['SQL_USER'];
   const password = process.env['SQL_ADMIN_USER']
@@ -960,12 +998,14 @@ export async function ensureRuntimeSchema(options?: { force?: boolean }): Promis
     : process.env['SQL_PASSWORD'];
 
   if (!host || !database || !user) {
+    console.warn('Runtime schema sync skipped: SQL_HOST, SQL_DB_NAME, or SQL_USER is missing.');
     return false;
   }
 
   inFlightSync = (async () => {
     const adminPool = new Pool({
       host,
+      port: Number.isFinite(port) && port > 0 ? port : 5432,
       database,
       user,
       password,
@@ -979,19 +1019,40 @@ export async function ensureRuntimeSchema(options?: { force?: boolean }): Promis
 
     try {
       // Step 1: Read-only check against information_schema — avoids DDL entirely when synced
-      const colResult = await adminPool.query<{ table_name: string; column_name: string }>(
-        `SELECT table_name, column_name
-         FROM information_schema.columns
-         WHERE table_schema = 'public'
-           AND table_name = ANY($1::text[])`,
-        [['users', 'platform_settings', 'trader_profiles', 'live_sessions', 'parent_orders', 'voice_requests', 'voice_sessions', 'voice_usage_records', 'verification_codes', 'product_reports']],
-      );
+      const readSchema = async () => {
+        const res = await adminPool.query<{ table_name: string; column_name: string }>(
+          `SELECT table_name, column_name
+           FROM information_schema.columns
+           WHERE table_schema = 'public'`,
+        );
+        const tables = new Set<string>();
+        const cols = new Set<string>();
+        for (const row of res.rows) {
+          tables.add(row.table_name);
+          cols.add(`${row.table_name}.${row.column_name}`);
+        }
+        return { tables, cols };
+      };
 
-      const existingTables = new Set<string>();
-      const existingCols = new Set<string>();
-      for (const row of colResult.rows) {
-        existingTables.add(row.table_name);
-        existingCols.add(`${row.table_name}.${row.column_name}`);
+      let { tables: existingTables, cols: existingCols } = await readSchema();
+
+      // Step 2: If any core table is missing (fresh PostgreSQL database), run idempotent full bootstrap SQL
+      const missingCoreTables = CORE_BOOTSTRAP_TABLES.filter((t) => !existingTables.has(t));
+      if (missingCoreTables.length > 0) {
+        const bootstrapPath = path.resolve(process.cwd(), 'src/db/schema-bootstrap.sql');
+        if (fs.existsSync(bootstrapPath)) {
+          console.log(
+            `Fresh or incomplete database detected (${missingCoreTables.length} core table(s) missing). Applying schema-bootstrap.sql...`,
+          );
+          const bootstrapSql = fs.readFileSync(bootstrapPath, 'utf8');
+          await adminPool.query(bootstrapSql);
+          const refreshed = await readSchema();
+          existingTables = refreshed.tables;
+          existingCols = refreshed.cols;
+          console.log(`Core schema bootstrap complete (${existingTables.size} table(s) present in public schema).`);
+        } else {
+          console.warn(`schema-bootstrap.sql not found at ${bootstrapPath}`);
+        }
       }
 
       const missingColumnDdls = REQUIRED_COLUMNS.filter(
@@ -1009,7 +1070,7 @@ export async function ensureRuntimeSchema(options?: { force?: boolean }): Promis
         return true;
       }
 
-      // Step 2: Apply ONLY genuinely missing statements
+      // Step 3: Apply ONLY genuinely missing incremental statements
       let applied = 0;
       let permissionDenied = false;
       for (const stmt of pendingStatements) {
@@ -1038,8 +1099,9 @@ export async function ensureRuntimeSchema(options?: { force?: boolean }): Promis
       console.log(`Runtime schema sync applied ${applied} missing schema update(s).`);
       return true;
     } catch (err) {
-      const pgCode = (err as { code?: string })?.code || 'unknown';
-      console.warn(`Runtime schema sync check deferred (code=${pgCode}).`);
+      const pgCode = extractPgErrorCode(err) || 'unknown';
+      const pgMsg = err instanceof Error ? err.message : String(err);
+      console.warn(`Runtime schema sync check deferred (code=${pgCode})${explainPgError(pgCode)}: ${pgMsg}`);
       return false;
     } finally {
       await adminPool.end().catch(() => {});
