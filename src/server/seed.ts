@@ -14,6 +14,28 @@ import {
 let seedInitialized = false;
 let seedInFlight: Promise<{ seeded: boolean; message: string }> | null = null;
 
+const DEFAULT_CATEGORIES = [
+  { slug: 'electronics', name: 'Electronics & TVs', description: 'Televisions, appliances, laptops & gadgets', iconKey: 'tv', imageUrl: '/images/cat_electronics.jpg', subcategories: ['TVs & Displays', 'Home Appliances', 'Laptops', 'Audio'], sortOrder: 1 },
+  { slug: 'phones-accessories', name: 'Phones & Accessories', description: 'Smartphones, chargers, cases & power banks', iconKey: 'smartphone', imageUrl: '/images/cat_phones.jpg', subcategories: ['Smartphones', 'Chargers & Cables', 'Power Banks', 'Earbuds'], sortOrder: 2 },
+  { slug: 'fashion-men', name: "Men's Fashion", description: "Men's clothing, shirts, kente & kaftans", iconKey: 'shirt', imageUrl: '/images/cat_fashion_men.jpg', subcategories: ['Shirts', 'Trousers', 'Kaftans & Traditional', 'Suits'], sortOrder: 3 },
+  { slug: 'fashion-apparel', name: "Women's Fashion", description: "Dresses, kente, African print & bags", iconKey: 'shopping-bag', imageUrl: '/images/cat_fashion_women.jpg', subcategories: ['Dresses', 'African Print & Kente', 'Tops', 'Handbags'], sortOrder: 4 },
+  { slug: 'fashion-children', name: "Children's Fashion", description: 'Kids clothing, school wear & shoes', iconKey: 'baby', imageUrl: '/images/cat_fashion_children.jpg', subcategories: ['Boys Wear', 'Girls Wear', 'School Wear', 'Kids Shoes'], sortOrder: 5 },
+  { slug: 'beauty-care', name: 'Beauty & Personal Care', description: 'Shea butter, skincare, haircare & perfume', iconKey: 'sparkles', imageUrl: '/images/cat_beauty.jpg', subcategories: ['Skincare', 'Haircare', 'Shea & Natural', 'Fragrance'], sortOrder: 6 },
+  { slug: 'agric-groceries', name: 'Agric & Groceries', description: 'Fresh farm produce, grains, yams & staples', iconKey: 'sprout', imageUrl: '/images/product_yam.jpg', subcategories: ['Vegetables', 'Yams & Tubers', 'Grains & Rice', 'Leafy Greens'], sortOrder: 7 },
+  { slug: 'food-beverages', name: 'Food, Fish & Poultry', description: 'Fresh tomatoes, smoked fish, meat & drinks', iconKey: 'shopping-basket', imageUrl: '/images/product_tomatoes.jpg', subcategories: ['Fresh Produce', 'Fresh & Smoked Fish', 'Poultry & Meat', 'Beverages'], sortOrder: 8 },
+  { slug: 'wholesale-bulk', name: 'Wholesale & Bulk', description: 'Bulk market supply, cartons & bales', iconKey: 'boxes', imageUrl: '/images/cat_wholesale.jpg', subcategories: ['Food Bulk', 'Clothing Bales', 'Provisions', 'Packaging'], sortOrder: 9 },
+  { slug: 'home-living', name: 'Home & Living', description: 'Cookware, furniture, bedding & decor', iconKey: 'sofa', imageUrl: '/images/cat_home_living.jpg', subcategories: ['Cookware', 'Storage', 'Furniture', 'Bedding'], sortOrder: 10 },
+  { slug: 'footwear', name: 'Footwear', description: 'Sneakers, sandals, heels & leather shoes', iconKey: 'footprints', imageUrl: '/images/cat_footwear.jpg', subcategories: ['Sneakers', 'Sandals', 'Formal Shoes', 'Slippers'], sortOrder: 11 },
+  { slug: 'automotive-parts', name: 'Auto Parts & Tools', description: 'Car accessories, tyres, oils & spare parts', iconKey: 'car', imageUrl: '/images/cat_automotive.jpg', subcategories: ['Spare Parts', 'Tyres & Batteries', 'Car Oils', 'Accessories'], sortOrder: 12 },
+  { slug: 'building-hardware', name: 'Building & Hardware', description: 'Cement, electricals, plumbing & tools', iconKey: 'hammer', imageUrl: '/images/cat_building.jpg', subcategories: ['Hand Tools', 'Electrical', 'Plumbing', 'Paint & Finish'], sortOrder: 13 },
+  { slug: 'baby-mother-care', name: 'Baby & Mother Care', description: 'Diapers, baby food, gear & maternity', iconKey: 'heart-handshake', imageUrl: '/images/cat_baby.jpg', subcategories: ['Diapers & Wipes', 'Baby Food', 'Feeding', 'Maternity'], sortOrder: 14 },
+  { slug: 'sports-fitness', name: 'Sports & Fitness', description: 'Gym gear, jerseys, balls & activewear', iconKey: 'dumbbell', imageUrl: '/images/cat_sports.jpg', subcategories: ['Jerseys', 'Gym Equipment', 'Football & Gear', 'Activewear'], sortOrder: 15 },
+  { slug: 'books-office', name: 'Books & Office', description: 'Stationery, school supplies & printers', iconKey: 'book-open', imageUrl: '/images/cat_books_office.jpg', subcategories: ['Books', 'Stationery', 'School Supplies', 'Office Tech'], sortOrder: 16 },
+  { slug: 'health-medical', name: 'Health & Wellness', description: 'Vitamins, supplements & first-aid supplies', iconKey: 'stethoscope', imageUrl: '/images/cat_health.jpg', subcategories: ['Vitamins', 'First Aid', 'Wellness', 'Personal Health'], sortOrder: 17 },
+  { slug: 'services', name: 'Services & Repairs', description: 'Phone repair, tailoring & local services', iconKey: 'wrench', imageUrl: '/images/cat_services.jpg', subcategories: ['Repairs', 'Tailoring', 'Events', 'Errands'], sortOrder: 18 },
+  { slug: 'other-products', name: 'Other Products', description: 'Everyday essentials & general market goods', iconKey: 'package', imageUrl: '/images/product_greens.jpg', subcategories: ['General', 'Gifts', 'Seasonal'], sortOrder: 19 },
+];
+
 export async function seedStarterMarketplaceData() {
   if (seedInitialized) {
     return { seeded: false, message: 'Starter marketplace catalog is already initialized.' };
@@ -22,18 +44,23 @@ export async function seedStarterMarketplaceData() {
 
   seedInFlight = (async () => {
     try {
+      // Always ensure platform settings row and all 19 default categories exist (idempotent)
+      await db
+        .insert(platformSettings)
+        .values({ id: 1, brandName: 'Dwadie', traderOrderFee: '3.00', billingDayOfMonth: 29, traderSubscriptionFee: '50.00', traderTrialDays: 7, gracePeriodDays: 3 })
+        .onConflictDoNothing();
+
+      await db
+        .insert(categories)
+        .values(DEFAULT_CATEGORIES)
+        .onConflictDoNothing({ target: categories.slug });
+
       // Check if locations already seeded first (read-only fast path)
       const existingCountries = await db.select({ id: countries.id }).from(countries).limit(1);
       if (existingCountries.length > 0) {
         seedInitialized = true;
         return { seeded: false, message: 'Starter marketplace catalog is already initialized.' };
       }
-
-      // 1. Platform Settings
-      await db
-        .insert(platformSettings)
-        .values({ id: 1, brandName: 'Dwadie', traderOrderFee: '3.00', billingDayOfMonth: 29, traderSubscriptionFee: '50.00', traderTrialDays: 7, gracePeriodDays: 3 })
-        .onConflictDoNothing();
 
   // 2. Countries → Regions → Cities → Areas
   const [gh] = await db
@@ -195,20 +222,9 @@ export async function seedStarterMarketplaceData() {
     },
   ]);
 
-  // 5. Configurable Product Categories (no mock traders, products, or fake live sessions)
-  await db
-    .insert(categories)
-    .values([
-      { slug: 'agric-groceries', name: 'Agric & Groceries', description: 'Fresh farm produce, grains, yams & staples', iconKey: 'sprout', subcategories: ['Vegetables', 'Yams & Tubers', 'Grains & Rice', 'Leafy Greens'], sortOrder: 1 },
-      { slug: 'fashion-apparel', name: 'Fashion & Apparel', description: 'Clothing, kente, footwear & accessories', iconKey: 'shirt', subcategories: ['Women', 'Men', 'Traditional Wear', 'Footwear'], sortOrder: 2 },
-      { slug: 'home-living', name: 'Home & Kitchen', description: 'Cookware, home decor & appliances', iconKey: 'home', subcategories: ['Cookware', 'Storage', 'Furniture'], sortOrder: 3 },
-      { slug: 'electronics', name: 'Electronics & Phones', description: 'Smartphones, accessories & audio gear', iconKey: 'smartphone', subcategories: ['Phones', 'Chargers', 'Audio'], sortOrder: 4 },
-      { slug: 'beauty-care', name: 'Beauty & Care', description: 'Natural shea butter, skincare & wellness', iconKey: 'sparkles', subcategories: ['Skincare', 'Haircare', 'Fragrance'], sortOrder: 5 },
-      { slug: 'food-beverages', name: 'Fish & Poultry', description: 'Fresh catch, smoked fish & farm poultry', iconKey: 'fish', subcategories: ['Fresh Fish', 'Poultry', 'Beef & Goat'], sortOrder: 6 },
-    ]);
-
+      // 5. All 19 default categories already ensured above via onConflictDoNothing
       seedInitialized = true;
-      return { seeded: true, message: 'Platform locations, facilities, pricing rules, and categories initialized.' };
+      return { seeded: true, message: 'Platform locations, facilities, pricing rules, and all 19 categories initialized.' };
     } finally {
       seedInFlight = null;
     }
