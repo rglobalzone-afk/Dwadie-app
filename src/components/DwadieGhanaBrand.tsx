@@ -132,7 +132,13 @@ export function DwadieGhanaHeroBanner({ compact = false }: { compact?: boolean }
   );
 }
 
-export function DwadieTrustFooter() {
+export function DwadieTrustFooter({
+  hideCustomerCareDetails = false,
+  id,
+}: {
+  hideCustomerCareDetails?: boolean;
+  id?: string;
+} = {}) {
   const { settings, customerCare } = useAuth();
   const brand = settings?.brandName || 'Dwadie';
   const contact = customerCare ?? settings?.customerCare;
@@ -148,7 +154,10 @@ export function DwadieTrustFooter() {
   );
 
   return (
-    <footer className="mt-8 w-full overflow-x-clip border-t border-slate-200/80 bg-white pb-safe">
+    <footer
+      id={id ?? (!hideCustomerCareDetails ? 'customer-care' : undefined)}
+      className="mt-8 w-full scroll-mt-20 overflow-x-clip border-t border-slate-200/80 bg-white pb-safe"
+    >
       <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 px-4 py-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-slate-600">
@@ -184,7 +193,7 @@ export function DwadieTrustFooter() {
           </div>
         </div>
 
-        {hasContact && (
+        {!hideCustomerCareDetails && hasContact && (
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-xs text-slate-700 break-words">
             {contact?.whatsapp?.trim() && (
               <a

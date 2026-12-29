@@ -853,7 +853,7 @@ export function CustomerAccountPage() {
             {nav === 'SETTINGS' && <DeleteAccountSection />}
           </main>
 
-          <DwadieTrustFooter />
+          <DwadieTrustFooter hideCustomerCareDetails={nav === 'DASHBOARD'} />
         </div>
       </div>
     </div>

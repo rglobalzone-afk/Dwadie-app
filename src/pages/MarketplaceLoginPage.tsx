@@ -1105,7 +1105,7 @@ export function MarketplaceLoginPage() {
       </div>
 
       <div className="mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-        <CustomerCareContactCard variant="compact" />
+        <CustomerCareContactCard variant="compact" showInstallApp />
       </div>
 
       <p className="text-center text-xs text-slate-500">

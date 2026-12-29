@@ -2152,7 +2152,7 @@ export function TraderDashboardPage() {
             )}
           </main>
 
-          <DwadieTrustFooter />
+          <DwadieTrustFooter hideCustomerCareDetails={tab === 'DASHBOARD'} />
         </div>
       </div>
 

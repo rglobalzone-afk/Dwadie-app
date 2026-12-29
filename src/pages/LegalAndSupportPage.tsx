@@ -292,7 +292,7 @@ export function LegalAndSupportPage({ view }: { view: LegalView }) {
         )}
       </main>
 
-      <DwadieTrustFooter />
+      <DwadieTrustFooter hideCustomerCareDetails={view === 'support' || view === 'privacy'} />
     </div>
   );
 }

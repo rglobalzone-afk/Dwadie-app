@@ -2,16 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
-  Building2,
   Check,
   ExternalLink,
   Globe,
   Headphones,
-  Mail,
   MapPin,
-  MessageCircle,
   Package,
-  Phone,
   Radio,
   Search,
   SlidersHorizontal,
@@ -22,13 +18,11 @@ import {
 } from 'lucide-react';
 import { CustomerHeader } from '../components/CustomerHeader.tsx';
 import { DwadieTrustFooter } from '../components/DwadieGhanaBrand.tsx';
-import { CustomerCareContactCard, hasAnyCustomerCareInfo } from '../components/CustomerCareContactCard.tsx';
 import { LocationSelectorModal } from '../components/LocationSelectorModal.tsx';
 import { ProductDetailModal } from '../components/ProductDetailModal.tsx';
 import { VerifiedTag } from '../components/VerificationTag.tsx';
 import { getCategoryIcon, getCategoryTileClass } from '../lib/categoryIcons.tsx';
 import { resolveCategoryImageUrl } from '../lib/categoryImages.ts';
-import { buildWhatsAppUrl } from '../lib/whatsapp.ts';
 import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import type {
@@ -135,8 +129,7 @@ function shouldStartInMarket(): boolean {
 }
 
 export function MarketplaceHomePage() {
-  const { user, settings, customerCare } = useAuth();
-  const activeCustomerCare = customerCare ?? settings?.customerCare ?? null;
+  const { user, settings } = useAuth();
   const [enteredMarket, setEnteredMarket] = useState<boolean>(() => shouldStartInMarket());
   const [data, setData] = useState<HomePayload | null>(null);
   const [shopLocation, setShopLocation] = useState<ShopLocation>(() => loadSavedLocation());
@@ -521,58 +514,6 @@ export function MarketplaceHomePage() {
               Browse {displayedCategories.length || 19} Categories
             </button>
           </div>
-
-          {hasAnyCustomerCareInfo(activeCustomerCare) && (
-            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/15 pt-3 text-[11px] text-white/90">
-              <span className="inline-flex items-center gap-1.5 font-bold text-[#f5c418]">
-                <Headphones className="h-3.5 w-3.5 shrink-0" />
-                Customer Care
-              </span>
-              {activeCustomerCare?.whatsapp?.trim() && (
-                <a
-                  href={buildWhatsAppUrl(activeCustomerCare.whatsapp, 'Hello Dwadie Customer Care, I need assistance.') || '#'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 hover:text-[#f5c418] hover:underline break-all"
-                >
-                  <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                  {activeCustomerCare.whatsapp}
-                </a>
-              )}
-              {activeCustomerCare?.phone?.trim() && (
-                <a
-                  href={
-                    activeCustomerCare.phone.replace(/[^\d+]/g, '').length >= 6
-                      ? `tel:${activeCustomerCare.phone.replace(/[^\d+]/g, '')}`
-                      : '#'
-                  }
-                  className="inline-flex items-center gap-1 hover:text-[#f5c418] hover:underline break-all"
-                >
-                  <Phone className="h-3.5 w-3.5 shrink-0 text-[#f5c418]" />
-                  {activeCustomerCare.phone}
-                </a>
-              )}
-              {activeCustomerCare?.email?.trim() && (
-                <a
-                  href={`mailto:${activeCustomerCare.email.trim()}`}
-                  className="inline-flex items-center gap-1 hover:text-[#f5c418] hover:underline break-all"
-                >
-                  <Mail className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                  {activeCustomerCare.email}
-                </a>
-              )}
-              {activeCustomerCare?.officeAddress?.trim() && (
-                <button
-                  type="button"
-                  onClick={() => scrollToId('customer-care')}
-                  className="inline-flex items-center gap-1 text-left hover:text-[#f5c418] hover:underline min-w-0"
-                >
-                  <Building2 className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  <span className="line-clamp-1">{activeCustomerCare.officeAddress}</span>
-                </button>
-              )}
-            </div>
-          )}
         </section>
 
         {/* Live Sponsor Ad Spotlight (Real Head-Admin Managed Campaigns Only) */}
@@ -1434,10 +1375,6 @@ export function MarketplaceHomePage() {
               })}
             </div>
           )}
-        </section>
-
-        <section id="customer-care" className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-          <CustomerCareContactCard variant="compact" />
         </section>
 
       </main>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Building2, Clock, Headphones, Mail, MessageCircle, Phone } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { buildWhatsAppUrl } from '../lib/whatsapp.ts';
+import { PWAInstallButton } from './PWAControls.tsx';
 import type { CustomerCareContact } from '../types.ts';
 
 function sanitizeTelHref(phone: string): string | null {
@@ -29,11 +30,13 @@ export function hasAnyCustomerCareInfo(contact?: CustomerCareContact | null): bo
 interface CustomerCareContactCardProps {
   variant?: 'full' | 'compact';
   contactOverride?: CustomerCareContact | null;
+  showInstallApp?: boolean;
 }
 
 export function CustomerCareContactCard({
   variant = 'full',
   contactOverride,
+  showInstallApp = false,
 }: CustomerCareContactCardProps) {
   const { settings, customerCare } = useAuth();
   const [liveContact, setLiveContact] = useState<CustomerCareContact | null>(null);
@@ -91,12 +94,15 @@ export function CustomerCareContactCard({
             <Headphones className="h-4 w-4 text-[#07193f]" />
             {brand} Customer Care &amp; Head Office
           </p>
-          {hours && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-              <Clock className="h-3.5 w-3.5 text-slate-400" />
-              {hours}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {hours && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                <Clock className="h-3.5 w-3.5 text-slate-400" />
+                {hours}
+              </span>
+            )}
+            {showInstallApp && <PWAInstallButton compact />}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 text-xs">
