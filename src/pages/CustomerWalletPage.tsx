@@ -14,6 +14,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { CustomerHeader, MarketplaceFooter } from '../components/CustomerHeader.tsx';
+import { FundMyWalletSection } from '../components/FundMyWalletSection.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import {
@@ -388,6 +389,14 @@ export function CustomerWalletPage() {
             Live access is permanently activated. Use your funded balance to pay orders directly.
           </div>
         )}
+
+        {/* Physical Cash Deposit Request Flow (Fund My Wallet) */}
+        <FundMyWalletSection
+          title="Fund My Wallet — Physical Cash Deposit"
+          onBalanceUpdated={() => {
+            void Promise.all([loadWallet(), refreshAuth()]);
+          }}
+        />
 
         {/* Two Ways to Fund Your Account */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

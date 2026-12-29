@@ -26,6 +26,7 @@ import {
   UserCheck,
   Megaphone,
   Headphones,
+  Globe2,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
@@ -36,6 +37,7 @@ import { AdminCustomersPanel } from '../components/AdminCustomersPanel.tsx';
 import { AdminSecurityRecoveryPanel } from '../components/AdminSecurityRecoveryPanel.tsx';
 import { AdminAnnouncementsPanel } from '../components/AdminAnnouncementsPanel.tsx';
 import { AdminCustomerCarePanel } from '../components/AdminCustomerCarePanel.tsx';
+import { AdminRegionalManagementPanel } from '../components/AdminRegionalManagementPanel.tsx';
 import { VerifiedTag } from '../components/VerificationTag.tsx';
 import type { FacilityRecord, LocationTree, PlatformSettings, SponsorAdRecord, TraderRecord } from '../types.ts';
 
@@ -48,6 +50,7 @@ type AdminTab =
   | 'SUBSCRIPTIONS'
   | 'SPONSORS'
   | 'LOCATIONS'
+  | 'REGIONAL'
   | 'FACILITIES'
   | 'STAFF'
   | 'FLEET'
@@ -707,6 +710,7 @@ export function HeadAdminDashboardPage() {
     { id: 'CUSTOMERS', label: 'Customers', icon: UserCheck },
     { id: 'TRADERS', label: 'Traders', icon: Store },
     { id: 'LOCATIONS', label: 'Marketplace', icon: MapPin },
+    { id: 'REGIONAL', label: 'Regional Management', icon: Globe2 },
     { id: 'FACILITIES', label: 'Facilities', icon: Warehouse },
     { id: 'STAFF', label: 'Staff & URLs', icon: Users },
     { id: 'FLEET', label: 'Fleet Centre', icon: Truck },
@@ -1316,6 +1320,7 @@ export function HeadAdminDashboardPage() {
           {tab === 'ANNOUNCEMENTS' && <AdminAnnouncementsPanel />}
 
           {tab === 'CUSTOMER_CARE' && <AdminCustomerCarePanel />}
+          {tab === 'REGIONAL' && <AdminRegionalManagementPanel />}
 
           {tab === 'TRADERS' && (
             <div className="space-y-4">

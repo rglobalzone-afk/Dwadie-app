@@ -25,6 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { DwadieGhanaLogo, DwadieTrustFooter } from '../components/DwadieGhanaBrand.tsx';
+import { OpsCashDepositsPanel } from '../components/OpsCashDepositsPanel.tsx';
+import { NotificationBoxButton } from '../components/NotificationBoxButton.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { buildWhatsAppUrl, isSafeEvidenceUrl } from '../lib/whatsapp.ts';
@@ -182,6 +184,7 @@ function scrollToSection(id: string) {
 
 export function OpsDashboardPage() {
   const { user, settings, logout } = useAuth();
+  const [opsView, setOpsView] = useState<'OPERATIONS' | 'CASH_DEPOSITS'>('OPERATIONS');
   const [data, setData] = useState<OpsCollectionData | OpsDeliveryData | null>(null);
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
@@ -246,6 +249,10 @@ export function OpsDashboardPage() {
   };
 
   useEffect(() => {
+    if (user?.role === 'REGIONAL_MANAGER') {
+      navigate('/regional', true);
+      return;
+    }
     if (user && (user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN')) {
       void load();
     }
@@ -255,7 +262,7 @@ export function OpsDashboardPage() {
     return (
       <div className="min-h-screen bg-[#eef3fb] flex flex-col items-center justify-center p-6 text-center">
         <DwadieGhanaLogo dark={false} />
-        <p className="mt-5 text-sm text-slate-600">Sign in via the shared Collection &amp; Delivery Ops portal.</p>
+        <p className="mt-5 text-sm text-slate-600">Sign in via the shared Regional, Collection &amp; Delivery Ops portal.</p>
         <button
           onClick={() => navigate('/ops/login')}
           className="mt-4 rounded-xl bg-[#07193f] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#102a63]"
@@ -634,6 +641,7 @@ export function OpsDashboardPage() {
                 className="w-56 rounded-xl bg-[#eef3fb] pl-8 pr-3 py-1.5 text-xs text-[#07193f] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#07193f]/20"
               />
             </div>
+            <NotificationBoxButton />
             <button
               onClick={() => void load()}
               title="Refresh data"
@@ -667,10 +675,41 @@ export function OpsDashboardPage() {
           </div>
         )}
 
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setOpsView('OPERATIONS')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+              opsView === 'OPERATIONS'
+                ? 'bg-[#07193f] text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Warehouse className="h-3.5 w-3.5" />
+            Facility Operations
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpsView('CASH_DEPOSITS')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+              opsView === 'CASH_DEPOSITS'
+                ? 'bg-emerald-700 text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Banknote className="h-3.5 w-3.5" />
+            Cash Deposits
+          </button>
+        </div>
+
+        {opsView === 'CASH_DEPOSITS' && (
+          <OpsCashDepositsPanel currencySymbol={settings?.currencySymbol || 'GH₵'} />
+        )}
+
         {/* ============================================================ */}
         {/* COLLECTION POINT DASHBOARD (Purple theme matching Image 2)   */}
         {/* ============================================================ */}
-        {data?.facilityType === 'COLLECTION_CENTRE' && (
+        {opsView === 'OPERATIONS' && data?.facilityType === 'COLLECTION_CENTRE' && (
           <div className="space-y-6">
             {/* Rounded-3xl Royal Purple Showcase Card */}
             <div className="overflow-hidden rounded-3xl bg-white shadow-md border border-violet-200/70">
@@ -1386,7 +1425,7 @@ export function OpsDashboardPage() {
         {/* ============================================================ */}
         {/* DELIVERY POINT DASHBOARD (Teal/Emerald theme matching Img 2) */}
         {/* ============================================================ */}
-        {data?.facilityType === 'DELIVERY_POINT' && (
+        {opsView === 'OPERATIONS' && data?.facilityType === 'DELIVERY_POINT' && (
           <div className="space-y-6">
             {/* Rounded-3xl Deep Emerald/Teal Showcase Card */}
             <div className="overflow-hidden rounded-3xl bg-white shadow-md border border-teal-200/80">

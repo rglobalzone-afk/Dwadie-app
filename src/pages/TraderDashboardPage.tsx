@@ -31,6 +31,7 @@ import {
   Truck,
   Users,
   Video,
+  Wallet,
   X,
 } from 'lucide-react';
 import { DwadieGhanaHeroBanner, DwadieGhanaLogo, DwadieTrustFooter, GhanaFlagWave } from '../components/DwadieGhanaBrand.tsx';
@@ -39,6 +40,7 @@ import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import { PremiumLiveTraderCard } from '../components/PremiumLiveTraderCard.tsx';
 import { VerifiedTag } from '../components/VerificationTag.tsx';
 import { DwadieCompanyShareCard } from '../components/DwadieCompanyShareCard.tsx';
+import { FundMyWalletSection } from '../components/FundMyWalletSection.tsx';
 import { NotificationBoxButton } from '../components/NotificationBoxButton.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
@@ -126,7 +128,7 @@ interface TraderDashboardData {
   paymentProvider?: { configured: boolean; mode?: string; provider?: string; note?: string };
 }
 
-type TraderTab = 'DASHBOARD' | 'PRODUCTS' | 'ORDERS' | 'EARNINGS' | 'LIVE' | 'SUBSCRIPTION';
+type TraderTab = 'DASHBOARD' | 'PRODUCTS' | 'ORDERS' | 'EARNINGS' | 'FUND_WALLET' | 'LIVE' | 'SUBSCRIPTION';
 
 function statusPillClasses(status: string): string {
   if (status === 'DELIVERED' || status === 'PAID' || status === 'VERIFIED_EARNINGS' || status === 'ACCEPTED') {
@@ -572,6 +574,7 @@ export function TraderDashboardPage() {
     { id: 'PRODUCTS', label: 'My Products', icon: Package },
     { id: 'ORDERS', label: 'Orders', icon: ShoppingBag },
     { id: 'EARNINGS', label: 'Sales Analytics', icon: BarChart3 },
+    { id: 'FUND_WALLET', label: 'Fund My Wallet', icon: Wallet },
     { id: 'LIVE', label: 'Market Group', icon: Users, badge: waitingCount > 0 ? waitingCount : undefined },
     { id: 'SUBSCRIPTION', label: 'Daily Pass', icon: CreditCard, alert: isRestricted },
   ];
@@ -1903,6 +1906,15 @@ export function TraderDashboardPage() {
             )}
 
             {/* SUBSCRIPTION TAB */}
+            {tab === 'FUND_WALLET' && (
+              <FundMyWalletSection
+                title="Fund My Wallet"
+                onBalanceUpdated={() => {
+                  void Promise.all([refreshAuth(), load()]);
+                }}
+              />
+            )}
+
             {tab === 'SUBSCRIPTION' && (
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

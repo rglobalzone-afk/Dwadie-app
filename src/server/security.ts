@@ -261,8 +261,10 @@ export interface AuthenticatedActor {
     id: string;
     staffCode: string;
     adminRole: string;
+    assignedRegionId: string | null;
     assignedFacilityType: string | null;
     assignedFacilityId: string | null;
+    referralCode: string | null;
     active: boolean;
   } | null;
   customerProfile: {
@@ -281,6 +283,7 @@ export interface AuthenticatedActor {
   traderProfile: {
     id: string;
     marketId: string;
+    regionId: string | null;
     pickupTag: string | null;
     marketLocation: string;
     marketCorner: string;
@@ -317,6 +320,7 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
 
   const isAdminRole =
     user.role === 'MAIN_HEAD_ADMIN' ||
+    user.role === 'REGIONAL_MANAGER' ||
     user.role === 'COLLECTION_POINT_ADMIN' ||
     user.role === 'DELIVERY_POINT_ADMIN';
 
@@ -326,8 +330,10 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
           id: adminAccounts.id,
           staffCode: adminAccounts.staffCode,
           adminRole: adminAccounts.adminRole,
+          assignedRegionId: adminAccounts.assignedRegionId,
           assignedFacilityType: adminAccounts.assignedFacilityType,
           assignedFacilityId: adminAccounts.assignedFacilityId,
+          referralCode: adminAccounts.referralCode,
           active: adminAccounts.active,
         })
         .from(adminAccounts)
@@ -373,8 +379,10 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
           id: admin.id,
           staffCode: admin.staffCode,
           adminRole: admin.adminRole,
+          assignedRegionId: admin.assignedRegionId ?? null,
           assignedFacilityType: admin.assignedFacilityType,
           assignedFacilityId: admin.assignedFacilityId,
+          referralCode: admin.referralCode ?? null,
           active: admin.active,
         }
       : null,
@@ -397,6 +405,7 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
       ? {
           id: trader.id,
           marketId: trader.marketId,
+          regionId: trader.regionId ?? null,
           pickupTag: trader.pickupTag ?? null,
           marketLocation: trader.marketLocation ?? '',
           marketCorner: trader.marketCorner ?? '',
@@ -495,6 +504,7 @@ export function requireRoles(...roles: string[]) {
     }
     if (
       (actor.role === 'MAIN_HEAD_ADMIN' ||
+        actor.role === 'REGIONAL_MANAGER' ||
         actor.role === 'COLLECTION_POINT_ADMIN' ||
         actor.role === 'DELIVERY_POINT_ADMIN') &&
       (!actor.adminAccount || !actor.adminAccount.active)

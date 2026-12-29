@@ -13,6 +13,7 @@ import { HeadAdminLoginPage } from './pages/HeadAdminLoginPage.tsx';
 import { HeadAdminDashboardPage } from './pages/HeadAdminDashboardPage.tsx';
 import { OpsLoginPage } from './pages/OpsLoginPage.tsx';
 import { OpsDashboardPage } from './pages/OpsDashboardPage.tsx';
+import { RegionalManagerDashboardPage } from './pages/RegionalManagerDashboardPage.tsx';
 import { LegalAndSupportPage } from './pages/LegalAndSupportPage.tsx';
 import { OfflineIndicator } from './components/PWAControls.tsx';
 import { PWAInstallPromptModal } from './components/PWAInstallPromptModal.tsx';
@@ -25,9 +26,10 @@ function AppRoutes() {
   if (path === '/admin/login') return <HeadAdminLoginPage />;
   if (path === '/admin' || path.startsWith('/admin/')) return <HeadAdminDashboardPage />;
 
-  // Shared Unified Login URL for Collection Point Admin & Delivery Point Admin
+  // Shared Unified Login URL for Regional Manager, Collection Point Admin & Delivery Point Admin
   if (path === '/ops/login') return <OpsLoginPage />;
   if (path === '/ops' || path.startsWith('/ops/')) return <OpsDashboardPage />;
+  if (path === '/regional' || path.startsWith('/regional/')) return <RegionalManagerDashboardPage />;
 
   // Legal, Privacy & Support Pages (Google Play / App Store required)
   if (path === '/privacy') return <LegalAndSupportPage view="privacy" />;

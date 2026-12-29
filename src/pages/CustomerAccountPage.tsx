@@ -35,6 +35,7 @@ import { AvatarUploadField } from '../components/AvatarUploadField.tsx';
 import { CustomerActivationSection } from '../components/CustomerActivationSection.tsx';
 import { ActivatedTag } from '../components/VerificationTag.tsx';
 import { DwadieCompanyShareCard } from '../components/DwadieCompanyShareCard.tsx';
+import { FundMyWalletSection } from '../components/FundMyWalletSection.tsx';
 import { NotificationBoxButton } from '../components/NotificationBoxButton.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
@@ -63,7 +64,7 @@ interface LiveSessionBrief {
   trader?: { businessName: string } | null;
 }
 
-type CustNav = 'DASHBOARD' | 'ACTIVATE' | 'SETTINGS';
+type CustNav = 'DASHBOARD' | 'FUND_WALLET' | 'ACTIVATE' | 'SETTINGS';
 
 function shouldOpenActivateView(): boolean {
   if (typeof window === 'undefined') return false;
@@ -217,7 +218,8 @@ export function CustomerAccountPage() {
       ? [{ id: 'ACTIVATE', label: 'Activate Account', icon: Lock, active: nav === 'ACTIVATE', action: () => setNav('ACTIVATE') }]
       : []),
     { id: 'ORDERS', label: 'My Orders', icon: ClipboardList, badge: orders.length || undefined, action: () => navigate('/orders') },
-    { id: 'WALLET', label: 'My Wallet', icon: Wallet, action: () => navigate('/wallet') },
+    { id: 'FUND_WALLET', label: 'Fund My Wallet', icon: Wallet, active: nav === 'FUND_WALLET', action: () => setNav('FUND_WALLET') },
+    { id: 'WALLET', label: 'Wallet & Online Pay', icon: Wallet, action: () => navigate('/wallet') },
     { id: 'TRACKING', label: 'Live Tracking', icon: MapPin, action: () => navigate('/orders') },
     { id: 'LIVE', label: 'Video Calls & Live', icon: Video, badge: liveRooms.length || undefined, action: () => (primaryLive ? navigate(`/live/${primaryLive.id}`) : navigate('/?view=market')) },
     { id: 'MARKET', label: 'Browse Market', icon: Store, action: () => navigate('/?view=market') },
@@ -426,6 +428,15 @@ export function CustomerAccountPage() {
                   if (typeof window !== 'undefined' && (window.location.search.includes('activate=1') || window.location.pathname === '/activate')) {
                     window.history.replaceState({}, '', '/account');
                   }
+                }}
+              />
+            )}
+
+            {nav === 'FUND_WALLET' && (
+              <FundMyWalletSection
+                title="Fund My Wallet"
+                onBalanceUpdated={() => {
+                  void refreshAuth();
                 }}
               />
             )}

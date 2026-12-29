@@ -5,7 +5,7 @@ import { navigate } from '../lib/router.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import type { AuthUser } from '../types.ts';
 
-type OpsTab = 'ANY' | 'COLLECTION_POINT_ADMIN' | 'DELIVERY_POINT_ADMIN';
+type OpsTab = 'ANY' | 'REGIONAL_MANAGER' | 'COLLECTION_POINT_ADMIN' | 'DELIVERY_POINT_ADMIN';
 
 export function OpsLoginPage() {
   const { settings, setAuthUser, refreshAuth } = useAuth();
@@ -33,7 +33,7 @@ export function OpsLoginPage() {
       });
       const data = (await res.json()) as { error?: string; sessionToken?: string; user?: AuthUser };
       if (!res.ok) {
-        setError(data.error || 'Unable to sign in to facility portal.');
+        setError(data.error || 'Unable to sign in to operations portal.');
         return;
       }
       if (data.sessionToken) {
@@ -44,7 +44,7 @@ export function OpsLoginPage() {
       } else {
         await refreshAuth();
       }
-      navigate('/ops', true);
+      navigate(data.user?.role === 'REGIONAL_MANAGER' ? '/regional' : '/ops', true);
     } catch {
       setError('Network error. Please try again.');
     } finally {
@@ -66,7 +66,7 @@ export function OpsLoginPage() {
       });
       const data = (await res.json()) as { error?: string; sessionToken?: string; user?: AuthUser };
       if (!res.ok) {
-        setError(data.error || 'This Google account is not assigned to a facility.');
+        setError(data.error || 'This Google account is not assigned to an operations role.');
         return;
       }
       if (data.sessionToken) {
@@ -77,7 +77,7 @@ export function OpsLoginPage() {
       } else {
         await refreshAuth();
       }
-      navigate('/ops', true);
+      navigate(data.user?.role === 'REGIONAL_MANAGER' ? '/regional' : '/ops', true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');
     } finally {
@@ -109,17 +109,18 @@ export function OpsLoginPage() {
               )}
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-              {settings?.brandName || 'Dwadie'} Facility Ops Portal
+              {settings?.brandName || 'Dwadie'} Operations Portal
             </h1>
             <p className="mt-1.5 text-sm text-slate-500">
-              Single sign-in link for both Collection Point &amp; Delivery Point admins
+              Sign in for Regional Managers, Collection Point &amp; Delivery Point admins
             </p>
           </div>
 
-          <div className="mb-5 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+          <div className="mb-5 grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-lg bg-slate-100 p-1">
             {(
               [
                 { id: 'ANY', label: 'All Ops' },
+                { id: 'REGIONAL_MANAGER', label: 'Regional' },
                 { id: 'COLLECTION_POINT_ADMIN', label: 'Collection' },
                 { id: 'DELIVERY_POINT_ADMIN', label: 'Delivery' },
               ] as const
@@ -128,7 +129,7 @@ export function OpsLoginPage() {
                 key={tab.id}
                 type="button"
                 onClick={() => setSelectedRole(tab.id)}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   selectedRole === tab.id
                     ? 'bg-white text-violet-800 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -213,7 +214,7 @@ export function OpsLoginPage() {
           </button>
 
           <div className="mt-6 rounded-xl bg-violet-50 p-3.5 text-center text-xs text-violet-900">
-            Automatic routing: Collection staff open inspection tools, and Delivery staff open Pickup PIN release tools for their assigned facility ID only.
+            Automatic routing: Regional Managers open their assigned region dashboard (/regional), Collection staff open inspection &amp; cash confirmation tools, and Delivery staff open Pickup PIN &amp; cash confirmation tools.
           </div>
         </div>
       </div>

@@ -305,6 +305,7 @@ export function MarketplaceHomePage() {
     if (!user) return '/login';
     if (user.role === 'TRADER') return '/trader';
     if (user.role === 'MAIN_HEAD_ADMIN') return '/admin';
+    if (user.role === 'REGIONAL_MANAGER') return '/regional';
     if (user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN') return '/ops';
     return '/account';
   };

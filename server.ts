@@ -107,6 +107,7 @@ import {
 } from './src/server/providers.ts';
 import { attachLiveWebSocketServer, broadcastToRoom, sendToUserInRoom } from './src/server/ws.ts';
 import { seedStarterMarketplaceData } from './src/server/seed.ts';
+import { registerRegionalCashRoutes, getTraderWalletBalance } from './src/server/regionalCashRoutes.ts';
 import {
   ensureRuntimeSchema,
   loadPlatformSettingsSafe,
@@ -1504,17 +1505,39 @@ app.get('/api/auth/me', async (req, res) => {
       .from(notifications)
       .where(and(eq(notifications.userId, actor.userId), eq(notifications.read, false)));
 
+    let assignedRegionName: string | null = null;
+    if (actor.adminAccount?.assignedRegionId) {
+      const [reg] = await db
+        .select({ name: regions.name })
+        .from(regions)
+        .where(eq(regions.id, actor.adminAccount.assignedRegionId))
+        .limit(1);
+      assignedRegionName = reg?.name ?? null;
+    }
+
     let walletBalance: string | undefined;
     if (actor.customerProfile) {
       const bal = await getCustomerWalletBalance(actor.customerProfile.id);
       walletBalance = bal.toFixed(2);
     }
 
+    let traderWalletBalance: string | undefined;
+    if (actor.traderProfile) {
+      const tBal = await getTraderWalletBalance(actor.traderProfile.id);
+      traderWalletBalance = tBal.toFixed(2);
+    }
+
     res.json({
       user: {
         ...actor,
+        adminAccount: actor.adminAccount
+          ? { ...actor.adminAccount, assignedRegionName }
+          : null,
         customerProfile: actor.customerProfile
           ? { ...actor.customerProfile, walletBalance: walletBalance ?? '0.00' }
+          : null,
+        traderProfile: actor.traderProfile
+          ? { ...actor.traderProfile, walletBalance: traderWalletBalance ?? '0.00' }
           : null,
         assignedFacility,
         defaultDeliveryPoint,
@@ -1659,7 +1682,7 @@ app.post('/api/auth/ops/login', async (req, res) => {
     const schema = z.object({
       identifier: z.string().min(3),
       password: z.string().min(1),
-      expectedRole: z.enum(['ANY', 'COLLECTION_POINT_ADMIN', 'DELIVERY_POINT_ADMIN']).optional(),
+      expectedRole: z.enum(['ANY', 'COLLECTION_POINT_ADMIN', 'DELIVERY_POINT_ADMIN', 'REGIONAL_MANAGER']).optional(),
     });
     const body = schema.parse(req.body);
     const idLower = body.identifier.trim().toLowerCase();
@@ -1681,12 +1704,16 @@ app.post('/api/auth/ops/login', async (req, res) => {
       return;
     }
 
-    if (user.role !== 'COLLECTION_POINT_ADMIN' && user.role !== 'DELIVERY_POINT_ADMIN') {
+    if (
+      user.role !== 'COLLECTION_POINT_ADMIN' &&
+      user.role !== 'DELIVERY_POINT_ADMIN' &&
+      user.role !== 'REGIONAL_MANAGER'
+    ) {
       res.status(403).json({
         error:
           user.role === 'MAIN_HEAD_ADMIN'
             ? 'Main Head Admin must sign in using the dedicated portal at /admin/login.'
-            : 'This portal is for Collection Point and Delivery Point staff only.',
+            : 'This portal is for Regional Managers, Collection Point, and Delivery Point staff only.',
       });
       return;
     }
@@ -1696,8 +1723,14 @@ app.post('/api/auth/ops/login', async (req, res) => {
       body.expectedRole !== 'ANY' &&
       user.role !== body.expectedRole
     ) {
+      const roleLabel =
+        user.role === 'REGIONAL_MANAGER'
+          ? 'Regional Manager'
+          : user.role === 'COLLECTION_POINT_ADMIN'
+            ? 'Collection Point Admin'
+            : 'Delivery Point Admin';
       res.status(403).json({
-        error: `This account is assigned as ${user.role === 'COLLECTION_POINT_ADMIN' ? 'Collection Point Admin' : 'Delivery Point Admin'}. Switch the facility tab or leave it on auto-detect.`,
+        error: `This account is assigned as ${roleLabel}. Switch the role tab or leave it on auto-detect.`,
       });
       return;
     }
@@ -2891,13 +2924,30 @@ app.post('/api/auth/register/customer', async (req, res) => {
     }
 
     let referrerCustomer: { id: string; userId: string } | null = null;
+    let referredByManagerId: string | null = null;
     if (body.referralCode && body.referralCode.trim()) {
+      const cleanRef = body.referralCode.trim().toUpperCase();
       const [found] = await db
         .select({ id: customerProfiles.id, userId: customerProfiles.userId })
         .from(customerProfiles)
-        .where(eq(customerProfiles.referralCode, body.referralCode.trim().toUpperCase()))
+        .where(eq(customerProfiles.referralCode, cleanRef))
         .limit(1);
-      if (found) referrerCustomer = found;
+      if (found) {
+        referrerCustomer = found;
+      } else {
+        const [mgr] = await db
+          .select({ id: adminAccounts.id })
+          .from(adminAccounts)
+          .where(
+            and(
+              eq(adminAccounts.referralCode, cleanRef),
+              eq(adminAccounts.adminRole, 'REGIONAL_MANAGER'),
+              eq(adminAccounts.active, true),
+            ),
+          )
+          .limit(1);
+        if (mgr) referredByManagerId = mgr.id;
+      }
     }
 
     const assignedDp = await assignBestDeliveryPoint(loc.area.id);
@@ -2933,6 +2983,7 @@ app.post('/api/auth/register/customer', async (req, res) => {
         locationCovered: Boolean(assignedDp),
         referralCode,
         referredByCustomerId: referrerCustomer?.id ?? null,
+        referredByManagerId,
       });
 
       if (referrerCustomer && settings) {
@@ -3031,13 +3082,30 @@ app.post('/api/auth/register/trader', async (req, res) => {
     }
 
     let referrerTrader: { id: string; userId: string } | null = null;
+    let referredByManagerId: string | null = null;
     if (body.referralCode && body.referralCode.trim()) {
+      const cleanRef = body.referralCode.trim().toUpperCase();
       const [found] = await db
         .select({ id: traderProfiles.id, userId: traderProfiles.userId })
         .from(traderProfiles)
-        .where(eq(traderProfiles.referralCode, body.referralCode.trim().toUpperCase()))
+        .where(eq(traderProfiles.referralCode, cleanRef))
         .limit(1);
-      if (found) referrerTrader = found;
+      if (found) {
+        referrerTrader = found;
+      } else {
+        const [mgr] = await db
+          .select({ id: adminAccounts.id })
+          .from(adminAccounts)
+          .where(
+            and(
+              eq(adminAccounts.referralCode, cleanRef),
+              eq(adminAccounts.adminRole, 'REGIONAL_MANAGER'),
+              eq(adminAccounts.active, true),
+            ),
+          )
+          .limit(1);
+        if (mgr) referredByManagerId = mgr.id;
+      }
     }
 
     const marketLocation = body.marketLocation.trim();
@@ -3084,6 +3152,7 @@ app.post('/api/auth/register/trader', async (req, res) => {
         subscriptionStatus: 'PENDING',
         referralCode,
         referredByTraderId: referrerTrader?.id ?? null,
+        referredByManagerId,
       });
 
       if (referrerTrader && settings) {
@@ -10759,6 +10828,29 @@ app.post('/api/admin/facilities/collection', requireRoles('MAIN_HEAD_ADMIN'), as
       })
       .returning();
 
+    invalidateLocationsCache();
+    const mgrs = await db
+      .select({ userId: adminAccounts.userId })
+      .from(adminAccounts)
+      .where(
+        and(
+          eq(adminAccounts.adminRole, 'REGIONAL_MANAGER'),
+          eq(adminAccounts.assignedRegionId, loc.region.id),
+          eq(adminAccounts.active, true),
+        ),
+      );
+    if (mgrs.length > 0) {
+      await db.insert(notifications).values(
+        mgrs.map((m) => ({
+          userId: m.userId,
+          title: 'New Collection Centre Added',
+          message: `${created.name} (${collectionCode}) has been assigned to your region (${loc.region.name}).`,
+          channel: 'IN_APP',
+          linkPath: '/regional',
+        })),
+      );
+    }
+
     await logAuditEvent({
       actorUserId: req.actor!.userId,
       actorEmail: req.actor!.email,
@@ -10806,6 +10898,29 @@ app.post('/api/admin/facilities/delivery', requireRoles('MAIN_HEAD_ADMIN'), asyn
         active: true,
       })
       .returning();
+
+    invalidateLocationsCache();
+    const mgrs = await db
+      .select({ userId: adminAccounts.userId })
+      .from(adminAccounts)
+      .where(
+        and(
+          eq(adminAccounts.adminRole, 'REGIONAL_MANAGER'),
+          eq(adminAccounts.assignedRegionId, loc.region.id),
+          eq(adminAccounts.active, true),
+        ),
+      );
+    if (mgrs.length > 0) {
+      await db.insert(notifications).values(
+        mgrs.map((m) => ({
+          userId: m.userId,
+          title: 'New Delivery Point Added',
+          message: `${created.name} (${deliveryCode}) has been assigned to your region (${loc.region.name}).`,
+          channel: 'IN_APP',
+          linkPath: '/regional',
+        })),
+      );
+    }
 
     await logAuditEvent({
       actorUserId: req.actor!.userId,
@@ -11712,6 +11827,14 @@ async function ensureHeadAdminFromEnv(): Promise<void> {
   });
   console.log(`Initial Main Head Admin created (${staffCode}).`);
 }
+
+registerRegionalCashRoutes(app, {
+  getCustomerWalletBalance,
+  getSettings,
+  generateRef,
+  handleRouteError,
+  invalidateLocationsCache,
+});
 
 async function startServer() {
   if (process.env['NODE_ENV'] !== 'production') {

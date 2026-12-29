@@ -90,15 +90,18 @@ export interface AuthUser {
   whatsappNumber?: string | null;
   whatsappVerified?: boolean;
   avatarUrl: string | null;
-  role: 'CUSTOMER' | 'TRADER' | 'MAIN_HEAD_ADMIN' | 'COLLECTION_POINT_ADMIN' | 'DELIVERY_POINT_ADMIN';
+  role: 'CUSTOMER' | 'TRADER' | 'MAIN_HEAD_ADMIN' | 'REGIONAL_MANAGER' | 'COLLECTION_POINT_ADMIN' | 'DELIVERY_POINT_ADMIN';
   status: string;
   unreadNotifications?: number;
   adminAccount: {
     id: string;
     staffCode: string;
     adminRole: string;
+    assignedRegionId?: string | null;
+    assignedRegionName?: string | null;
     assignedFacilityType: string | null;
     assignedFacilityId: string | null;
+    referralCode?: string | null;
     active: boolean;
   } | null;
   assignedFacility?: (FacilityRecord & { kind: 'COLLECTION_CENTRE' | 'DELIVERY_POINT' }) | null;
@@ -128,6 +131,7 @@ export interface AuthUser {
     subscriptionStatus: string;
     trialEndsAt: string | null;
     referralCode: string;
+    walletBalance?: string;
     isLive: boolean;
     premiumLiveEnabled?: boolean;
     premiumLiveSuspended?: boolean;

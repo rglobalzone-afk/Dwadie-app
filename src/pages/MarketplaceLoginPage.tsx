@@ -365,9 +365,11 @@ export function MarketplaceLoginPage() {
             ? '/account?activate=1'
             : role === 'MAIN_HEAD_ADMIN'
               ? '/admin'
-              : role === 'COLLECTION_POINT_ADMIN' || role === 'DELIVERY_POINT_ADMIN'
-                ? '/ops'
-                : '/account';
+              : role === 'REGIONAL_MANAGER'
+                ? '/regional'
+                : role === 'COLLECTION_POINT_ADMIN' || role === 'DELIVERY_POINT_ADMIN'
+                  ? '/ops'
+                  : '/account';
       const label =
         target === '/trader'
           ? 'Trader Studio'
@@ -426,9 +428,11 @@ export function MarketplaceLoginPage() {
           ? '/trader'
           : role === 'MAIN_HEAD_ADMIN'
             ? '/admin'
-            : role === 'COLLECTION_POINT_ADMIN' || role === 'DELIVERY_POINT_ADMIN'
-              ? '/ops'
-              : '/account';
+            : role === 'REGIONAL_MANAGER'
+              ? '/regional'
+              : role === 'COLLECTION_POINT_ADMIN' || role === 'DELIVERY_POINT_ADMIN'
+                ? '/ops'
+                : '/account';
       setAuthSuccess(`Welcome${signedInUser?.fullName ? `, ${signedInUser.fullName.split(' ')[0]}` : ''}! Opening your account...`);
       navigate(target, true);
     } catch (err) {
@@ -453,17 +457,21 @@ export function MarketplaceLoginPage() {
         ? '/trader'
         : user.role === 'MAIN_HEAD_ADMIN'
           ? '/admin'
-          : user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN'
-            ? '/ops'
-            : '/account';
+          : user.role === 'REGIONAL_MANAGER'
+            ? '/regional'
+            : user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN'
+              ? '/ops'
+              : '/account';
     const dashboardLabel =
       user.role === 'TRADER'
         ? 'Open Trader Studio'
         : user.role === 'MAIN_HEAD_ADMIN'
           ? 'Open Head Admin Console'
-          : user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN'
-            ? 'Open Operations Portal'
-            : 'Open My Customer Account';
+          : user.role === 'REGIONAL_MANAGER'
+            ? 'Open Regional Manager Portal'
+            : user.role === 'COLLECTION_POINT_ADMIN' || user.role === 'DELIVERY_POINT_ADMIN'
+              ? 'Open Operations Portal'
+              : 'Open My Customer Account';
     return (
       <div className="min-h-screen bg-[#eef3fb] text-[#07193f] flex flex-col justify-between px-4 py-8">
         <div className="mx-auto w-full max-w-5xl flex items-center justify-between">

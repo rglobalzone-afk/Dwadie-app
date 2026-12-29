@@ -204,6 +204,7 @@ function mapRawTraderProfileRow(raw: Record<string, unknown>): TraderProfileRow 
     customStreamingHoursOverride: optInt('custom_streaming_hours_override'),
     referralCode: str('referral_code', ''),
     referredByTraderId: optStr('referred_by_trader_id'),
+    referredByManagerId: optStr('referred_by_manager_id'),
     createdAt: date('created_at'),
     updatedAt: date('updated_at'),
   };
@@ -822,6 +823,19 @@ const REQUIRED_COLUMNS: Array<{ table: string; column: string; ddl: string }> = 
   // parent_orders (service fee breakdown columns)
   { table: 'parent_orders', column: 'khaya_assistance_fee', ddl: `ALTER TABLE parent_orders ADD COLUMN IF NOT EXISTS khaya_assistance_fee numeric(10, 2) NOT NULL DEFAULT '0.00'` },
   { table: 'parent_orders', column: 'products_handling_fee', ddl: `ALTER TABLE parent_orders ADD COLUMN IF NOT EXISTS products_handling_fee numeric(10, 2) NOT NULL DEFAULT '0.00'` },
+
+  // Regional management & facility cash deposit columns
+  { table: 'collection_centres', column: 'contact_phone', ddl: `ALTER TABLE collection_centres ADD COLUMN IF NOT EXISTS contact_phone text NOT NULL DEFAULT ''` },
+  { table: 'collection_centres', column: 'cash_collection_enabled', ddl: `ALTER TABLE collection_centres ADD COLUMN IF NOT EXISTS cash_collection_enabled boolean NOT NULL DEFAULT true` },
+  { table: 'collection_centres', column: 'establishment_status', ddl: `ALTER TABLE collection_centres ADD COLUMN IF NOT EXISTS establishment_status text NOT NULL DEFAULT 'OPERATIONAL'` },
+  { table: 'delivery_points', column: 'contact_phone', ddl: `ALTER TABLE delivery_points ADD COLUMN IF NOT EXISTS contact_phone text NOT NULL DEFAULT ''` },
+  { table: 'delivery_points', column: 'cash_collection_enabled', ddl: `ALTER TABLE delivery_points ADD COLUMN IF NOT EXISTS cash_collection_enabled boolean NOT NULL DEFAULT true` },
+  { table: 'delivery_points', column: 'establishment_status', ddl: `ALTER TABLE delivery_points ADD COLUMN IF NOT EXISTS establishment_status text NOT NULL DEFAULT 'OPERATIONAL'` },
+  { table: 'admin_accounts', column: 'assigned_region_id', ddl: `ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS assigned_region_id uuid REFERENCES regions(id)` },
+  { table: 'admin_accounts', column: 'referral_code', ddl: `ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS referral_code text UNIQUE` },
+  { table: 'admin_accounts', column: 'notes', ddl: `ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS notes text DEFAULT ''` },
+  { table: 'customer_profiles', column: 'referred_by_manager_id', ddl: `ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS referred_by_manager_id uuid REFERENCES admin_accounts(id)` },
+  { table: 'trader_profiles', column: 'referred_by_manager_id', ddl: `ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS referred_by_manager_id uuid REFERENCES admin_accounts(id)` },
 ];
 
 const REQUIRED_TABLES: Array<{ table: string; statements: string[] }> = [
@@ -936,6 +950,75 @@ const REQUIRED_TABLES: Array<{ table: string; statements: string[] }> = [
       )`,
     ],
   },
+  {
+    table: 'cash_deposit_requests',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS cash_deposit_requests (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        request_ref text NOT NULL UNIQUE,
+        account_type text NOT NULL,
+        user_id uuid NOT NULL REFERENCES users(id),
+        customer_id uuid REFERENCES customer_profiles(id),
+        trader_id uuid REFERENCES trader_profiles(id),
+        region_id uuid NOT NULL REFERENCES regions(id),
+        facility_type text NOT NULL,
+        facility_id uuid NOT NULL,
+        facility_name text NOT NULL,
+        facility_code text NOT NULL,
+        requested_amount numeric(12, 2) NOT NULL,
+        actual_amount_received numeric(12, 2),
+        discrepancy_flagged boolean NOT NULL DEFAULT false,
+        status text NOT NULL DEFAULT 'PENDING_CASH_COLLECTION',
+        customer_note text DEFAULT '',
+        collection_note text DEFAULT '',
+        collection_ref text DEFAULT '',
+        confirmed_by_user_id uuid REFERENCES users(id),
+        confirmed_by_staff_code text,
+        confirmed_by_name text,
+        confirmed_at timestamp,
+        decided_by_user_id uuid REFERENCES users(id),
+        decided_by_staff_code text,
+        decided_by_name text,
+        decided_by_role text,
+        decided_at timestamp,
+        rejection_reason text,
+        refund_reconciliation_status text NOT NULL DEFAULT 'NONE',
+        refund_reconciled_at timestamp,
+        refund_reconciled_note text,
+        ledger_entry_id uuid REFERENCES ledger_entries(id),
+        wallet_transaction_ref text,
+        created_at timestamp NOT NULL DEFAULT now(),
+        updated_at timestamp NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS cash_deposit_region_status_idx ON cash_deposit_requests (region_id, status)`,
+      `CREATE INDEX IF NOT EXISTS cash_deposit_facility_idx ON cash_deposit_requests (facility_type, facility_id)`,
+      `CREATE INDEX IF NOT EXISTS cash_deposit_user_idx ON cash_deposit_requests (user_id)`,
+    ],
+  },
+  {
+    table: 'regional_issue_reports',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS regional_issue_reports (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        report_ref text NOT NULL UNIQUE,
+        region_id uuid NOT NULL REFERENCES regions(id),
+        reported_by_user_id uuid NOT NULL REFERENCES users(id),
+        reported_by_staff_code text NOT NULL,
+        facility_type text NOT NULL DEFAULT 'REGION',
+        facility_id uuid,
+        facility_name text DEFAULT '',
+        title text NOT NULL,
+        description text NOT NULL,
+        priority text NOT NULL DEFAULT 'MEDIUM',
+        status text NOT NULL DEFAULT 'OPEN',
+        resolution_notes text,
+        resolved_by_user_id uuid REFERENCES users(id),
+        resolved_at timestamp,
+        created_at timestamp NOT NULL DEFAULT now(),
+        updated_at timestamp NOT NULL DEFAULT now()
+      )`,
+    ],
+  },
 ];
 
 let inFlightSync: Promise<boolean> | null = null;
@@ -969,6 +1052,8 @@ const CORE_BOOTSTRAP_TABLES = [
   'payments',
   'verification_codes',
   'product_reports',
+  'cash_deposit_requests',
+  'regional_issue_reports',
 ];
 
 function explainPgError(code: string): string {

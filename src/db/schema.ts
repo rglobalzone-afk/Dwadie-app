@@ -120,6 +120,9 @@ export const collectionCentres = pgTable('collection_centres', {
   coverageAreaIds: jsonb('coverage_area_ids').$type<string[]>().notNull().default([]),
   capacityUnits: integer('capacity_units').notNull().default(500),
   currentLoadUnits: integer('current_load_units').notNull().default(0),
+  contactPhone: text('contact_phone').notNull().default(''),
+  cashCollectionEnabled: boolean('cash_collection_enabled').notNull().default(true),
+  establishmentStatus: text('establishment_status').notNull().default('OPERATIONAL'), // PLANNING | ESTABLISHING | OPERATIONAL | PAUSED
   active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -143,7 +146,9 @@ export const deliveryPoints = pgTable('delivery_points', {
   coverageAreaIds: jsonb('coverage_area_ids').$type<string[]>().notNull().default([]),
   capacityUnits: integer('capacity_units').notNull().default(400),
   currentLoadUnits: integer('current_load_units').notNull().default(0),
-  cashCollectionEnabled: boolean('cash_collection_enabled').notNull().default(false),
+  contactPhone: text('contact_phone').notNull().default(''),
+  cashCollectionEnabled: boolean('cash_collection_enabled').notNull().default(true),
+  establishmentStatus: text('establishment_status').notNull().default('OPERATIONAL'), // PLANNING | ESTABLISHING | OPERATIONAL | PAUSED
   active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -177,7 +182,7 @@ export const users = pgTable('users', {
   whatsappVerifiedAt: timestamp('whatsapp_verified_at'),
   fullName: text('full_name').notNull(),
   avatarUrl: text('avatar_url'),
-  // Roles: CUSTOMER | TRADER | MAIN_HEAD_ADMIN | COLLECTION_POINT_ADMIN | DELIVERY_POINT_ADMIN
+  // Roles: CUSTOMER | TRADER | MAIN_HEAD_ADMIN | REGIONAL_MANAGER | COLLECTION_POINT_ADMIN | DELIVERY_POINT_ADMIN
   role: text('role').notNull().default('CUSTOMER'),
   status: text('status').notNull().default('ACTIVE'), // ACTIVE | SUSPENDED | PENDING
   passwordHash: text('password_hash'),
@@ -185,14 +190,17 @@ export const users = pgTable('users', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
-// Dedicated admin account directory with strict facility binding
+// Dedicated admin account directory with strict region / facility binding
 export const adminAccounts = pgTable('admin_accounts', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').notNull().unique().references(() => users.id),
-  staffCode: text('staff_code').notNull().unique(), // e.g., STF-HEAD-001, STF-COL-001, STF-DLV-001
-  adminRole: text('admin_role').notNull(), // MAIN_HEAD_ADMIN | COLLECTION_POINT_ADMIN | DELIVERY_POINT_ADMIN
+  staffCode: text('staff_code').notNull().unique(), // e.g., STF-HEAD-001, RM-AH-001, STF-COL-001, STF-DLV-001
+  adminRole: text('admin_role').notNull(), // MAIN_HEAD_ADMIN | REGIONAL_MANAGER | COLLECTION_POINT_ADMIN | DELIVERY_POINT_ADMIN
+  assignedRegionId: uuid('assigned_region_id').references(() => regions.id), // for REGIONAL_MANAGER
   assignedFacilityType: text('assigned_facility_type'), // null | COLLECTION_CENTRE | DELIVERY_POINT
   assignedFacilityId: uuid('assigned_facility_id'), // references collectionCentres.id or deliveryPoints.id
+  referralCode: text('referral_code').unique(), // unique manager growth referral code
+  notes: text('notes').default(''),
   mfaRequired: boolean('mfa_required').notNull().default(true),
   mfaEnabled: boolean('mfa_enabled').notNull().default(false),
   lastLoginAt: timestamp('last_login_at'),
@@ -224,6 +232,7 @@ export const customerProfiles = pgTable('customer_profiles', {
   activationPaidAt: timestamp('activation_paid_at'),
   referralCode: text('referral_code').notNull().unique(),
   referredByCustomerId: uuid('referred_by_customer_id'),
+  referredByManagerId: uuid('referred_by_manager_id').references(() => adminAccounts.id),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -281,6 +290,7 @@ export const traderProfiles = pgTable('trader_profiles', {
   customStreamingHoursOverride: integer('custom_streaming_hours_override'),
   referralCode: text('referral_code').notNull().unique(),
   referredByTraderId: uuid('referred_by_trader_id'),
+  referredByManagerId: uuid('referred_by_manager_id').references(() => adminAccounts.id),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -823,6 +833,71 @@ export const productReports = pgTable('product_reports', {
   status: text('status').notNull().default('OPEN'), // OPEN | UNDER_REVIEW | RESOLVED | DISMISSED
   resolutionNotes: text('resolution_notes'),
   resolvedByUserId: uuid('resolved_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ── Physical Cash Deposit Requests (5-Stage Controlled Approval Workflow) ────
+export const cashDepositRequests = pgTable('cash_deposit_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  requestRef: text('request_ref').notNull().unique(), // e.g., DEP-2026-000101
+  accountType: text('account_type').notNull(), // CUSTOMER | TRADER
+  userId: uuid('user_id').notNull().references(() => users.id),
+  customerId: uuid('customer_id').references(() => customerProfiles.id),
+  traderId: uuid('trader_id').references(() => traderProfiles.id),
+  regionId: uuid('region_id').notNull().references(() => regions.id),
+  facilityType: text('facility_type').notNull(), // DELIVERY_POINT | COLLECTION_CENTRE
+  facilityId: uuid('facility_id').notNull(),
+  facilityName: text('facility_name').notNull(),
+  facilityCode: text('facility_code').notNull(),
+  requestedAmount: numeric('requested_amount', { precision: 12, scale: 2 }).notNull(),
+  actualAmountReceived: numeric('actual_amount_received', { precision: 12, scale: 2 }),
+  discrepancyFlagged: boolean('discrepancy_flagged').notNull().default(false),
+  // PENDING_CASH_COLLECTION | CASH_RECEIVED_AWAITING_APPROVAL | APPROVED | REJECTED | CANCELLED
+  status: text('status').notNull().default('PENDING_CASH_COLLECTION'),
+  customerNote: text('customer_note').default(''),
+  collectionNote: text('collection_note').default(''),
+  collectionRef: text('collection_ref').default(''),
+  confirmedByUserId: uuid('confirmed_by_user_id').references(() => users.id),
+  confirmedByStaffCode: text('confirmed_by_staff_code'),
+  confirmedByName: text('confirmed_by_name'),
+  confirmedAt: timestamp('confirmed_at'),
+  decidedByUserId: uuid('decided_by_user_id').references(() => users.id),
+  decidedByStaffCode: text('decided_by_staff_code'),
+  decidedByName: text('decided_by_name'),
+  decidedByRole: text('decided_by_role'), // MAIN_HEAD_ADMIN | REGIONAL_MANAGER
+  decidedAt: timestamp('decided_at'),
+  rejectionReason: text('rejection_reason'),
+  refundReconciliationStatus: text('refund_reconciliation_status').notNull().default('NONE'), // NONE | PENDING_RETURN | RETURNED
+  refundReconciledAt: timestamp('refund_reconciled_at'),
+  refundReconciledNote: text('refund_reconciled_note'),
+  ledgerEntryId: uuid('ledger_entry_id').references(() => ledgerEntries.id),
+  walletTransactionRef: text('wallet_transaction_ref'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (t) => [
+  index('cash_deposit_region_status_idx').on(t.regionId, t.status),
+  index('cash_deposit_facility_idx').on(t.facilityType, t.facilityId),
+  index('cash_deposit_user_idx').on(t.userId),
+]);
+
+// ── Regional Manager Operational Issue Reports ───────────────────────────────
+export const regionalIssueReports = pgTable('regional_issue_reports', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  reportRef: text('report_ref').notNull().unique(), // e.g., ISS-2026-00001
+  regionId: uuid('region_id').notNull().references(() => regions.id),
+  reportedByUserId: uuid('reported_by_user_id').notNull().references(() => users.id),
+  reportedByStaffCode: text('reported_by_staff_code').notNull(),
+  facilityType: text('facility_type').notNull().default('REGION'), // DELIVERY_POINT | COLLECTION_CENTRE | REGION
+  facilityId: uuid('facility_id'),
+  facilityName: text('facility_name').default(''),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  priority: text('priority').notNull().default('MEDIUM'), // LOW | MEDIUM | HIGH | URGENT
+  status: text('status').notNull().default('OPEN'), // OPEN | IN_REVIEW | RESOLVED
+  resolutionNotes: text('resolution_notes'),
+  resolvedByUserId: uuid('resolved_by_user_id').references(() => users.id),
+  resolvedAt: timestamp('resolved_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
