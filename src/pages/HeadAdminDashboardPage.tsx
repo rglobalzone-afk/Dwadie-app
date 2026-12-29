@@ -38,6 +38,7 @@ import { AdminSecurityRecoveryPanel } from '../components/AdminSecurityRecoveryP
 import { AdminAnnouncementsPanel } from '../components/AdminAnnouncementsPanel.tsx';
 import { AdminCustomerCarePanel } from '../components/AdminCustomerCarePanel.tsx';
 import { AdminRegionalManagementPanel } from '../components/AdminRegionalManagementPanel.tsx';
+import { GhanaGpsDeliveryPanel } from '../components/GhanaGpsDeliveryPanel.tsx';
 import { VerifiedTag } from '../components/VerificationTag.tsx';
 import type { FacilityRecord, LocationTree, PlatformSettings, SponsorAdRecord, TraderRecord } from '../types.ts';
 
@@ -630,6 +631,8 @@ export function HeadAdminDashboardPage() {
         traderReferralReward: Number(settingsDraft.traderReferralReward),
         maxLiveSpeakers: Number(settingsDraft.maxLiveSpeakers),
         standardMaxWaitMinutes: Number(settingsDraft.standardMaxWaitMinutes),
+        smsOtpEnabled: Boolean(settingsDraft.smsOtpEnabled),
+        whatsappOtpEnabled: Boolean(settingsDraft.whatsappOtpEnabled),
       }),
     });
     if (r.ok) {
@@ -1822,49 +1825,7 @@ export function HeadAdminDashboardPage() {
             </div>
           )}
 
-          {tab === 'FLEET' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <form onSubmit={createVehicle} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3">
-                <h2 className="font-display text-base font-bold text-white">Register Company Vehicle ({fleet.vehicles.length})</h2>
-                <div className="flex gap-2">
-                  <input required value={vehPlate} onChange={(e) => setVehPlate(e.target.value)} placeholder="Plate (e.g., GT-1234-26)" className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
-                  <select value={vehType} onChange={(e) => setVehType(e.target.value as typeof vehType)} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
-                    <option value="MOTORCYCLE">Motorcycle</option>
-                    <option value="CAR">Car</option>
-                    <option value="PICKUP">Pickup Truck</option>
-                    <option value="VAN">Van</option>
-                  </select>
-                  <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white">Add</button>
-                </div>
-                <div className="space-y-2 text-xs">
-                  {fleet.vehicles.map((v) => (
-                    <div key={String(v.id)} className="flex justify-between rounded-lg bg-slate-900/60 px-3 py-2">
-                      <span>{String(v.plateNumber)} · {String(v.vehicleType)}</span>
-                      <span className="font-mono text-slate-400">{String(v.vehicleCode)} · {String(v.status)}</span>
-                    </div>
-                  ))}
-                </div>
-              </form>
-
-              <form onSubmit={createDriver} className="rounded-2xl border border-slate-800 bg-[#111827] p-5 space-y-3">
-                <h2 className="font-display text-base font-bold text-white">Register Rider / Driver ({fleet.drivers.length})</h2>
-                <input required value={drvName} onChange={(e) => setDrvName(e.target.value)} placeholder="Full name" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
-                <div className="flex gap-2">
-                  <input required value={drvPhone} onChange={(e) => setDrvPhone(e.target.value)} placeholder="Phone" className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
-                  <input required value={drvLicence} onChange={(e) => setDrvLicence(e.target.value)} placeholder="Licence #" className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
-                  <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white">Add</button>
-                </div>
-                <div className="space-y-2 text-xs">
-                  {fleet.drivers.map((d) => (
-                    <div key={String(d.id)} className="flex justify-between rounded-lg bg-slate-900/60 px-3 py-2">
-                      <span>{String(d.fullName)} · {String(d.phone)}</span>
-                      <span className="font-mono text-slate-400">{String(d.staffCode)} · {String(d.availability)}</span>
-                    </div>
-                  ))}
-                </div>
-              </form>
-            </div>
-          )}
+          {tab === 'FLEET' && <GhanaGpsDeliveryPanel />}
 
           {tab === 'DISPUTES' && (
             <div className="space-y-6">
@@ -1911,6 +1872,88 @@ export function HeadAdminDashboardPage() {
                   })
                 )}
               </div>
+            </div>
+          )}
+
+          {tab === 'SETTINGS' && (
+            <div className="mb-6 max-w-3xl rounded-2xl border border-slate-800 bg-[#111827] p-6 space-y-4">
+              <div>
+                <h2 className="font-display text-lg font-bold text-white">SMS &amp; WhatsApp OTP / Verification Control</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Pause or enable Infobip SMS and WhatsApp one-time codes at any time. While both channels are paused, customers can complete activation without waiting for an OTP code and password resets use Head Admin Reset Help.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
+                {(
+                  [
+                    {
+                      key: 'smsOtpEnabled' as const,
+                      label: 'SMS OTP & Verification',
+                      desc: 'Controls Infobip SMS activation, login, and reset codes.',
+                      enabled: Boolean(settingsDraft.smsOtpEnabled),
+                    },
+                    {
+                      key: 'whatsappOtpEnabled' as const,
+                      label: 'WhatsApp OTP & Verification',
+                      desc: 'Controls Infobip WhatsApp fallback OTP and verification codes.',
+                      enabled: Boolean(settingsDraft.whatsappOtpEnabled),
+                    },
+                  ]
+                ).map((item) => (
+                  <div
+                    key={item.key}
+                    className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
+                      item.enabled
+                        ? 'border-emerald-500/40 bg-emerald-500/10'
+                        : 'border-amber-500/40 bg-amber-500/10'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white">{item.label}</span>
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            item.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {item.enabled ? 'Active' : 'Paused'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-300">{item.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextVal = !item.enabled;
+                        setSettingsDraft({ ...settingsDraft, [item.key]: nextVal });
+                        const res = await apiFetch('/api/admin/settings', {
+                          method: 'PUT',
+                          body: JSON.stringify({ [item.key]: nextVal }),
+                        });
+                        if (res.ok) {
+                          setNotice(`${item.label} ${nextVal ? 'turned ON' : 'PAUSED'} and saved.`);
+                          await refreshSettings();
+                        } else {
+                          setError(`Could not update ${item.label}.`);
+                          setSettingsDraft({ ...settingsDraft, [item.key]: item.enabled });
+                        }
+                      }}
+                      className={`w-full rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                        item.enabled
+                          ? 'bg-amber-600 text-white hover:bg-amber-500'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                      }`}
+                    >
+                      {item.enabled ? `Pause ${item.label}` : `Turn ON ${item.label}`}
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {!settingsDraft.smsOtpEnabled && !settingsDraft.whatsappOtpEnabled && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-950/40 px-3.5 py-2.5 text-[11px] text-amber-200">
+                  Both SMS and WhatsApp OTP verification are currently <strong>Paused</strong>. Infobip will not be called until you turn one ON above.
+                </p>
+              )}
             </div>
           )}
 

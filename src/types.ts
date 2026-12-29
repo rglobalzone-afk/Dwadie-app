@@ -41,6 +41,9 @@ export interface PlatformSettings {
   cloudflareStreamRatePer1kMinUsd?: string;
   cloudflareStorageRatePer1kMinUsd?: string;
   usdToGhsRate?: string;
+  smsOtpEnabled?: boolean;
+  whatsappOtpEnabled?: boolean;
+  otpVerificationRequired?: boolean;
   customerCare?: CustomerCareContact;
 }
 
@@ -114,6 +117,9 @@ export interface AuthUser {
     cityId: string | null;
     areaId: string | null;
     streetAddress: string | null;
+    ghanaPostGps?: string | null;
+    gpsLat?: number | null;
+    gpsLng?: number | null;
     defaultDeliveryPointId: string | null;
     locationCovered: boolean;
     isActivated: boolean;

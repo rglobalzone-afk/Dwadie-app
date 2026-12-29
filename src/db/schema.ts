@@ -57,6 +57,9 @@ export const platformSettings = pgTable('platform_settings', {
   cloudflareStreamRatePer1kMinUsd: numeric('cloudflare_stream_rate_per_1k_min_usd', { precision: 10, scale: 4 }).notNull().default('1.0000'),
   cloudflareStorageRatePer1kMinUsd: numeric('cloudflare_storage_rate_per_1k_min_usd', { precision: 10, scale: 4 }).notNull().default('5.0000'),
   usdToGhsRate: numeric('usd_to_ghs_rate', { precision: 10, scale: 4 }).notNull().default('15.5000'),
+  // Head Admin SMS / WhatsApp OTP & verification pause toggles (default paused while Infobip is inactive)
+  smsOtpEnabled: boolean('sms_otp_enabled').notNull().default(false),
+  whatsappOtpEnabled: boolean('whatsapp_otp_enabled').notNull().default(false),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -224,6 +227,7 @@ export const customerProfiles = pgTable('customer_profiles', {
   cityId: uuid('city_id').references(() => cities.id),
   areaId: uuid('area_id').references(() => areas.id),
   streetAddress: text('street_address').default(''),
+  ghanaPostGps: text('ghana_post_gps').default(''),
   gpsLat: doublePrecision('gps_lat'),
   gpsLng: doublePrecision('gps_lng'),
   defaultDeliveryPointId: uuid('default_delivery_point_id').references(() => deliveryPoints.id),
@@ -505,6 +509,9 @@ export const parentOrders = pgTable('parent_orders', {
   snapshotCityName: text('snapshot_city_name').notNull(),
   snapshotAreaName: text('snapshot_area_name').notNull(),
   snapshotStreetAddress: text('snapshot_street_address').notNull().default(''),
+  snapshotGhanaPostGps: text('snapshot_ghana_post_gps').notNull().default(''),
+  snapshotGpsLat: doublePrecision('snapshot_gps_lat'),
+  snapshotGpsLng: doublePrecision('snapshot_gps_lng'),
   snapshotDeliveryPointId: uuid('snapshot_delivery_point_id').references(() => deliveryPoints.id),
   snapshotDeliveryCode: text('snapshot_delivery_code'),
   snapshotDeliveryPointName: text('snapshot_delivery_point_name'),

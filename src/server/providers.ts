@@ -1545,6 +1545,7 @@ export async function sendOtpViaInfobip(params: {
   countryCode?: string;
   otpCode: string;
   expiresInMinutes?: number;
+  channels?: { sms: boolean; whatsapp: boolean };
 }): Promise<{
   configured: boolean;
   sent: boolean;
@@ -1553,6 +1554,16 @@ export async function sendOtpViaInfobip(params: {
   recipientCountryCode?: string;
   message?: string;
 }> {
+  const allowSms = params.channels?.sms ?? true;
+  const allowWhatsApp = params.channels?.whatsapp ?? true;
+  if (!allowSms && !allowWhatsApp) {
+    return {
+      configured: false,
+      sent: false,
+      message: 'SMS and WhatsApp verification are currently paused by the administrator.',
+    };
+  }
+
   const status = getInfobipStatus();
   const apiKey = (process.env['INFOBIP_API_KEY'] || '').trim();
   if (!status.configured || !status.baseUrl || !apiKey) {
@@ -1580,8 +1591,8 @@ export async function sendOtpViaInfobip(params: {
 
   let lastErrorMsg = '';
 
-  // 1. Primary: Infobip SMS API
-  if (status.smsConfigured && status.smsSender) {
+  // 1. Primary: Infobip SMS API (when SMS channel is enabled)
+  if (allowSms && status.smsConfigured && status.smsSender) {
     try {
       const res = await fetch(`${status.baseUrl}/sms/2/text/advanced`, {
         method: 'POST',
@@ -1635,8 +1646,8 @@ export async function sendOtpViaInfobip(params: {
     }
   }
 
-  // 2. Fallback (only if SMS is unconfigured or fails): Infobip WhatsApp API
-  if (status.whatsappConfigured && status.whatsappSender) {
+  // 2. Fallback (only if WhatsApp channel is enabled and SMS is disabled/unconfigured/fails): Infobip WhatsApp API
+  if (allowWhatsApp && status.whatsappConfigured && status.whatsappSender) {
     const waSender = status.whatsappSender.replace(/\D/g, '');
     try {
       const useTemplate = Boolean(status.templateName);

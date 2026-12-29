@@ -7,6 +7,10 @@ interface WhatsAppStatusPayload {
   whatsappNumber: string | null;
   whatsappVerified: boolean;
   whatsappVerifiedAt: string | null;
+  smsOtpEnabled?: boolean;
+  whatsappOtpEnabled?: boolean;
+  otpVerificationRequired?: boolean;
+  paused?: boolean;
   provider?: 'INFOBIP' | 'MESSAGE_CENTRAL_NOW' | 'MESSAGE_CENTRAL' | 'NOVU' | 'NONE';
   configured?: boolean;
   infobipConfigured?: boolean;
@@ -238,7 +242,13 @@ export function WhatsAppVerificationCard() {
         </div>
       )}
 
-      {status && !isProviderConfigured && (
+      {status?.paused && (
+        <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-4 py-3 text-xs leading-relaxed text-amber-900">
+          <strong>SMS &amp; WhatsApp verification temporarily paused:</strong> Dwadie Head Admin has paused OTP codes while messaging setup is inactive. You can keep using your account and activate normally without waiting for a code.
+        </div>
+      )}
+
+      {status && !status.paused && !isProviderConfigured && (
         <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-4 py-3 text-xs leading-relaxed text-amber-900">
           <strong>Infobip SMS setup pending:</strong> Add{' '}
           {missingEnvList.map((name, idx) => (

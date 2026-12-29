@@ -86,6 +86,8 @@ function mapRawPlatformSettingsRow(raw: Record<string, unknown>): PlatformSettin
     cloudflareStreamRatePer1kMinUsd: str('cloudflare_stream_rate_per_1k_min_usd', '1.0000'),
     cloudflareStorageRatePer1kMinUsd: str('cloudflare_storage_rate_per_1k_min_usd', '5.0000'),
     usdToGhsRate: str('usd_to_ghs_rate', '15.5000'),
+    smsOtpEnabled: bool('sms_otp_enabled', false),
+    whatsappOtpEnabled: bool('whatsapp_otp_enabled', false),
     updatedAt: date('updated_at'),
   };
 }
@@ -435,6 +437,11 @@ export async function loadParentOrdersSafe(): Promise<ParentOrderRow[]> {
       const r = raw as Record<string, unknown>;
       const str = (k: string, fb = '') => (typeof r[k] === 'string' ? (r[k] as string) : r[k] != null ? String(r[k]) : fb);
       const optStr = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : r[k] != null ? String(r[k]) : null);
+      const optNum = (k: string): number | null => {
+        if (r[k] == null || r[k] === '') return null;
+        const n = Number(r[k]);
+        return Number.isFinite(n) ? n : null;
+      };
       const bool = (k: string, fb = false) => (typeof r[k] === 'boolean' ? (r[k] as boolean) : fb);
       const optDate = (k: string): Date | null => {
         const v = r[k];
@@ -455,6 +462,9 @@ export async function loadParentOrdersSafe(): Promise<ParentOrderRow[]> {
         snapshotCityName: str('snapshot_city_name'),
         snapshotAreaName: str('snapshot_area_name'),
         snapshotStreetAddress: str('snapshot_street_address'),
+        snapshotGhanaPostGps: str('snapshot_ghana_post_gps'),
+        snapshotGpsLat: optNum('snapshot_gps_lat'),
+        snapshotGpsLng: optNum('snapshot_gps_lng'),
         snapshotDeliveryPointId: optStr('snapshot_delivery_point_id'),
         snapshotDeliveryCode: optStr('snapshot_delivery_code'),
         snapshotDeliveryPointName: optStr('snapshot_delivery_point_name'),
@@ -791,6 +801,14 @@ const REQUIRED_COLUMNS: Array<{ table: string; column: string; ddl: string }> = 
   { table: 'platform_settings', column: 'cloudflare_stream_rate_per_1k_min_usd', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS cloudflare_stream_rate_per_1k_min_usd numeric(10, 4) NOT NULL DEFAULT '1.0000'` },
   { table: 'platform_settings', column: 'cloudflare_storage_rate_per_1k_min_usd', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS cloudflare_storage_rate_per_1k_min_usd numeric(10, 4) NOT NULL DEFAULT '5.0000'` },
   { table: 'platform_settings', column: 'usd_to_ghs_rate', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS usd_to_ghs_rate numeric(10, 4) NOT NULL DEFAULT '15.5000'` },
+  { table: 'platform_settings', column: 'sms_otp_enabled', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS sms_otp_enabled boolean NOT NULL DEFAULT false` },
+  { table: 'platform_settings', column: 'whatsapp_otp_enabled', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS whatsapp_otp_enabled boolean NOT NULL DEFAULT false` },
+
+  // GhanaPost GPS delivery columns
+  { table: 'customer_profiles', column: 'ghana_post_gps', ddl: `ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS ghana_post_gps text DEFAULT ''` },
+  { table: 'parent_orders', column: 'snapshot_ghana_post_gps', ddl: `ALTER TABLE parent_orders ADD COLUMN IF NOT EXISTS snapshot_ghana_post_gps text NOT NULL DEFAULT ''` },
+  { table: 'parent_orders', column: 'snapshot_gps_lat', ddl: `ALTER TABLE parent_orders ADD COLUMN IF NOT EXISTS snapshot_gps_lat double precision` },
+  { table: 'parent_orders', column: 'snapshot_gps_lng', ddl: `ALTER TABLE parent_orders ADD COLUMN IF NOT EXISTS snapshot_gps_lng double precision` },
 
   // trader_profiles (market location tags + Premium Trader Live entitlement columns)
   { table: 'trader_profiles', column: 'market_location', ddl: `ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS market_location text NOT NULL DEFAULT ''` },

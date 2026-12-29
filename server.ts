@@ -108,6 +108,8 @@ import {
 import { attachLiveWebSocketServer, broadcastToRoom, sendToUserInRoom } from './src/server/ws.ts';
 import { seedStarterMarketplaceData } from './src/server/seed.ts';
 import { registerRegionalCashRoutes, getTraderWalletBalance } from './src/server/regionalCashRoutes.ts';
+import { registerGhanaGpsRoutes } from './src/server/ghanaGpsRoutes.ts';
+import { isValidGhanaPostGps, isWithinGhanaBounds, normalizeGhanaPostGps } from './src/lib/ghanaGps.ts';
 import {
   ensureRuntimeSchema,
   loadPlatformSettingsSafe,
@@ -875,6 +877,7 @@ app.get('/api/settings/public', async (_req, res) => {
     res.json({
       settings: {
         ...settings,
+        otpVerificationRequired: Boolean(settings.smsOtpEnabled || settings.whatsappOtpEnabled),
         customerCare,
       },
       providers: {
@@ -1894,6 +1897,18 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
       return;
     }
 
+    const otpSettings = await getSettings();
+    const smsEnabled = Boolean(otpSettings.smsOtpEnabled);
+    const whatsappEnabled = Boolean(otpSettings.whatsappOtpEnabled);
+    if (!smsEnabled && !whatsappEnabled) {
+      res.status(503).json({
+        error: 'SMS and WhatsApp OTP sign-in are temporarily paused by Dwadie Head Admin. Sign in with your phone number or email and password instead.',
+        paused: true,
+        configured: false,
+      });
+      return;
+    }
+
     const providerStatus = getWhatsAppOtpProviderStatus();
     if (!providerStatus.configured) {
       res.status(503).json({
@@ -1975,6 +1990,7 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
         countryCode: parsed.data.countryCode,
         otpCode,
         expiresInMinutes,
+        channels: { sms: smsEnabled, whatsapp: whatsappEnabled },
       });
       if (!delivery.sent) {
         await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
@@ -2182,6 +2198,19 @@ app.post('/api/auth/forgot-password/send', async (req, res) => {
       return;
     }
 
+    const otpSettings = await getSettings();
+    const smsEnabled = Boolean(otpSettings.smsOtpEnabled);
+    const whatsappEnabled = Boolean(otpSettings.whatsappOtpEnabled);
+    if (!smsEnabled && !whatsappEnabled) {
+      res.json({
+        ok: true,
+        otpConfigured: false,
+        paused: true,
+        message: 'SMS and WhatsApp reset codes are temporarily paused. Enter a 6-digit reset code issued by Dwadie Head Admin, or tap "Request Head Admin Reset Help" below.',
+      });
+      return;
+    }
+
     const providerStatus = getWhatsAppOtpProviderStatus();
     if (!providerStatus.configured) {
       res.json({
@@ -2254,6 +2283,7 @@ app.post('/api/auth/forgot-password/send', async (req, res) => {
         whatsappNumber: normalizedPhone,
         otpCode,
         expiresInMinutes: 10,
+        channels: { sms: smsEnabled, whatsapp: whatsappEnabled },
       });
       if (!delivery.sent) {
         await db.update(verificationCodes).set({ usedAt: new Date() }).where(eq(verificationCodes.id, created.id));
@@ -3350,6 +3380,10 @@ app.post('/api/auth/delete-account', requireAuth, async (req: AuthRequest, res) 
 app.get('/api/auth/whatsapp/status', requireAuth, async (req: AuthRequest, res) => {
   try {
     const actor = req.actor!;
+    const otpSettings = await getSettings();
+    const smsOtpEnabled = Boolean(otpSettings.smsOtpEnabled);
+    const whatsappOtpEnabled = Boolean(otpSettings.whatsappOtpEnabled);
+    const otpVerificationRequired = smsOtpEnabled || whatsappOtpEnabled;
     const providerStatus = getWhatsAppOtpProviderStatus();
     const [u] = await db
       .select({
@@ -3365,6 +3399,10 @@ app.get('/api/auth/whatsapp/status', requireAuth, async (req: AuthRequest, res) 
       whatsappNumber: u?.whatsappNumber ?? null,
       whatsappVerified: Boolean(u?.whatsappVerified),
       whatsappVerifiedAt: u?.whatsappVerifiedAt ?? null,
+      smsOtpEnabled,
+      whatsappOtpEnabled,
+      otpVerificationRequired,
+      paused: !otpVerificationRequired,
       provider: providerStatus.provider,
       configured: providerStatus.configured,
       infobipConfigured: providerStatus.infobipConfigured,
@@ -3399,6 +3437,19 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
     if (!normalized) {
       res.status(400).json({
         error: 'Enter a valid phone number (e.g. 0241234567, +233241234567, or an international +countrycode number).',
+      });
+      return;
+    }
+
+    const otpSettings = await getSettings();
+    const smsEnabled = Boolean(otpSettings.smsOtpEnabled);
+    const whatsappEnabled = Boolean(otpSettings.whatsappOtpEnabled);
+    if (!smsEnabled && !whatsappEnabled) {
+      res.status(503).json({
+        error: 'SMS and WhatsApp verification are temporarily paused by Dwadie Head Admin. You can complete activation and use your account without an OTP code right now.',
+        paused: true,
+        configured: false,
+        provider: 'INFOBIP',
       });
       return;
     }
@@ -3478,6 +3529,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
         countryCode: parsed.data.countryCode,
         otpCode,
         expiresInMinutes,
+        channels: { sms: smsEnabled, whatsapp: whatsappEnabled },
       });
 
       if (!delivery.sent) {
@@ -4278,12 +4330,27 @@ app.post('/api/customer/activation-details', requireRoles('CUSTOMER'), async (re
     const schema = z.object({
       areaId: z.string().uuid(),
       streetAddress: z.string().max(240).optional(),
+      ghanaPostGps: z.string().trim().max(24).optional(),
+      gpsLat: z.number().min(-90).max(90).nullable().optional(),
+      gpsLng: z.number().min(-180).max(180).nullable().optional(),
       whatsappNumber: z.string().min(6).max(30),
       countryCode: z.string().regex(/^\+?\d{1,3}$/).optional(),
     });
     const body = schema.parse(req.body);
     const actor = req.actor!;
     const customer = actor.customerProfile!;
+
+    const normalizedGps = body.ghanaPostGps !== undefined ? normalizeGhanaPostGps(body.ghanaPostGps) : undefined;
+    if (normalizedGps && !isValidGhanaPostGps(normalizedGps)) {
+      res.status(400).json({ error: 'Enter a valid GhanaPost GPS Digital Address (e.g. GA-183-8164).' });
+      return;
+    }
+    const hasLat = typeof body.gpsLat === 'number';
+    const hasLng = typeof body.gpsLng === 'number';
+    if (hasLat && hasLng && !isWithinGhanaBounds(body.gpsLat!, body.gpsLng!)) {
+      res.status(400).json({ error: 'Captured GPS coordinates are outside Ghana bounds.' });
+      return;
+    }
 
     const normalizedPhone = normalizeWhatsAppNumber(body.whatsappNumber, body.countryCode);
     if (!normalizedPhone) {
@@ -4332,6 +4399,8 @@ app.post('/api/customer/activation-details', requireRoles('CUSTOMER'), async (re
         cityId: loc.city.id,
         areaId: loc.area.id,
         streetAddress: (body.streetAddress ?? customer.streetAddress ?? '').trim(),
+        ...(normalizedGps !== undefined ? { ghanaPostGps: normalizedGps } : {}),
+        ...(hasLat && hasLng ? { gpsLat: body.gpsLat!, gpsLng: body.gpsLng! } : {}),
         defaultDeliveryPointId: assignedDp?.id ?? null,
         locationCovered: Boolean(assignedDp),
         updatedAt: now,
@@ -4360,10 +4429,15 @@ app.post('/api/customer/activation-details', requireRoles('CUSTOMER'), async (re
       ? null
       : `Your area (${loc.area.name}, ${loc.city.name}) does not yet have a registered Delivery Point, so orders will kindly use Special Delivery. Our office will soon provide a Delivery Point and you can update your location anytime.`;
 
+    const otpSettings = await getSettings();
+    const otpVerificationRequired = Boolean(otpSettings.smsOtpEnabled || otpSettings.whatsappOtpEnabled);
+
     res.json({
       ok: true,
       whatsappNumber: normalizedPhone,
       whatsappVerified: stillVerified,
+      otpVerificationRequired,
+      ghanaPostGps: normalizedGps !== undefined ? normalizedGps : (customer.ghanaPostGps ?? ''),
       location: {
         country: loc.country.name,
         region: loc.region.name,
@@ -4638,7 +4712,9 @@ app.post('/api/payments/customer-activation', requireRoles('CUSTOMER'), async (r
       });
       return;
     }
-    if (!freshUser?.whatsappVerified) {
+    const settings = await getSettings();
+    const otpVerificationRequired = Boolean(settings.smsOtpEnabled || settings.whatsappOtpEnabled);
+    if (otpVerificationRequired && !freshUser?.whatsappVerified) {
       res.status(400).json({
         code: 'WHATSAPP_VERIFICATION_REQUIRED',
         error: 'Please verify your phone number with the 6-digit SMS activation code before paying the activation fee.',
@@ -4646,7 +4722,6 @@ app.post('/api/payments/customer-activation', requireRoles('CUSTOMER'), async (r
       return;
     }
 
-    const settings = await getSettings();
     const feeAmount = Number(settings.customerActivationFee);
     const paymentRef = await generateRef('ACT');
     const idempotencyKey = `act-${customer.id}-${Date.now()}`;
@@ -4848,7 +4923,8 @@ app.post('/api/wallet/pay-activation', requireRoles('CUSTOMER'), async (req: Aut
           { statusCode: 400, code: 'ACTIVATION_DETAILS_REQUIRED' },
         );
       }
-      if (!freshUser?.whatsappVerified) {
+      const otpVerificationRequired = Boolean(settings.smsOtpEnabled || settings.whatsappOtpEnabled);
+      if (otpVerificationRequired && !freshUser?.whatsappVerified) {
         throw Object.assign(
           new Error('Please verify your phone number with the 6-digit SMS activation code before paying the activation fee.'),
           { statusCode: 400, code: 'WHATSAPP_VERIFICATION_REQUIRED' },
@@ -7739,6 +7815,9 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
         snapshotCityName: loc.city.name,
         snapshotAreaName: loc.area.name,
         snapshotStreetAddress: customer.streetAddress ?? '',
+        snapshotGhanaPostGps: customer.ghanaPostGps ?? '',
+        snapshotGpsLat: customer.gpsLat ?? null,
+        snapshotGpsLng: customer.gpsLng ?? null,
         snapshotDeliveryPointId: dp?.id ?? null,
         snapshotDeliveryCode: dp?.deliveryCode ?? null,
         snapshotDeliveryPointName: dp?.name ?? null,
@@ -11184,6 +11263,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       cloudflareStreamRatePer1kMinUsd: z.number().min(0).max(100).optional(),
       cloudflareStorageRatePer1kMinUsd: z.number().min(0).max(100).optional(),
       usdToGhsRate: z.number().min(0.1).max(1000).optional(),
+      smsOtpEnabled: z.boolean().optional(),
+      whatsappOtpEnabled: z.boolean().optional(),
     });
     const body = schema.parse(req.body);
     const current = await getSettings();
@@ -11226,6 +11307,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         ...(body.cloudflareStreamRatePer1kMinUsd !== undefined ? { cloudflareStreamRatePer1kMinUsd: body.cloudflareStreamRatePer1kMinUsd.toFixed(4) } : {}),
         ...(body.cloudflareStorageRatePer1kMinUsd !== undefined ? { cloudflareStorageRatePer1kMinUsd: body.cloudflareStorageRatePer1kMinUsd.toFixed(4) } : {}),
         ...(body.usdToGhsRate !== undefined ? { usdToGhsRate: body.usdToGhsRate.toFixed(4) } : {}),
+        ...(body.smsOtpEnabled !== undefined ? { smsOtpEnabled: body.smsOtpEnabled } : {}),
+        ...(body.whatsappOtpEnabled !== undefined ? { whatsappOtpEnabled: body.whatsappOtpEnabled } : {}),
         updatedAt: new Date(),
       })
       .where(eq(platformSettings.id, 1))
@@ -11248,6 +11331,8 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         traderOrderFee: current.traderOrderFee,
         khayaAssistanceFee: current.khayaAssistanceFee,
         productsHandlingFee: current.productsHandlingFee,
+        smsOtpEnabled: current.smsOtpEnabled,
+        whatsappOtpEnabled: current.whatsappOtpEnabled,
       },
       newValue: body as Record<string, unknown>,
     });
@@ -11834,6 +11919,11 @@ registerRegionalCashRoutes(app, {
   generateRef,
   handleRouteError,
   invalidateLocationsCache,
+});
+
+registerGhanaGpsRoutes(app, {
+  generateRef,
+  handleRouteError,
 });
 
 async function startServer() {

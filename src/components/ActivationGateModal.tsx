@@ -6,6 +6,7 @@ import {
   Lock,
   MapPin,
   MessageCircle,
+  Navigation,
   Phone,
   Truck,
   Wallet,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
+import { getGhanaGpsRegionHint, normalizeGhanaPostGps } from '../lib/ghanaGps.ts';
 import {
   isSafePaystackUrl,
   openPaystackInlineCheckout,
@@ -58,23 +60,32 @@ export function ActivationGateModal({
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [areaId, setAreaId] = useState('');
   const [streetAddress, setStreetAddress] = useState('');
+  const [ghanaPostGps, setGhanaPostGps] = useState('');
+  const [gpsLat, setGpsLat] = useState<number | null>(null);
+  const [gpsLng, setGpsLng] = useState<number | null>(null);
+  const [capturingGps, setCapturingGps] = useState(false);
   const [areaCovered, setAreaCovered] = useState(true);
   const [dpPreview, setDpPreview] = useState('');
   const [editingDetails, setEditingDetails] = useState(false);
   const [detailsConfirmed, setDetailsConfirmed] = useState(false);
 
+  const otpRequired = settings?.otpVerificationRequired !== false;
   const hasSavedLocation = Boolean(user?.customerProfile?.areaId);
   const hasSavedWhatsApp = Boolean(user?.whatsappNumber || user?.phone);
-  const isWhatsAppVerified = localVerified;
+  const isWhatsAppVerified = !otpRequired || localVerified;
   const hasStep1Done = detailsConfirmed || (hasSavedLocation && hasSavedWhatsApp && !editingDetails);
   const readyForPayment = hasStep1Done && isWhatsAppVerified && !editingDetails;
   const activeCustomerStep: 1 | 2 | 3 = !hasStep1Done || editingDetails ? 1 : !isWhatsAppVerified ? 2 : 3;
+  const gpsRegionHint = getGhanaGpsRegionHint(ghanaPostGps);
 
   useEffect(() => {
     if (!open || !user) return;
     setWhatsappNumber(user.whatsappNumber || user.phone || '');
     setAreaId(user.customerProfile?.areaId || '');
     setStreetAddress(user.customerProfile?.streetAddress || '');
+    setGhanaPostGps(user.customerProfile?.ghanaPostGps || '');
+    setGpsLat(user.customerProfile?.gpsLat ?? null);
+    setGpsLng(user.customerProfile?.gpsLng ?? null);
     setAreaCovered(user.customerProfile?.locationCovered ?? true);
     setDpPreview(
       user.defaultDeliveryPoint
@@ -134,6 +145,28 @@ export function ActivationGateModal({
     }
   };
 
+  const handleCaptureDeviceGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setError('Location services are not available in this browser.');
+      return;
+    }
+    setError('');
+    setCapturingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsLat(Number(pos.coords.latitude.toFixed(6)));
+        setGpsLng(Number(pos.coords.longitude.toFixed(6)));
+        setFeedback('Device GPS coordinates captured for Ghana delivery routing.');
+        setCapturingGps(false);
+      },
+      (geoErr) => {
+        setError(geoErr.message || 'Could not access your GPS location.');
+        setCapturingGps(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+    );
+  };
+
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -154,12 +187,17 @@ export function ActivationGateModal({
           whatsappNumber: whatsappNumber.trim(),
           areaId,
           streetAddress: streetAddress.trim() || undefined,
+          ghanaPostGps: ghanaPostGps.trim() ? normalizeGhanaPostGps(ghanaPostGps) : undefined,
+          gpsLat: gpsLat ?? undefined,
+          gpsLng: gpsLng ?? undefined,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         whatsappNumber?: string;
         whatsappVerified?: boolean;
+        otpVerificationRequired?: boolean;
+        ghanaPostGps?: string | null;
         specialDeliveryNotice?: string | null;
         location?: { area: string; city: string; covered: boolean; deliveryPoint?: { name: string; deliveryCode: string } | null };
       };
@@ -169,23 +207,28 @@ export function ActivationGateModal({
       }
       const savedNumber = data.whatsappNumber || whatsappNumber.trim();
       setWhatsappNumber(savedNumber);
+      if (data.ghanaPostGps) setGhanaPostGps(data.ghanaPostGps);
       setLocalVerified(Boolean(data.whatsappVerified));
       setDetailsConfirmed(true);
       setEditingDetails(false);
       await refreshAuth();
 
-      if (data.whatsappVerified) {
+      const skipOtp = data.whatsappVerified || data.otpVerificationRequired === false || !otpRequired;
+      if (skipOtp) {
         if (data.specialDeliveryNotice) {
           setFeedback(data.specialDeliveryNotice);
         } else if (data.location?.deliveryPoint) {
           setFeedback(
-            `Details saved! Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}). Complete activation below.`,
+            `Details saved! Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).${!data.whatsappVerified ? ' SMS verification is currently paused — complete activation below.' : ' Complete activation below.'}`,
           );
         } else {
-          setFeedback('Location and verified phone number saved. Complete activation below.');
+          setFeedback(
+            !data.whatsappVerified
+              ? 'Location and phone number saved. SMS verification is currently paused — complete activation below.'
+              : 'Location and verified phone number saved. Complete activation below.',
+          );
         }
       } else {
-        // Automatically send the 6-digit WhatsApp verification code right away
         await sendWhatsAppOtp(savedNumber);
       }
     } finally {
@@ -368,8 +411,12 @@ export function ActivationGateModal({
         </h2>
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
           {!user
-            ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, verify your phone number with a 6-digit SMS code, then complete activation.'
-            : 'Complete activation in 3 quick steps: confirm your location & phone number, verify the 6-digit SMS code, then pay the one-time activation fee.'}
+            ? otpRequired
+              ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, verify your phone number with a 6-digit SMS code, then complete activation.'
+              : 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, save your delivery location, and complete activation.'
+            : otpRequired
+              ? 'Complete activation in 3 quick steps: confirm your location & phone number, verify the 6-digit SMS code, then pay the one-time activation fee.'
+              : 'SMS verification is currently paused by Head Admin. Save your delivery location & phone number, then pay the one-time activation fee below.'}
         </p>
 
         {/* Step clarity indicator */}
@@ -379,7 +426,7 @@ export function ActivationGateModal({
               1. Register Account
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-500">
-              2. Verify &amp; Activate ({sym} {feeNum.toFixed(2)})
+              2. {otpRequired ? 'Verify & Activate' : 'Activate'} ({sym} {feeNum.toFixed(2)})
             </div>
           </div>
         ) : (
@@ -402,7 +449,7 @@ export function ActivationGateModal({
                     : 'border-slate-200 bg-slate-50 text-slate-500'
               }`}
             >
-              2. Verify SMS
+              {localVerified ? '2. SMS Verified' : !otpRequired ? '2. SMS Paused' : '2. Verify SMS'}
             </div>
             <div
               className={`rounded-xl border px-2.5 py-2 font-semibold ${
@@ -486,7 +533,9 @@ export function ActivationGateModal({
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    We&apos;ll send a 6-digit SMS verification code to this phone number before payment.
+                    {otpRequired
+                      ? "We'll send a 6-digit SMS verification code to this phone number before payment."
+                      : 'SMS verification is currently paused. Save your number to continue to activation payment.'}
                   </p>
                 </div>
 
@@ -527,12 +576,50 @@ export function ActivationGateModal({
                   />
                 </div>
 
+                <div>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-700">GhanaPost GPS Address (optional)</label>
+                    <button
+                      type="button"
+                      onClick={handleCaptureDeviceGps}
+                      disabled={capturingGps}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#07193f] hover:bg-slate-100 disabled:opacity-60"
+                    >
+                      <Navigation className="h-3 w-3" />
+                      {capturingGps ? 'Locating...' : 'Use My GPS'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={ghanaPostGps}
+                    onChange={(e) => setGhanaPostGps(e.target.value.toUpperCase())}
+                    placeholder="GA-183-8164"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm uppercase focus:border-[#07193f] focus:outline-none"
+                  />
+                  {(gpsRegionHint || (gpsLat !== null && gpsLng !== null)) && (
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      {gpsRegionHint && <span className="text-slate-500">{gpsRegionHint}</span>}
+                      {gpsLat !== null && gpsLng !== null && (
+                        <span className="font-mono font-semibold text-emerald-700">
+                          Pin: {gpsLat.toFixed(4)}, {gpsLng.toFixed(4)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="submit"
                   disabled={detailsBusy || otpSending}
                   className="w-full rounded-xl bg-[#07193f] py-2.5 text-xs font-bold text-white hover:bg-[#12337d] disabled:opacity-60 transition-colors"
                 >
-                  {detailsBusy || otpSending ? 'Saving & Sending Code...' : 'Save & Send SMS Verification Code'}
+                  {detailsBusy || otpSending
+                    ? otpRequired
+                      ? 'Saving & Sending Code...'
+                      : 'Saving Details...'
+                    : otpRequired
+                      ? 'Save & Send SMS Verification Code'
+                      : 'Save & Continue to Payment'}
                 </button>
               </form>
             )}
@@ -638,10 +725,11 @@ export function ActivationGateModal({
                     <div className="space-y-0.5 min-w-0">
                       <p className="font-bold flex items-center gap-1.5">
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                        Location &amp; Phone Verified
+                        {localVerified ? 'Location & Phone Verified' : 'Location & Phone Saved'}
                       </p>
                       <p className="truncate text-[11px] text-emerald-900">
-                        Phone: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong> (SMS Verified)
+                        Phone: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong>{' '}
+                        {localVerified ? '(SMS Verified)' : '(SMS Verification Paused)'}
                       </p>
                       <p className="truncate text-[11px] text-emerald-900">
                         Delivery:{' '}
@@ -650,6 +738,9 @@ export function ActivationGateModal({
                             ? `${user.defaultDeliveryPoint.name} (${user.defaultDeliveryPoint.deliveryCode})`
                             : 'Special Delivery (area not yet covered)'}
                         </strong>
+                        {(user.customerProfile?.ghanaPostGps || ghanaPostGps)
+                          ? ` · ${user.customerProfile?.ghanaPostGps || ghanaPostGps}`
+                          : ''}
                       </p>
                     </div>
                     <button

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, CreditCard, ExternalLink, PackageCheck, Truck, XCircle, AlertTriangle, Wallet } from 'lucide-react';
+import { CheckCircle2, Clock, CreditCard, ExternalLink, Navigation, PackageCheck, Truck, XCircle, AlertTriangle, Wallet } from 'lucide-react';
 import { CustomerHeader, MarketplaceFooter } from '../components/CustomerHeader.tsx';
+import { OrderGpsTrackerModal } from '../components/OrderGpsTrackerModal.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
 import { isSafeEvidenceUrl } from '../lib/whatsapp.ts';
@@ -36,6 +37,7 @@ interface OrderRecord {
   snapshotCityName: string;
   snapshotAreaName: string;
   snapshotStreetAddress: string;
+  snapshotGhanaPostGps?: string | null;
   snapshotDeliveryCode: string | null;
   snapshotDeliveryPointName: string | null;
   snapshotDeliveryPointAddress: string | null;
@@ -91,6 +93,7 @@ export function CustomerOrdersPage() {
   const [error, setError] = useState('');
   const [disputeOrderId, setDisputeOrderId] = useState<string | null>(null);
   const [disputeText, setDisputeText] = useState('');
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
 
   const load = async () => {
     const res = await apiFetch('/api/customer/orders');
@@ -492,6 +495,11 @@ export function CustomerOrdersPage() {
                     <div>
                       <p className="font-semibold text-slate-800">Frozen Order Location Snapshot</p>
                       <p>{ord.snapshotStreetAddress ? `${ord.snapshotStreetAddress}, ` : ''}{ord.snapshotAreaName}, {ord.snapshotCityName}, {ord.snapshotRegionName}</p>
+                      {ord.snapshotGhanaPostGps && (
+                        <p className="mt-1 inline-flex rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-900">
+                          GhanaPost GPS: {ord.snapshotGhanaPostGps}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <p className="font-semibold text-slate-800">Assigned Delivery Point</p>
@@ -559,7 +567,15 @@ export function CustomerOrdersPage() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTrackingOrderId(ord.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition-colors"
+                    >
+                      <Navigation className="h-3.5 w-3.5" />
+                      Track Delivery GPS
+                    </button>
                     <button
                       onClick={() => setDisputeOrderId(disputeOrderId === ord.id ? null : ord.id)}
                       className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-red-600"
@@ -592,6 +608,7 @@ export function CustomerOrdersPage() {
         </section>
       </main>
       <MarketplaceFooter />
+      <OrderGpsTrackerModal orderId={trackingOrderId} onClose={() => setTrackingOrderId(null)} />
     </div>
   );
 }

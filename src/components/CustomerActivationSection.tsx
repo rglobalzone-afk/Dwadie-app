@@ -7,12 +7,14 @@ import {
   Lock,
   MapPin,
   MessageCircle,
+  Navigation,
   Phone,
   Truck,
   Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { navigate } from '../lib/router.ts';
+import { getGhanaGpsRegionHint, normalizeGhanaPostGps } from '../lib/ghanaGps.ts';
 import {
   isSafePaystackUrl,
   openPaystackInlineCheckout,
@@ -38,6 +40,10 @@ export function CustomerActivationSection({
   const [whatsappNumber, setWhatsappNumber] = useState(user?.whatsappNumber || user?.phone || '');
   const [areaId, setAreaId] = useState(user?.customerProfile?.areaId || '');
   const [streetAddress, setStreetAddress] = useState(user?.customerProfile?.streetAddress || '');
+  const [ghanaPostGps, setGhanaPostGps] = useState(user?.customerProfile?.ghanaPostGps || '');
+  const [gpsLat, setGpsLat] = useState<number | null>(user?.customerProfile?.gpsLat ?? null);
+  const [gpsLng, setGpsLng] = useState<number | null>(user?.customerProfile?.gpsLng ?? null);
+  const [capturingGps, setCapturingGps] = useState(false);
   const [areaCovered, setAreaCovered] = useState(user?.customerProfile?.locationCovered ?? true);
   const [dpPreview, setDpPreview] = useState(
     user?.defaultDeliveryPoint
@@ -70,6 +76,9 @@ export function CustomerActivationSection({
     setWhatsappNumber(user.whatsappNumber || user.phone || '');
     setAreaId(user.customerProfile?.areaId || '');
     setStreetAddress(user.customerProfile?.streetAddress || '');
+    setGhanaPostGps(user.customerProfile?.ghanaPostGps || '');
+    setGpsLat(user.customerProfile?.gpsLat ?? null);
+    setGpsLng(user.customerProfile?.gpsLng ?? null);
     setAreaCovered(user.customerProfile?.locationCovered ?? true);
     setDpPreview(
       user.defaultDeliveryPoint
@@ -95,12 +104,14 @@ export function CustomerActivationSection({
   const canPayFromBalance = balanceNum >= feeNum;
   const shortfall = Math.max(0, feeNum - balanceNum);
 
+  const otpRequired = settings?.otpVerificationRequired !== false;
   const hasSavedLocation = Boolean(user.customerProfile?.areaId);
   const hasSavedWhatsApp = Boolean(user.whatsappNumber || user.phone);
   const hasStep1Done = detailsConfirmed || (hasSavedLocation && hasSavedWhatsApp && !editingDetails);
-  const hasStep2Done = localVerified;
+  const hasStep2Done = !otpRequired || localVerified;
 
   const activeStep: 1 | 2 | 3 = !hasStep1Done || editingDetails ? 1 : !hasStep2Done ? 2 : 3;
+  const gpsRegionHint = getGhanaGpsRegionHint(ghanaPostGps);
 
   const savedWhatsAppLabel = otpSentTo || user.whatsappNumber || user.phone || whatsappNumber || 'Not set';
   const savedLocationLabel = user.defaultDeliveryPoint?.name
@@ -136,6 +147,28 @@ export function CustomerActivationSection({
     }
   };
 
+  const handleCaptureDeviceGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setError('Location services are not available in this browser.');
+      return;
+    }
+    setError('');
+    setCapturingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsLat(Number(pos.coords.latitude.toFixed(6)));
+        setGpsLng(Number(pos.coords.longitude.toFixed(6)));
+        setFeedback('Device GPS coordinates captured for accurate Ghana delivery routing.');
+        setCapturingGps(false);
+      },
+      (geoErr) => {
+        setError(geoErr.message || 'Could not access your GPS location. Allow location permission or enter your GhanaPost GPS code.');
+        setCapturingGps(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+    );
+  };
+
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -156,12 +189,17 @@ export function CustomerActivationSection({
           whatsappNumber: whatsappNumber.trim(),
           areaId,
           streetAddress: streetAddress.trim() || undefined,
+          ghanaPostGps: ghanaPostGps.trim() ? normalizeGhanaPostGps(ghanaPostGps) : undefined,
+          gpsLat: gpsLat ?? undefined,
+          gpsLng: gpsLng ?? undefined,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         whatsappNumber?: string;
         whatsappVerified?: boolean;
+        otpVerificationRequired?: boolean;
+        ghanaPostGps?: string | null;
         specialDeliveryNotice?: string | null;
         location?: { area: string; city: string; covered: boolean; deliveryPoint?: { name: string; deliveryCode: string } | null };
       };
@@ -171,17 +209,21 @@ export function CustomerActivationSection({
       }
       const savedNumber = data.whatsappNumber || whatsappNumber.trim();
       setWhatsappNumber(savedNumber);
+      if (data.ghanaPostGps) setGhanaPostGps(data.ghanaPostGps);
       setLocalVerified(Boolean(data.whatsappVerified));
       setDetailsConfirmed(true);
       setEditingDetails(false);
       await refreshAuth();
 
-      if (data.whatsappVerified) {
+      const skipOtp = data.whatsappVerified || data.otpVerificationRequired === false || !otpRequired;
+      if (skipOtp) {
         setFeedback(
           data.specialDeliveryNotice ||
             (data.location?.deliveryPoint
-              ? `Details saved. Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).`
-              : 'Location and phone number saved. Ready for activation payment.'),
+              ? `Details saved. Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).${!data.whatsappVerified ? ' SMS verification is currently paused, so proceed to Step 3.' : ''}`
+              : !data.whatsappVerified
+                ? 'Location and phone number saved. SMS verification is currently paused — proceed directly to activation payment.'
+                : 'Location and phone number saved. Ready for activation payment.'),
         );
       } else {
         await sendWhatsAppOtp(savedNumber);
@@ -337,7 +379,12 @@ export function CustomerActivationSection({
     done: boolean;
   }> = [
     { num: 1, title: '01. Location & Phone', subtitle: hasStep1Done ? 'Completed' : 'Delivery details', done: hasStep1Done && !editingDetails },
-    { num: 2, title: '02. Verify SMS', subtitle: hasStep2Done ? 'Verified' : '6-digit code', done: hasStep2Done },
+    {
+      num: 2,
+      title: '02. Verify SMS',
+      subtitle: localVerified ? 'Verified' : !otpRequired ? 'Paused (Optional)' : '6-digit code',
+      done: hasStep2Done,
+    },
     { num: 3, title: '03. Activation Payment', subtitle: `${sym} ${feeNum.toFixed(2)} one-time`, done: false },
   ];
 
@@ -455,7 +502,9 @@ export function CustomerActivationSection({
                   Step 1 — Confirm Delivery Location &amp; Phone Number
                 </h2>
                 <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  We use your delivery location to assign the closest Delivery Point (or Special Delivery) and your phone number for SMS verification, order updates, and Pickup PIN alerts.
+                  {otpRequired
+                    ? 'We use your delivery location to assign the closest Delivery Point (or Special Delivery) and your phone number for SMS verification, order updates, and Pickup PIN alerts.'
+                    : 'We use your delivery location and GhanaPost GPS address to route orders accurately. SMS/WhatsApp verification is currently paused by Head Admin, so you can continue straight to payment after saving.'}
                 </p>
               </div>
 
@@ -520,6 +569,39 @@ export function CustomerActivationSection({
                     className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-[#07193f] focus:border-[#07193f] focus:outline-none"
                   />
                 </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label htmlFor="activation-ghana-gps" className="block text-xs font-semibold text-slate-800">
+                      GhanaPost GPS Digital Address <span className="font-normal text-slate-500">(optional)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleCaptureDeviceGps}
+                      disabled={capturingGps}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-[#07193f] hover:bg-slate-100 disabled:opacity-60"
+                    >
+                      <Navigation className="h-3 w-3" />
+                      {capturingGps ? 'Capturing GPS...' : 'Use My GPS'}
+                    </button>
+                  </div>
+                  <input
+                    id="activation-ghana-gps"
+                    type="text"
+                    value={ghanaPostGps}
+                    onChange={(e) => setGhanaPostGps(e.target.value.toUpperCase())}
+                    placeholder="GA-183-8164"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 font-mono text-sm uppercase text-[#07193f] focus:border-[#07193f] focus:outline-none"
+                  />
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span>{gpsRegionHint ? `Region detected: ${gpsRegionHint}` : 'Format: GA-183-8164 (helps riders pinpoint your drop-off)'}</span>
+                    {gpsLat !== null && gpsLng !== null && (
+                      <span className="font-mono font-semibold text-emerald-700">
+                        GPS pin: {gpsLat.toFixed(4)}, {gpsLng.toFixed(4)}
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
@@ -539,7 +621,13 @@ export function CustomerActivationSection({
                   disabled={detailsBusy || otpSending}
                   className="inline-flex items-center justify-center rounded-xl bg-[#f5c418] px-6 py-3 text-sm font-extrabold text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors whitespace-nowrap"
                 >
-                  {detailsBusy || otpSending ? 'Saving & Sending Code...' : 'Save & Continue to Verification'}
+                  {detailsBusy || otpSending
+                    ? otpRequired
+                      ? 'Saving & Sending Code...'
+                      : 'Saving Details...'
+                    : otpRequired
+                      ? 'Save & Continue to Verification'
+                      : 'Save & Continue to Payment'}
                 </button>
               </div>
             </form>
@@ -650,7 +738,9 @@ export function CustomerActivationSection({
                   Step 3 — Complete One-Time Activation
                 </h2>
                 <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Your delivery location and phone number are verified via SMS. Pay the one-time activation fee below to permanently unlock live shopping and ordering.
+                  {localVerified
+                    ? 'Your delivery location and phone number are verified via SMS. Pay the one-time activation fee below to permanently unlock live shopping and ordering.'
+                    : 'Your delivery location and phone number are saved. SMS/WhatsApp verification is currently paused by Head Admin, so you can pay the one-time activation fee below to unlock live shopping.'}
                 </p>
               </div>
 
@@ -668,8 +758,8 @@ export function CustomerActivationSection({
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 py-3.5">
-                  <span className="text-slate-600">Verified Phone (SMS)</span>
-                  <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+                  <span className="text-slate-600">{localVerified ? 'Verified Phone (SMS)' : 'Phone (Verification Paused)'}</span>
+                  <span className={`font-mono text-xs font-semibold tabular-nums ${localVerified ? 'text-emerald-700' : 'text-amber-700'}`}>
                     {savedWhatsAppLabel}
                   </span>
                 </div>
@@ -677,6 +767,7 @@ export function CustomerActivationSection({
                   <span className="text-slate-600">Delivery Location</span>
                   <span className="text-right text-xs font-semibold text-[#07193f]">
                     {savedLocationLabel}
+                    {(user.customerProfile?.ghanaPostGps || ghanaPostGps) ? ` · ${user.customerProfile?.ghanaPostGps || ghanaPostGps}` : ''}
                   </span>
                 </div>
               </div>
@@ -772,7 +863,7 @@ export function CustomerActivationSection({
               <span className="text-blue-200">Phone (SMS)</span>
               <span className="text-right font-mono font-semibold text-white tabular-nums">
                 {savedWhatsAppLabel}
-                {hasStep2Done ? ' (Verified)' : ''}
+                {localVerified ? ' (Verified)' : !otpRequired ? ' (Paused)' : ''}
               </span>
             </div>
             <div className="flex items-start justify-between gap-3">

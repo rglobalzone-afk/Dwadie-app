@@ -275,6 +275,9 @@ export interface AuthenticatedActor {
     cityId: string | null;
     areaId: string | null;
     streetAddress: string | null;
+    ghanaPostGps: string | null;
+    gpsLat: number | null;
+    gpsLng: number | null;
     defaultDeliveryPointId: string | null;
     locationCovered: boolean;
     isActivated: boolean;
@@ -352,6 +355,9 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
             cityId: customerProfiles.cityId,
             areaId: customerProfiles.areaId,
             streetAddress: customerProfiles.streetAddress,
+            ghanaPostGps: customerProfiles.ghanaPostGps,
+            gpsLat: customerProfiles.gpsLat,
+            gpsLng: customerProfiles.gpsLng,
             defaultDeliveryPointId: customerProfiles.defaultDeliveryPointId,
             locationCovered: customerProfiles.locationCovered,
             isActivated: customerProfiles.isActivated,
@@ -395,6 +401,9 @@ export async function loadActorByUserId(userId: string): Promise<AuthenticatedAc
           cityId: customer.cityId,
           areaId: customer.areaId,
           streetAddress: customer.streetAddress,
+          ghanaPostGps: customer.ghanaPostGps ?? null,
+          gpsLat: customer.gpsLat ?? null,
+          gpsLng: customer.gpsLng ?? null,
           defaultDeliveryPointId: customer.defaultDeliveryPointId,
           locationCovered: customer.locationCovered,
           isActivated: customer.isActivated,
