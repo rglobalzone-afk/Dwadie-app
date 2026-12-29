@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Minimize2,
   SwitchCamera,
+  Loader2,
 } from 'lucide-react';
 
 interface CloudflareStreamPlayerProps {
@@ -65,7 +66,9 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
   const [camEnabled, setCamEnabled] = useState(true);
   const [micEnabled, setMicEnabled] = useState(true);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const facingModeRef = useRef<'user' | 'environment'>('user');
   const [switchingCam, setSwitchingCam] = useState(false);
+  const [camNotice, setCamNotice] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [broadcasting, setBroadcasting] = useState(false);
@@ -73,6 +76,13 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
+
+  const showCamNotice = (msg: string) => {
+    setCamNotice(msg);
+    window.setTimeout(() => {
+      setCamNotice((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
 
   // Host WebAudio Mixer: keeps PUBLIC guest audio tracks synchronized into the WHIP outbound track.
   // PRIVATE guest tracks are NEVER passed into publicGuestAudioTracks, preventing leakage by construction.
@@ -116,7 +126,7 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
       setError(null);
       try {
         const rawStream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode },
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: facingModeRef.current },
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
@@ -126,6 +136,12 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
         if (cancelled) {
           rawStream.getTracks().forEach((t) => t.stop());
           return;
+        }
+        const initialTrack = rawStream.getVideoTracks()[0];
+        const actualInitialFacing = initialTrack?.getSettings?.().facingMode;
+        if (actualInitialFacing === 'user' || actualInitialFacing === 'environment') {
+          facingModeRef.current = actualInitialFacing;
+          setFacingMode(actualInitialFacing);
         }
         localStreamRef.current = rawStream;
 
@@ -335,87 +351,148 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
     }
   };
 
+  const detectFacingFromTrack = (track: MediaStreamTrack | null | undefined, fallback: 'user' | 'environment'): 'user' | 'environment' => {
+    const rawFacing = track?.getSettings?.().facingMode;
+    if (rawFacing === 'user' || rawFacing === 'environment') return rawFacing;
+    const label = track?.label || '';
+    if (/back|rear|environment|world/i.test(label)) return 'environment';
+    if (/front|user|selfie|facetime/i.test(label)) return 'user';
+    return fallback;
+  };
+
+  const findVideoSender = (pc: RTCPeerConnection | null): RTCRtpSender | null => {
+    if (!pc) return null;
+    const byTrack = pc.getSenders().find((s) => s.track?.kind === 'video');
+    if (byTrack) return byTrack;
+    const byTransceiver = pc.getTransceivers?.().find(
+      (t) => t.sender && (t.receiver?.track?.kind === 'video' || t.sender.track?.kind === 'video'),
+    );
+    return byTransceiver?.sender ?? null;
+  };
+
   const flipCamera = async () => {
     if (!isHost || switchingCam) return;
-    const nextFacing: 'user' | 'environment' = facingMode === 'user' ? 'environment' : 'user';
     const currentStream = localStreamRef.current;
+    const oldVideoTrack = currentStream?.getVideoTracks()[0] || null;
+    const currentFacing = detectFacingFromTrack(oldVideoTrack, facingModeRef.current);
+    const nextFacing: 'user' | 'environment' = currentFacing === 'user' ? 'environment' : 'user';
 
     if (!currentStream) {
+      facingModeRef.current = nextFacing;
       setFacingMode(nextFacing);
+      showCamNotice(nextFacing === 'environment' ? 'Back camera ready' : 'Front camera ready');
       return;
     }
 
     setSwitchingCam(true);
     setError(null);
-    const oldVideoTrack = currentStream.getVideoTracks()[0] || null;
     const oldDeviceId = oldVideoTrack?.getSettings?.().deviceId;
+    const audioTracks = currentStream.getAudioTracks();
+    const videoConstraintsBase = { width: { ideal: 1280 }, height: { ideal: 720 } };
 
-    const acquireNewVideoStream = async (): Promise<MediaStream> => {
+    // Read device list BEFORE stopping the active track so labels remain populated
+    let videoInputs: MediaDeviceInfo[] = [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+    } catch {
+      videoInputs = [];
+    }
+
+    const bindVideoTrack = async (track: MediaStreamTrack, resolvedFacing: 'user' | 'environment') => {
+      track.enabled = camEnabled;
+      const pc = pcRef.current;
+      const videoSender = findVideoSender(pc);
+      if (videoSender) {
+        await videoSender.replaceTrack(track);
+      }
+      const nextStream = new MediaStream([...audioTracks, track]);
+      localStreamRef.current = nextStream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = nextStream;
+        videoRef.current.muted = true;
+        await videoRef.current.play().catch(() => {});
+      }
+      facingModeRef.current = resolvedFacing;
+      setFacingMode(resolvedFacing);
+    };
+
+    const tryAcquire = async (constraints: MediaTrackConstraints): Promise<MediaStream | null> => {
       try {
-        return await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: { exact: nextFacing } },
-          audio: false,
-        });
+        return await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
       } catch {
-        // Fallback: enumerate physical cameras and pick a different deviceId
-        try {
-          const devices = await navigator.mediaDevices.enumerateDevices();
-          const videoInputs = devices.filter((d) => d.kind === 'videoinput');
-          if (videoInputs.length > 1) {
-            const labelMatch = videoInputs.find((d) =>
-              nextFacing === 'environment'
-                ? /back|rear|environment/i.test(d.label)
-                : /front|user|selfie/i.test(d.label),
-            );
-            const fallbackOther = videoInputs.find((d) => d.deviceId && d.deviceId !== oldDeviceId);
-            const chosen = labelMatch && labelMatch.deviceId !== oldDeviceId ? labelMatch : fallbackOther;
-            if (chosen?.deviceId) {
-              return await navigator.mediaDevices.getUserMedia({
-                video: { width: { ideal: 1280 }, height: { ideal: 720 }, deviceId: { exact: chosen.deviceId } },
-                audio: false,
-              });
-            }
-          }
-        } catch {
-          // fall through to soft facingMode constraint
-        }
-        return await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: nextFacing },
-          audio: false,
-        });
+        return null;
       }
     };
 
+    // Build ordered fallback attempts prioritizing true front <-> back switching
+    const isTargetLabel = (label: string) =>
+      nextFacing === 'environment'
+        ? /back|rear|environment|world/i.test(label)
+        : /front|user|selfie|facetime/i.test(label);
+    const isOppositeLabel = (label: string) =>
+      currentFacing === 'environment'
+        ? /back|rear|environment|world/i.test(label)
+        : /front|user|selfie|facetime/i.test(label);
+
+    const exactMatchDevice = videoInputs.find((d) => d.deviceId !== oldDeviceId && isTargetLabel(d.label));
+    // Pick a different lens that does NOT match the current facing direction (avoids hopping between two rear lenses)
+    const nonSameFacingOther = videoInputs.find(
+      (d) => d.deviceId !== oldDeviceId && (!d.label || !isOppositeLabel(d.label)),
+    );
+    const anyOtherDevice = videoInputs.find((d) => d.deviceId !== oldDeviceId);
+
+    // Release active hardware lock first so Android/iOS single-lens camera chips allow opening the opposite lens
+    if (oldVideoTrack) {
+      oldVideoTrack.stop();
+    }
+    await new Promise((r) => setTimeout(r, 140));
+
     try {
-      const nextStream = await acquireNewVideoStream();
-      const newVideoTrack = nextStream.getVideoTracks()[0];
-      if (!newVideoTrack) {
-        nextStream.getTracks().forEach((t) => t.stop());
-        throw new Error('No camera stream available.');
-      }
-      newVideoTrack.enabled = camEnabled;
+      let nextMedia: MediaStream | null = null;
 
-      // Replace outbound WebRTC track cleanly without dropping the live broadcast
-      const pc = pcRef.current;
-      if (pc) {
-        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (videoSender) {
-          await videoSender.replaceTrack(newVideoTrack);
+      // 1. Strict facingMode (best on phones with multiple rear lenses)
+      nextMedia = await tryAcquire({ ...videoConstraintsBase, facingMode: { exact: nextFacing } });
+
+      // 2. Label-matched opposite physical camera
+      if (!nextMedia && exactMatchDevice) {
+        nextMedia = await tryAcquire({ ...videoConstraintsBase, deviceId: { exact: exactMatchDevice.deviceId } });
+      }
+
+      // 3. Another camera not explicitly labeled with the current facing direction
+      if (!nextMedia && nonSameFacingOther) {
+        nextMedia = await tryAcquire({ ...videoConstraintsBase, deviceId: { exact: nonSameFacingOther.deviceId } });
+      }
+
+      // 4. Soft facingMode constraint
+      if (!nextMedia) {
+        nextMedia = await tryAcquire({ ...videoConstraintsBase, facingMode: nextFacing });
+      }
+
+      // 5. Fallback to any other camera (e.g. dual USB webcams on desktop)
+      if (!nextMedia && anyOtherDevice) {
+        nextMedia = await tryAcquire({ ...videoConstraintsBase, deviceId: { exact: anyOtherDevice.deviceId } });
+      }
+
+      if (!nextMedia || !nextMedia.getVideoTracks()[0]) {
+        nextMedia?.getTracks().forEach((t) => t.stop());
+        // Restore previous camera so host broadcast never stays black
+        const restored =
+          (oldDeviceId ? await tryAcquire({ ...videoConstraintsBase, deviceId: { exact: oldDeviceId } }) : null) ||
+          (await tryAcquire({ ...videoConstraintsBase, facingMode: currentFacing })) ||
+          (await tryAcquire({ video: true } as unknown as MediaTrackConstraints));
+        const restoredTrack = restored?.getVideoTracks()[0];
+        if (restoredTrack) {
+          await bindVideoTrack(restoredTrack, detectFacingFromTrack(restoredTrack, currentFacing));
         }
+        showCamNotice(videoInputs.length <= 1 ? 'Only one camera found on this device.' : 'Could not switch camera — kept active lens.');
+        return;
       }
 
-      if (oldVideoTrack) {
-        currentStream.removeTrack(oldVideoTrack);
-        oldVideoTrack.stop();
-      }
-      currentStream.addTrack(newVideoTrack);
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = currentStream;
-        await videoRef.current.play().catch(() => {});
-      }
-
-      setFacingMode(nextFacing);
+      const newVideoTrack = nextMedia.getVideoTracks()[0];
+      const newFacing = detectFacingFromTrack(newVideoTrack, nextFacing);
+      await bindVideoTrack(newVideoTrack, newFacing);
+      showCamNotice(newFacing === 'environment' ? 'Switched to back camera' : 'Switched to front camera');
     } catch (err) {
       setError(err instanceof Error ? `Could not switch camera: ${err.message}` : 'Could not switch camera.');
     } finally {
@@ -468,6 +545,11 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
           {isHost && audioMixStatus === 'MIXING_PUBLIC' && (
             <span className="rounded-full bg-emerald-500/90 px-2.5 py-1 text-[11px] font-bold text-white shadow">
               Public Voice On-Air
+            </span>
+          )}
+          {isHost && camNotice && (
+            <span className="rounded-full bg-black/75 border border-white/20 px-3 py-1 text-[11px] font-bold text-white shadow backdrop-blur-sm">
+              {camNotice}
             </span>
           )}
         </div>
@@ -588,12 +670,16 @@ export const CloudflareStreamPlayer: React.FC<CloudflareStreamPlayerProps> = ({
                   type="button"
                   disabled={switchingCam}
                   onClick={() => void flipCamera()}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-white/25 bg-black/60 px-2.5 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25 disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/25 bg-black/65 px-2.5 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25 disabled:opacity-60"
                   title={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
                   aria-label={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
                 >
-                  <SwitchCamera className="h-4 w-4" />
-                  <span>{facingMode === 'user' ? 'Back' : 'Front'}</span>
+                  {switchingCam ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <SwitchCamera className="h-4 w-4" />
+                  )}
+                  <span>{switchingCam ? 'Switching…' : facingMode === 'user' ? 'Back' : 'Front'}</span>
                 </button>
               </>
             )}

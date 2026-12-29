@@ -1393,7 +1393,13 @@ app.get('/api/categories', async (req, res) => {
 
     const scopedTraders = traderRows.filter(matchesLoc);
     const scopedTraderIds = new Set(scopedTraders.map((t) => t.id));
-    const liveTraderIds = new Set(liveRows.map((s) => s.traderId));
+    const traderById = new Map(traderRows.map((t) => [t.id, t]));
+    const regionMap = new Map(snap.allRegions.map((r) => [r.id, r]));
+    const cityMap = new Map(snap.allCities.map((c) => [c.id, c]));
+    const liveSessionByTraderId = new Map<string, (typeof liveRows)[number]>();
+    for (const s of liveRows) {
+      if (!liveSessionByTraderId.has(s.traderId)) liveSessionByTraderId.set(s.traderId, s);
+    }
     const productCatById = new Map<string, string>();
     for (const p of productRows) {
       if (p.categoryId) productCatById.set(p.id, p.categoryId);
@@ -1401,45 +1407,92 @@ app.get('/api/categories', async (req, res) => {
 
     const traderCountByCat = new Map<string, Set<string>>();
     const liveTraderCountByCat = new Map<string, Set<string>>();
+    const allLiveTraderCountByCat = new Map<string, Set<string>>();
     const productCountByCat = new Map<string, number>();
 
-    for (const t of scopedTraders) {
+    const addLiveCat = (catId: string, traderId: string, isScoped: boolean) => {
+      if (!allLiveTraderCountByCat.has(catId)) allLiveTraderCountByCat.set(catId, new Set());
+      allLiveTraderCountByCat.get(catId)!.add(traderId);
+      if (isScoped) {
+        if (!liveTraderCountByCat.has(catId)) liveTraderCountByCat.set(catId, new Set());
+        liveTraderCountByCat.get(catId)!.add(traderId);
+      }
+    };
+
+    for (const t of traderRows) {
       if (!t.categoryId) continue;
-      if (!traderCountByCat.has(t.categoryId)) traderCountByCat.set(t.categoryId, new Set());
-      traderCountByCat.get(t.categoryId)!.add(t.id);
-      if (liveTraderIds.has(t.id)) {
-        if (!liveTraderCountByCat.has(t.categoryId)) liveTraderCountByCat.set(t.categoryId, new Set());
-        liveTraderCountByCat.get(t.categoryId)!.add(t.id);
+      const isScoped = scopedTraderIds.has(t.id);
+      if (isScoped) {
+        if (!traderCountByCat.has(t.categoryId)) traderCountByCat.set(t.categoryId, new Set());
+        traderCountByCat.get(t.categoryId)!.add(t.id);
+      }
+      if (liveSessionByTraderId.has(t.id)) {
+        addLiveCat(t.categoryId, t.id, isScoped);
       }
     }
     for (const p of productRows) {
-      if (!p.categoryId || !scopedTraderIds.has(p.traderId)) continue;
-      productCountByCat.set(p.categoryId, (productCountByCat.get(p.categoryId) ?? 0) + 1);
-      if (!traderCountByCat.has(p.categoryId)) traderCountByCat.set(p.categoryId, new Set());
-      traderCountByCat.get(p.categoryId)!.add(p.traderId);
-      if (liveTraderIds.has(p.traderId)) {
-        if (!liveTraderCountByCat.has(p.categoryId)) liveTraderCountByCat.set(p.categoryId, new Set());
-        liveTraderCountByCat.get(p.categoryId)!.add(p.traderId);
+      if (!p.categoryId) continue;
+      const isScoped = scopedTraderIds.has(p.traderId);
+      if (isScoped) {
+        productCountByCat.set(p.categoryId, (productCountByCat.get(p.categoryId) ?? 0) + 1);
+        if (!traderCountByCat.has(p.categoryId)) traderCountByCat.set(p.categoryId, new Set());
+        traderCountByCat.get(p.categoryId)!.add(p.traderId);
+      }
+      if (liveSessionByTraderId.has(p.traderId)) {
+        addLiveCat(p.categoryId, p.traderId, isScoped);
       }
     }
     for (const s of liveRows) {
-      if (!scopedTraderIds.has(s.traderId) || !s.activeProductId) continue;
+      if (!s.activeProductId) continue;
       const activeCat = productCatById.get(s.activeProductId);
       if (!activeCat) continue;
-      if (!traderCountByCat.has(activeCat)) traderCountByCat.set(activeCat, new Set());
-      traderCountByCat.get(activeCat)!.add(s.traderId);
-      if (!liveTraderCountByCat.has(activeCat)) liveTraderCountByCat.set(activeCat, new Set());
-      liveTraderCountByCat.get(activeCat)!.add(s.traderId);
+      const isScoped = scopedTraderIds.has(s.traderId);
+      if (isScoped) {
+        if (!traderCountByCat.has(activeCat)) traderCountByCat.set(activeCat, new Set());
+        traderCountByCat.get(activeCat)!.add(s.traderId);
+      }
+      addLiveCat(activeCat, s.traderId, isScoped);
     }
 
+    const toLiveTraderSummary = (traderId: string) => {
+      const tr = traderById.get(traderId);
+      const sess = liveSessionByTraderId.get(traderId);
+      if (!tr || !sess) return null;
+      return {
+        id: tr.id,
+        businessName: tr.businessName,
+        liveSessionId: sess.id,
+        liveSessionTitle: sess.title ?? '',
+        liveViewerCount: sess.viewerCount ?? 0,
+        cityName: tr.cityId ? cityMap.get(tr.cityId)?.name ?? '' : '',
+        regionName: tr.regionId ? regionMap.get(tr.regionId)?.name ?? '' : '',
+      };
+    };
+
     res.json({
-      categories: catRows.map((c) => ({
-        ...c,
-        imageUrl: resolveCategoryImageUrl(c.slug, c.imageUrl),
-        productCount: productCountByCat.get(c.id) ?? 0,
-        traderCount: traderCountByCat.get(c.id)?.size ?? 0,
-        liveTraderCount: liveTraderCountByCat.get(c.id)?.size ?? 0,
-      })),
+      categories: catRows.map((c) => {
+        const scopedLiveIds = liveTraderCountByCat.get(c.id) ?? new Set<string>();
+        const allLiveIds = allLiveTraderCountByCat.get(c.id) ?? new Set<string>();
+        let otherLiveCount = 0;
+        if (scope !== 'all') {
+          for (const id of allLiveIds) {
+            if (!scopedLiveIds.has(id)) otherLiveCount += 1;
+          }
+        }
+        const liveTraders = Array.from(scopedLiveIds)
+          .map(toLiveTraderSummary)
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+          .sort((a, b) => b.liveViewerCount - a.liveViewerCount);
+        return {
+          ...c,
+          imageUrl: resolveCategoryImageUrl(c.slug, c.imageUrl),
+          productCount: productCountByCat.get(c.id) ?? 0,
+          traderCount: traderCountByCat.get(c.id)?.size ?? 0,
+          liveTraderCount: liveTraders.length,
+          otherRegionsLiveTraderCount: otherLiveCount,
+          liveTraders,
+        };
+      }),
     });
   } catch (err) {
     handleRouteError(res, err, 'Failed to load categories.');
@@ -3870,45 +3923,89 @@ app.get('/api/marketplace/home', async (req, res) => {
     const productCountByCat = new Map<string, number>();
     const traderSetByCat = new Map<string, Set<string>>();
     const liveTraderSetByCat = new Map<string, Set<string>>();
-    for (const t of locationTraders) {
-      if (t.categoryId) {
+    const allLiveTraderSetByCat = new Map<string, Set<string>>();
+
+    const addCatLive = (catId: string, traderId: string, isScoped: boolean) => {
+      if (!allLiveTraderSetByCat.has(catId)) allLiveTraderSetByCat.set(catId, new Set());
+      allLiveTraderSetByCat.get(catId)!.add(traderId);
+      if (isScoped) {
+        if (!liveTraderSetByCat.has(catId)) liveTraderSetByCat.set(catId, new Set());
+        liveTraderSetByCat.get(catId)!.add(traderId);
+      }
+    };
+
+    for (const t of tradersWithState) {
+      if (!t.categoryId) continue;
+      const isScoped = locationTraderIds.has(t.id);
+      if (isScoped) {
         if (!traderSetByCat.has(t.categoryId)) traderSetByCat.set(t.categoryId, new Set());
         traderSetByCat.get(t.categoryId)!.add(t.id);
-        if (t.isLive) {
-          if (!liveTraderSetByCat.has(t.categoryId)) liveTraderSetByCat.set(t.categoryId, new Set());
-          liveTraderSetByCat.get(t.categoryId)!.add(t.id);
-        }
+      }
+      if (t.isLive) {
+        addCatLive(t.categoryId, t.id, isScoped);
       }
     }
     for (const p of allProducts) {
-      if (!p.available || !p.categoryId || !locationTraderIds.has(p.traderId)) continue;
-      productCountByCat.set(p.categoryId, (productCountByCat.get(p.categoryId) ?? 0) + 1);
-      if (!traderSetByCat.has(p.categoryId)) traderSetByCat.set(p.categoryId, new Set());
-      traderSetByCat.get(p.categoryId)!.add(p.traderId);
+      if (!p.available || !p.categoryId) continue;
+      const isScoped = locationTraderIds.has(p.traderId);
+      if (isScoped) {
+        productCountByCat.set(p.categoryId, (productCountByCat.get(p.categoryId) ?? 0) + 1);
+        if (!traderSetByCat.has(p.categoryId)) traderSetByCat.set(p.categoryId, new Set());
+        traderSetByCat.get(p.categoryId)!.add(p.traderId);
+      }
       const tr = traderMap.get(p.traderId);
       if (tr?.isLive) {
-        if (!liveTraderSetByCat.has(p.categoryId)) liveTraderSetByCat.set(p.categoryId, new Set());
-        liveTraderSetByCat.get(p.categoryId)!.add(p.traderId);
+        addCatLive(p.categoryId, p.traderId, isScoped);
       }
     }
     // Also reflect a live trader under the category of their featured live product (if set)
     for (const s of activeLives) {
-      if (!locationTraderIds.has(s.traderId) || !s.activeProductId) continue;
+      if (!s.activeProductId) continue;
       const activeCat = productCatById.get(s.activeProductId);
       if (!activeCat) continue;
-      if (!traderSetByCat.has(activeCat)) traderSetByCat.set(activeCat, new Set());
-      traderSetByCat.get(activeCat)!.add(s.traderId);
-      if (!liveTraderSetByCat.has(activeCat)) liveTraderSetByCat.set(activeCat, new Set());
-      liveTraderSetByCat.get(activeCat)!.add(s.traderId);
+      const isScoped = locationTraderIds.has(s.traderId);
+      if (isScoped) {
+        if (!traderSetByCat.has(activeCat)) traderSetByCat.set(activeCat, new Set());
+        traderSetByCat.get(activeCat)!.add(s.traderId);
+      }
+      addCatLive(activeCat, s.traderId, isScoped);
     }
 
-    const categoriesWithCounts = allCategories.map((c) => ({
-      ...c,
-      imageUrl: resolveCategoryImageUrl(c.slug, c.imageUrl),
-      productCount: productCountByCat.get(c.id) ?? 0,
-      traderCount: traderSetByCat.get(c.id)?.size ?? 0,
-      liveTraderCount: liveTraderSetByCat.get(c.id)?.size ?? 0,
-    }));
+    const categoriesWithCounts = allCategories.map((c) => {
+      const scopedLiveIds = liveTraderSetByCat.get(c.id) ?? new Set<string>();
+      const allLiveIds = allLiveTraderSetByCat.get(c.id) ?? new Set<string>();
+      let otherLiveCount = 0;
+      if (scope !== 'all') {
+        for (const id of allLiveIds) {
+          if (!scopedLiveIds.has(id)) otherLiveCount += 1;
+        }
+      }
+      const liveTraders = Array.from(scopedLiveIds)
+        .map((id) => {
+          const tr = traderMap.get(id);
+          if (!tr || !tr.isLive || !tr.liveSessionId) return null;
+          return {
+            id: tr.id,
+            businessName: tr.businessName,
+            liveSessionId: tr.liveSessionId,
+            liveSessionTitle: tr.liveSessionTitle ?? '',
+            liveViewerCount: tr.liveViewerCount ?? 0,
+            cityName: tr.cityName ?? '',
+            regionName: tr.regionName ?? '',
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .sort((a, b) => b.liveViewerCount - a.liveViewerCount);
+      return {
+        ...c,
+        imageUrl: resolveCategoryImageUrl(c.slug, c.imageUrl),
+        productCount: productCountByCat.get(c.id) ?? 0,
+        traderCount: traderSetByCat.get(c.id)?.size ?? 0,
+        liveTraderCount: liveTraders.length,
+        otherRegionsLiveTraderCount: otherLiveCount,
+        liveTraders,
+      };
+    });
 
     // Product counts per trader (for trader cards)
     const productCountByTrader = new Map<string, number>();
@@ -5701,6 +5798,7 @@ app.post('/api/live/sessions', requireRoles('TRADER'), async (req: AuthRequest, 
       .set({ isLive: true, isOnline: true })
       .where(eq(traderProfiles.id, trader.id))
       .catch((err) => console.warn('Could not mark trader isLive:', err));
+    invalidateMarketplaceCache();
 
     await logAuditEvent({
       actorUserId: req.actor!.userId,
@@ -6039,6 +6137,7 @@ app.post('/api/live/sessions/:id/status', requireRoles('TRADER'), async (req: Au
       .set({ isLive: body.status === 'LIVE' })
       .where(eq(traderProfiles.id, trader.id))
       .catch(() => {});
+    invalidateMarketplaceCache();
 
     if (body.status === 'ENDED') {
       const settings = await getSettings();
@@ -8033,7 +8132,7 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
       return;
     }
     const settings = await getSettings();
-    const [myProducts, mySubOrders, mySessions, myRequests, myRefs, subPayments] = await Promise.all([
+    const [myProducts, mySubOrders, mySessions, myRequests, myRefs, subPayments, allCats] = await Promise.all([
       db.select().from(products).where(eq(products.traderId, trader.id)).orderBy(desc(products.createdAt)),
       db.select().from(traderSubOrders).where(eq(traderSubOrders.traderId, trader.id)).orderBy(desc(traderSubOrders.createdAt)),
       loadAllLiveSessionsByTraderSafe(trader.id),
@@ -8045,7 +8144,9 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
         .where(and(eq(payments.userId, req.actor!.userId), eq(payments.purpose, 'TRADER_SUBSCRIPTION')))
         .orderBy(desc(payments.createdAt))
         .limit(20),
+      db.select({ id: categories.id, name: categories.name }).from(categories),
     ]);
+    const categoryNameById = new Map(allCats.map((c) => [c.id, c.name]));
 
     const dailyHours = getEffectiveTraderStreamingHours(profile, settings);
     const streamingUsage = await getTraderStreamingUsageToday(profile.id, dailyHours);
@@ -8132,7 +8233,10 @@ app.get('/api/trader/dashboard', requireRoles('TRADER'), async (req: AuthRequest
       subscriptionPayments: subPayments,
       waitingCustomers,
       collectionCentres: activeCollectionCentres,
-      products: myProducts,
+      products: myProducts.map((p) => ({
+        ...p,
+        categoryName: p.categoryId ? (categoryNameById.get(p.categoryId) ?? null) : null,
+      })),
       subOrders: enrichedSubOrders,
       sessions: mySessions,
       purchaseRequests: myRequests,
@@ -8286,6 +8390,19 @@ app.post('/api/products', requireRoles('TRADER'), async (req: AuthRequest, res) 
       res.status(400).json({ error: 'Provide a valid product price.' });
       return;
     }
+    let resolvedCategoryName: string | null = null;
+    if (body.categoryId) {
+      const [catRow] = await db
+        .select({ id: categories.id, name: categories.name })
+        .from(categories)
+        .where(eq(categories.id, body.categoryId))
+        .limit(1);
+      if (!catRow) {
+        res.status(400).json({ error: 'Selected category not found.' });
+        return;
+      }
+      resolvedCategoryName = catRow.name;
+    }
     const sanitizedImages = (body.images ?? [])
       .map((img) => {
         if (img.startsWith('data:image/')) {
@@ -8323,8 +8440,9 @@ app.post('/api/products', requireRoles('TRADER'), async (req: AuthRequest, res) 
         moderationStatus: 'APPROVED',
       })
       .returning();
+    invalidateMarketplaceCache();
     res.status(201).json({
-      product: created,
+      product: { ...created, categoryName: resolvedCategoryName },
       pricingBreakdown: {
         traderBasePrice: rawBase.toFixed(2),
         encounterFee: encounterFee.toFixed(2),
@@ -8362,7 +8480,18 @@ app.patch('/api/products/:id', requireRoles('TRADER'), async (req: AuthRequest, 
     if (body.description !== undefined) updateData.description = body.description.trim();
     if (body.brand !== undefined) updateData.brand = body.brand.trim();
     if (body.listingType !== undefined) updateData.listingType = body.listingType;
-    if (body.categoryId !== undefined) updateData.categoryId = body.categoryId;
+    if (body.categoryId !== undefined) {
+      const [catRow] = await db
+        .select({ id: categories.id, name: categories.name })
+        .from(categories)
+        .where(eq(categories.id, body.categoryId))
+        .limit(1);
+      if (!catRow) {
+        res.status(400).json({ error: 'Selected category not found.' });
+        return;
+      }
+      updateData.categoryId = body.categoryId;
+    }
     if (body.subcategory !== undefined) updateData.subcategory = body.subcategory.trim() || null;
     if (body.stockQty !== undefined) updateData.stockQty = body.stockQty;
     if (body.available !== undefined) updateData.available = body.available;
@@ -8392,7 +8521,17 @@ app.patch('/api/products/:id', requireRoles('TRADER'), async (req: AuthRequest, 
       res.status(404).json({ error: 'Product not found.' });
       return;
     }
-    res.json({ product: updated });
+    let categoryName: string | null = null;
+    if (updated.categoryId) {
+      const [catRow] = await db
+        .select({ name: categories.name })
+        .from(categories)
+        .where(eq(categories.id, updated.categoryId))
+        .limit(1);
+      categoryName = catRow?.name ?? null;
+    }
+    invalidateMarketplaceCache();
+    res.json({ product: { ...updated, categoryName } });
   } catch (err) {
     handleRouteError(res, err, 'Failed to update product.');
   }
@@ -8409,6 +8548,7 @@ app.delete('/api/products/:id', requireRoles('TRADER'), async (req: AuthRequest,
       res.status(404).json({ error: 'Product not found or already used in orders.' });
       return;
     }
+    invalidateMarketplaceCache();
     res.json({ ok: true });
   } catch (err) {
     handleRouteError(res, err, 'Could not delete product (it may be linked to an existing order).');

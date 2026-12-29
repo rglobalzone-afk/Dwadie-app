@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -194,6 +194,11 @@ export function TraderDashboardPage() {
   const [newProdListingType, setNewProdListingType] = useState<'RETAIL' | 'WHOLESALE' | 'BOTH'>('RETAIL');
   const [newProdDescription, setNewProdDescription] = useState('');
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const userPickedProdCatRef = useRef(false);
+  const [editingProdId, setEditingProdId] = useState<string | null>(null);
+  const [editingProdCatId, setEditingProdCatId] = useState('');
+  const [editingProdSubcat, setEditingProdSubcat] = useState('');
+  const [savingProdCat, setSavingProdCat] = useState(false);
   const [stallTagOpen, setStallTagOpen] = useState(false);
   const [tagCopied, setTagCopied] = useState(false);
 
@@ -227,6 +232,10 @@ export function TraderDashboardPage() {
             videoProvider: json.videoProvider ?? { configured: false, provider: 'Dwadie Live', note: '' },
           };
           setData(normalized);
+          const shopCatId = normalized.profile.categoryId || '';
+          if (shopCatId && !userPickedProdCatRef.current) {
+            setNewProdCategoryId((prev) => prev || shopCatId);
+          }
           if (normalized.products[0] && !prProductId) {
             setPrProductId(normalized.products[0].id);
             setPrPrice(normalized.products[0].price);
@@ -239,12 +248,15 @@ export function TraderDashboardPage() {
     } catch {
       setDashboardError('Network error while loading your trader dashboard. Please tap Retry.');
     }
-    fetch('/api/categories')
+    fetch('/api/categories', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((catJson: { categories?: CategoryRecord[] } | null) => {
         if (catJson?.categories?.length) {
           setCategories(catJson.categories);
-          if (!newProdCategoryId) setNewProdCategoryId(catJson.categories[0].id);
+          // Never overwrite a category the trader explicitly picked (avoids stale-closure snap-back)
+          if (!userPickedProdCatRef.current) {
+            setNewProdCategoryId((prev) => prev || '');
+          }
         }
       })
       .catch(() => {});
@@ -388,11 +400,16 @@ export function TraderDashboardPage() {
     e.preventDefault();
     setError('');
     setNotice('');
+    if (!newProdCategoryId) {
+      setError('Please select a category for your product before publishing.');
+      return;
+    }
+    const chosenCat = categories.find((c) => c.id === newProdCategoryId);
     const res = await apiFetch('/api/products', {
       method: 'POST',
       body: JSON.stringify({
         name: newProdName,
-        categoryId: newProdCategoryId || undefined,
+        categoryId: newProdCategoryId,
         subcategory: newProdSubcategory || undefined,
         brand: newProdBrand || undefined,
         listingType: newProdListingType,
@@ -404,15 +421,20 @@ export function TraderDashboardPage() {
         stockQty: Number(newProdStock),
       }),
     });
-    const json = (await res.json()) as { error?: string; pricingBreakdown?: { customerPrice: string; traderNetAfterPaidOrder: string } };
+    const json = (await res.json()) as {
+      error?: string;
+      product?: ProductRecord;
+      pricingBreakdown?: { customerPrice: string; traderNetAfterPaidOrder: string };
+    };
     if (!res.ok) {
       setError(json.error || 'Could not add product.');
       return;
     }
+    const savedCatLabel = json.product?.categoryName || chosenCat?.name || 'selected category';
     setNotice(
       json.pricingBreakdown
-        ? `Product published at ${sym} ${json.pricingBreakdown.customerPrice} (you keep ${sym} ${json.pricingBreakdown.traderNetAfterPaidOrder} after payment).`
-        : 'Product added to your storefront.',
+        ? `Product published under "${savedCatLabel}" at ${sym} ${json.pricingBreakdown.customerPrice} (you keep ${sym} ${json.pricingBreakdown.traderNetAfterPaidOrder} after payment).`
+        : `Product published under "${savedCatLabel}".`,
     );
     setNewProdName('');
     setNewProdPrice('');
@@ -420,6 +442,39 @@ export function TraderDashboardPage() {
     setNewProdDescription('');
     setNewProdSubcategory('');
     await load();
+  };
+
+  const saveProductCategory = async (productId: string) => {
+    if (!editingProdCatId) {
+      setError('Please choose a category.');
+      return;
+    }
+    setSavingProdCat(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await apiFetch(`/api/products/${productId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          categoryId: editingProdCatId,
+          subcategory: editingProdSubcat || '',
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; product?: ProductRecord };
+      if (!res.ok) {
+        setError(json.error || 'Could not update product category.');
+        return;
+      }
+      const catLabel =
+        json.product?.categoryName ||
+        categories.find((c) => c.id === editingProdCatId)?.name ||
+        'updated category';
+      setNotice(`Product category updated to "${catLabel}".`);
+      setEditingProdId(null);
+      await load();
+    } finally {
+      setSavingProdCat(false);
+    }
   };
 
   const deleteProduct = async (productId: string) => {
@@ -1497,8 +1552,10 @@ export function TraderDashboardPage() {
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700">Category</label>
                       <select
+                        required
                         value={newProdCategoryId}
                         onChange={(e) => {
+                          userPickedProdCatRef.current = true;
                           setNewProdCategoryId(e.target.value);
                           setNewProdSubcategory('');
                         }}
@@ -1658,37 +1715,106 @@ export function TraderDashboardPage() {
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      {filteredProducts.map((p) => (
-                        <div
-                          key={p.id}
-                          className="rounded-2xl bg-white p-4 shadow-sm border border-slate-200/70 flex gap-3 items-start justify-between"
-                        >
-                          <div className="flex gap-3 min-w-0">
-                            <img
-                              src={p.images?.[0] || '/images/product_tomatoes.jpg'}
-                              alt={p.name}
-                              referrerPolicy="no-referrer"
-                              className="h-16 w-20 rounded-xl object-cover shrink-0 border border-slate-100"
-                            />
-                            <div className="min-w-0">
-                              <p className="truncate font-bold text-[#07193f] text-sm">{p.name}</p>
-                              <p className="font-mono text-xs font-bold text-blue-700 tabular-nums">
-                                {sym} {Number(p.price).toFixed(2)} / {p.unit} · {p.weightKg} kg
-                              </p>
-                              <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                                Stock: {p.stockQty} · Reserved: {p.reservedQty}
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            onClick={() => void deleteProduct(p.id)}
-                            title="Remove product"
-                            className="text-slate-400 hover:text-rose-600 p-1 shrink-0"
+                      {filteredProducts.map((p) => {
+                        const resolvedCatName =
+                          p.categoryName ||
+                          categories.find((c) => c.id === p.categoryId)?.name ||
+                          'Uncategorized';
+                        const isEditing = editingProdId === p.id;
+                        return (
+                          <div
+                            key={p.id}
+                            className="rounded-2xl bg-white p-4 shadow-sm border border-slate-200/70 space-y-3"
                           >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="flex gap-3 items-start justify-between">
+                              <div className="flex gap-3 min-w-0">
+                                <img
+                                  src={p.images?.[0] || '/images/product_tomatoes.jpg'}
+                                  alt={p.name}
+                                  referrerPolicy="no-referrer"
+                                  className="h-16 w-20 rounded-xl object-cover shrink-0 border border-slate-100"
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate font-bold text-[#07193f] text-sm">{p.name}</p>
+                                  <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                                    <span className="truncate rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5">
+                                      {resolvedCatName}
+                                      {p.subcategory ? ` · ${p.subcategory}` : ''}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isEditing) {
+                                          setEditingProdId(null);
+                                        } else {
+                                          setEditingProdId(p.id);
+                                          setEditingProdCatId(p.categoryId || '');
+                                          setEditingProdSubcat(p.subcategory || '');
+                                        }
+                                      }}
+                                      className="text-[11px] font-bold text-blue-700 hover:underline"
+                                    >
+                                      {isEditing ? 'Cancel' : 'Change'}
+                                    </button>
+                                  </p>
+                                  <p className="mt-1 font-mono text-xs font-bold text-blue-700 tabular-nums">
+                                    {sym} {Number(p.price).toFixed(2)} / {p.unit} · {p.weightKg} kg
+                                  </p>
+                                  <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                                    Stock: {p.stockQty} · Reserved: {p.reservedQty}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void deleteProduct(p.id)}
+                                title="Remove product"
+                                className="text-slate-400 hover:text-rose-600 p-1 shrink-0"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+
+                            {isEditing && (
+                              <div className="rounded-xl border border-slate-200 bg-[#f8fafd] p-3 space-y-2">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <select
+                                    value={editingProdCatId}
+                                    onChange={(e) => {
+                                      setEditingProdCatId(e.target.value);
+                                      setEditingProdSubcat('');
+                                    }}
+                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-[#07193f]"
+                                  >
+                                    <option value="">Select category</option>
+                                    {categories.map((c) => (
+                                      <option key={c.id} value={c.id}>{c.name}</option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    value={editingProdSubcat}
+                                    onChange={(e) => setEditingProdSubcat(e.target.value)}
+                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-[#07193f]"
+                                  >
+                                    <option value="">Subcategory (optional)</option>
+                                    {(categories.find((c) => c.id === editingProdCatId)?.subcategories ?? []).map((sub) => (
+                                      <option key={sub} value={sub}>{sub}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={savingProdCat}
+                                  onClick={() => void saveProductCategory(p.id)}
+                                  className="rounded-lg bg-[#07193f] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#102a63] disabled:opacity-50"
+                                >
+                                  {savingProdCat ? 'Saving…' : 'Save Category'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

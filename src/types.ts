@@ -160,6 +160,16 @@ export interface CategoryRecord {
   productCount?: number;
   traderCount?: number;
   liveTraderCount?: number;
+  otherRegionsLiveTraderCount?: number;
+  liveTraders?: Array<{
+    id: string;
+    businessName: string;
+    liveSessionId: string;
+    liveSessionTitle: string | null;
+    liveViewerCount: number;
+    cityName: string;
+    regionName: string;
+  }>;
 }
 
 export interface ShopLocation {

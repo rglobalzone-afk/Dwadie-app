@@ -101,7 +101,7 @@ export function MarketplaceLoginPage() {
         if (!active) return;
         const list = Array.isArray(data?.categories) ? data.categories : [];
         setCategories(list);
-        if (list[0]) setCategoryId(list[0].id);
+        setCategoryId((prev) => (prev && list.some((c) => c.id === prev) ? prev : ''));
       } catch {
         if (active && attempt < 1) {
           window.setTimeout(() => {
@@ -899,10 +899,12 @@ export function MarketplaceLoginPage() {
                       <div>
                         <label className="mb-1 block text-xs font-medium text-slate-700">Category</label>
                         <select
+                          required
                           value={categoryId}
                           onChange={(e) => setCategoryId(e.target.value)}
                           className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
                         >
+                          <option value="">Select your shop category</option>
                           {categories.map((c) => (
                             <option key={c.id} value={c.id}>{c.name}</option>
                           ))}

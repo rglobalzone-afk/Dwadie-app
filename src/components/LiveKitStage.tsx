@@ -22,6 +22,7 @@ import {
   Maximize2,
   Minimize2,
   SwitchCamera,
+  Loader2,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 
@@ -135,7 +136,9 @@ export function LiveKitStage({
   const [micOn, setMicOn] = useState(false);
   const [camOn, setCamOn] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const facingModeRef = useRef<'user' | 'environment'>('user');
   const [mediaBusy, setMediaBusy] = useState(false);
+  const [switchingCam, setSwitchingCam] = useState(false);
 
   const [tiles, setTiles] = useState<TileItem[]>([]);
   const [reconnectTick, setReconnectTick] = useState(0);
@@ -331,18 +334,34 @@ export function LiveKitStage({
     }
   };
 
+  const detectFacingFromTrack = (
+    track: MediaStreamTrack | null | undefined,
+    fallback: 'user' | 'environment',
+  ): 'user' | 'environment' => {
+    const rawFacing = track?.getSettings?.().facingMode;
+    if (rawFacing === 'user' || rawFacing === 'environment') return rawFacing;
+    const label = track?.label || '';
+    if (/back|rear|environment|world/i.test(label)) return 'environment';
+    if (/front|user|selfie|facetime/i.test(label)) return 'user';
+    return fallback;
+  };
+
   const toggleCamera = async () => {
     const room = roomRef.current;
     if (!room || !canPublishVideo || isRestricted) return;
     setMediaBusy(true);
     try {
       const next = !camOn;
-      await room.localParticipant.setCameraEnabled(next, next ? { facingMode } : undefined);
+      await room.localParticipant.setCameraEnabled(next, next ? { facingMode: facingModeRef.current } : undefined);
       setCamOn(next);
-      rebuildTiles(room);
       if (next) {
+        const camTrack = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track as LocalVideoTrack | undefined;
+        const detected = detectFacingFromTrack(camTrack?.mediaStreamTrack, facingModeRef.current);
+        facingModeRef.current = detected;
+        setFacingMode(detected);
         onNotice?.('Your camera is live. Safety reminder: do not show phone numbers, WhatsApp, bank/MoMo details, or addresses on camera.');
       }
+      rebuildTiles(room);
     } catch (err) {
       onNotice?.(err instanceof Error ? `Camera error: ${err.message}` : 'Allow camera access in your browser.');
     } finally {
@@ -352,8 +371,14 @@ export function LiveKitStage({
 
   const flipCamera = async () => {
     const room = roomRef.current;
-    const nextFacing: 'user' | 'environment' = facingMode === 'user' ? 'environment' : 'user';
+    const camPub = room?.localParticipant.getTrackPublication(Track.Source.Camera);
+    const localVideo = camPub?.track as LocalVideoTrack | undefined;
+    const oldTrack = localVideo?.mediaStreamTrack;
+    const currentFacing = detectFacingFromTrack(oldTrack, facingModeRef.current);
+    const nextFacing: 'user' | 'environment' = currentFacing === 'user' ? 'environment' : 'user';
+
     if (!room || !camOn) {
+      facingModeRef.current = nextFacing;
       setFacingMode(nextFacing);
       onNotice?.(
         nextFacing === 'environment'
@@ -362,46 +387,106 @@ export function LiveKitStage({
       );
       return;
     }
-    setMediaBusy(true);
-    try {
-      const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
-      const localVideo = camPub?.track as LocalVideoTrack | undefined;
-      const oldDeviceId = localVideo?.mediaStreamTrack?.getSettings?.().deviceId;
 
-      if (localVideo && typeof localVideo.restartTrack === 'function') {
-        let switchedByDevice = false;
-        try {
-          const devices = await navigator.mediaDevices.enumerateDevices();
-          const videoInputs = devices.filter((d) => d.kind === 'videoinput');
-          if (videoInputs.length > 1) {
-            const labelMatch = videoInputs.find((d) =>
-              nextFacing === 'environment'
-                ? /back|rear|environment/i.test(d.label)
-                : /front|user|selfie/i.test(d.label),
-            );
-            const other = videoInputs.find((d) => d.deviceId && d.deviceId !== oldDeviceId);
-            const chosen = labelMatch && labelMatch.deviceId !== oldDeviceId ? labelMatch : other;
-            if (chosen?.deviceId) {
-              await localVideo.restartTrack({ deviceId: { exact: chosen.deviceId } });
-              switchedByDevice = true;
-            }
-          }
-        } catch {
-          // fall through to facingMode constraint
-        }
-        if (!switchedByDevice) {
-          await localVideo.restartTrack({ facingMode: nextFacing });
-        }
-      } else {
-        await room.localParticipant.setCameraEnabled(false);
-        await room.localParticipant.setCameraEnabled(true, { facingMode: nextFacing });
+    setMediaBusy(true);
+    setSwitchingCam(true);
+    const oldDeviceId = oldTrack?.getSettings?.().deviceId;
+
+    // Enumerate devices BEFORE turning off camera so browser keeps human-readable labels
+    let videoInputs: MediaDeviceInfo[] = [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+    } catch {
+      videoInputs = [];
+    }
+
+    const isTargetLabel = (label: string) =>
+      nextFacing === 'environment'
+        ? /back|rear|environment|world/i.test(label)
+        : /front|user|selfie|facetime/i.test(label);
+    const isCurrentLabel = (label: string) =>
+      currentFacing === 'environment'
+        ? /back|rear|environment|world/i.test(label)
+        : /front|user|selfie|facetime/i.test(label);
+
+    const exactLabelDevice = videoInputs.find((d) => d.deviceId !== oldDeviceId && isTargetLabel(d.label));
+    const nonSameFacingOther = videoInputs.find(
+      (d) => d.deviceId !== oldDeviceId && (!d.label || !isCurrentLabel(d.label)),
+    );
+    const anyOtherDevice = videoInputs.find((d) => d.deviceId !== oldDeviceId);
+
+    // Release active hardware track cleanly first — avoids Android/iOS NotReadableError & stale rear lens lock
+    try {
+      await room.localParticipant.setCameraEnabled(false);
+    } catch {
+      // continue to attempt re-enabling
+    }
+    await new Promise((r) => setTimeout(r, 150));
+
+    const tryEnable = async (opts: { facingMode?: 'user' | 'environment' | { exact: 'user' | 'environment' }; deviceId?: string | { exact: string } }) => {
+      try {
+        await room.localParticipant.setCameraEnabled(true, opts as Parameters<typeof room.localParticipant.setCameraEnabled>[1]);
+        return true;
+      } catch {
+        return false;
       }
-      setFacingMode(nextFacing);
+    };
+
+    try {
+      let switched = false;
+
+      // 1. Exact facingMode (cleanest on phones with multiple rear lenses)
+      switched = await tryEnable({ facingMode: { exact: nextFacing } });
+
+      // 2. Label-matched opposite camera deviceId
+      if (!switched && exactLabelDevice) {
+        switched = await tryEnable({ deviceId: { exact: exactLabelDevice.deviceId } });
+      }
+
+      // 3. Another camera not labeled with the old facing direction
+      if (!switched && nonSameFacingOther) {
+        switched = await tryEnable({ deviceId: { exact: nonSameFacingOther.deviceId } });
+      }
+
+      // 4. Soft facingMode
+      if (!switched) {
+        switched = await tryEnable({ facingMode: nextFacing });
+      }
+
+      // 5. Any other distinct camera (e.g. dual USB webcams on desktop)
+      if (!switched && anyOtherDevice) {
+        switched = await tryEnable({ deviceId: { exact: anyOtherDevice.deviceId } });
+      }
+
+      if (!switched) {
+        // Restore previous camera so the live room doesn't go black
+        const restored =
+          (oldDeviceId ? await tryEnable({ deviceId: { exact: oldDeviceId } }) : false) ||
+          (await tryEnable({ facingMode: currentFacing })) ||
+          (await tryEnable({}));
+        setCamOn(restored);
+        onNotice?.(
+          videoInputs.length <= 1
+            ? 'Only one camera was detected on this device.'
+            : 'Could not switch camera. Kept your active camera on.',
+        );
+        rebuildTiles(room);
+        return;
+      }
+
+      const newTrack = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track as LocalVideoTrack | undefined;
+      const detected = detectFacingFromTrack(newTrack?.mediaStreamTrack, nextFacing);
+      facingModeRef.current = detected;
+      setFacingMode(detected);
+      setCamOn(true);
       rebuildTiles(room);
+      onNotice?.(detected === 'environment' ? 'Switched to back camera.' : 'Switched to front camera.');
     } catch (err) {
       onNotice?.(err instanceof Error ? `Could not switch camera: ${err.message}` : 'Camera switch failed.');
     } finally {
       setMediaBusy(false);
+      setSwitchingCam(false);
     }
   };
 
@@ -597,14 +682,18 @@ export function LiveKitStage({
                 {canPublishVideo && (
                   <button
                     type="button"
-                    disabled={mediaBusy}
+                    disabled={mediaBusy || switchingCam}
                     onClick={() => void flipCamera()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-black/70 px-2.5 py-2 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-black/70 px-2.5 py-2 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
                     title={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
                     aria-label={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
                   >
-                    <SwitchCamera className="h-3.5 w-3.5" />
-                    {facingMode === 'user' ? 'Back' : 'Front'}
+                    {switchingCam ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <SwitchCamera className="h-3.5 w-3.5" />
+                    )}
+                    {switchingCam ? 'Switching…' : facingMode === 'user' ? 'Back' : 'Front'}
                   </button>
                 )}
 

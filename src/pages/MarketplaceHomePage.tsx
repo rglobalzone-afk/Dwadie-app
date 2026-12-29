@@ -283,10 +283,73 @@ export function MarketplaceHomePage() {
     };
   }, [shopLocation, selectedCategory, selectedSubcategory, search, listingType, sort, availableOnly, liveOnly, reloadKey]);
 
-  const displayedCategories = useMemo(
-    () => (data?.categories && data.categories.length > 0 ? data.categories : fallbackCategories),
-    [data?.categories, fallbackCategories],
-  );
+  // Silently refresh live status & category live tags every 15s while tab is visible
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams();
+    params.set('scope', shopLocation.scope);
+    if (shopLocation.scope === 'location') {
+      if (shopLocation.regionId) params.set('regionId', shopLocation.regionId);
+      if (shopLocation.cityId) params.set('cityId', shopLocation.cityId);
+    }
+    if (selectedCategory !== 'ALL') params.set('categoryId', selectedCategory);
+    if (selectedSubcategory) params.set('subcategory', selectedSubcategory);
+    if (search) params.set('q', search);
+    if (listingType !== 'ALL') params.set('listingType', listingType);
+    if (sort) params.set('sort', sort);
+    if (availableOnly) params.set('availableOnly', 'true');
+    if (liveOnly) params.set('liveOnly', 'true');
+
+    const poll = () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      fetch(`/api/marketplace/home?${params.toString()}`, { cache: 'no-store' })
+        .then(async (r) => (r.ok ? ((await r.json().catch(() => null)) as HomePayload | null) : null))
+        .then((payload) => {
+          if (!active || !payload || !Array.isArray(payload.products)) return;
+          setData({
+            ...payload,
+            categories: Array.isArray(payload.categories) ? payload.categories : [],
+            traders: Array.isArray(payload.traders) ? payload.traders : [],
+            products: Array.isArray(payload.products) ? payload.products : [],
+            liveSessions: Array.isArray(payload.liveSessions) ? payload.liveSessions : [],
+            sponsorAds: Array.isArray(payload.sponsorAds) ? payload.sponsorAds : [],
+            recentActivity: Array.isArray(payload.recentActivity) ? payload.recentActivity : [],
+          });
+          if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+            setFallbackCategories(payload.categories);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const timer = window.setInterval(poll, 15_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') poll();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [shopLocation, selectedCategory, selectedSubcategory, search, listingType, sort, availableOnly, liveOnly]);
+
+  const displayedCategories = useMemo(() => {
+    const raw = data?.categories && data.categories.length > 0 ? data.categories : fallbackCategories;
+    return raw
+      .map((cat, index) => ({ cat, index }))
+      .sort((a, b) => {
+        const aLocalLive = a.cat.liveTraderCount ?? 0;
+        const bLocalLive = b.cat.liveTraderCount ?? 0;
+        if (aLocalLive > 0 !== bLocalLive > 0) return bLocalLive - aLocalLive;
+        if (aLocalLive !== bLocalLive) return bLocalLive - aLocalLive;
+        const aOtherLive = a.cat.otherRegionsLiveTraderCount ?? 0;
+        const bOtherLive = b.cat.otherRegionsLiveTraderCount ?? 0;
+        if (aOtherLive > 0 !== bOtherLive > 0) return bOtherLive - aOtherLive;
+        return a.index - b.index;
+      })
+      .map((entry) => entry.cat);
+  }, [data?.categories, fallbackCategories]);
 
   const activeCategoryObj = useMemo(
     () => (selectedCategory === 'ALL' ? null : displayedCategories.find((c) => c.id === selectedCategory) ?? null),
@@ -803,17 +866,26 @@ export function MarketplaceHomePage() {
               const Icon = getCategoryIcon(cat.iconKey);
               const isSelected = selectedCategory === cat.id;
               const liveCount = cat.liveTraderCount ?? 0;
+              const otherLiveCount = cat.otherRegionsLiveTraderCount ?? 0;
+              const liveTraders = Array.isArray(cat.liveTraders) ? cat.liveTraders : [];
               const traderCount = cat.traderCount ?? 0;
               return (
-                <button
+                <div
                   key={cat.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => handleSelectCategory(cat.id)}
-                  className={`group flex flex-col overflow-hidden rounded-2xl border bg-white text-left transition duration-150 hover:-translate-y-0.5 hover:shadow-md ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectCategory(cat.id);
+                    }
+                  }}
+                  className={`group flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-white text-left transition duration-150 hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5c418] ${
                     isSelected
                       ? 'border-[#07193f] ring-2 ring-[#f5c418]'
                       : liveCount > 0
-                        ? 'border-[#dc2626]/50 ring-1 ring-[#dc2626]/20 hover:border-[#dc2626]'
+                        ? 'border-[#dc2626] ring-2 ring-[#dc2626]/20 hover:border-[#b91c1c]'
                         : 'border-slate-200/80 hover:border-[#07193f]/30'
                   }`}
                 >
@@ -839,12 +911,17 @@ export function MarketplaceHomePage() {
                         </div>
                       );
                     })()}
-                    {liveCount > 0 && (
+                    {liveCount > 0 ? (
                       <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-[#dc2626] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white shadow">
                         <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
                         {liveCount} Live
                       </span>
-                    )}
+                    ) : otherLiveCount > 0 ? (
+                      <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-[#07193f]/90 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white shadow">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#ef4444] animate-pulse" />
+                        {otherLiveCount} Live · Ghana
+                      </span>
+                    ) : null}
                     {isSelected && (
                       <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-[#f5c418] text-[#07193f] shadow">
                         <Check className="h-3.5 w-3.5 stroke-[3]" />
@@ -852,9 +929,36 @@ export function MarketplaceHomePage() {
                     )}
                   </div>
                   <div className="flex flex-1 flex-col justify-between p-3">
-                    <h3 className="text-xs font-extrabold leading-snug text-[#07193f] line-clamp-2 sm:text-[13px]">
-                      {cat.name}
-                    </h3>
+                    <div>
+                      <h3 className="text-xs font-extrabold leading-snug text-[#07193f] line-clamp-2 sm:text-[13px]">
+                        {cat.name}
+                      </h3>
+                      {liveTraders.length > 0 && (
+                        <div className="mt-2 flex flex-col gap-1">
+                          {liveTraders.slice(0, 2).map((lt) => (
+                            <button
+                              key={lt.liveSessionId}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/live/${lt.liveSessionId}`);
+                              }}
+                              className="flex w-full items-center gap-1.5 rounded-lg border border-[#dc2626]/30 bg-rose-50 px-2 py-1 text-left text-[10px] font-bold text-[#991b1b] transition hover:bg-[#dc2626] hover:text-white"
+                              title={`Watch ${lt.businessName} live`}
+                            >
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#dc2626] animate-pulse" />
+                              <span className="shrink-0 font-black uppercase tracking-wider">Live</span>
+                              <span className="truncate">{lt.businessName}</span>
+                            </button>
+                          ))}
+                          {liveTraders.length > 2 && (
+                            <span className="px-1 text-[10px] font-bold text-[#dc2626]">
+                              +{liveTraders.length - 2} more live
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
                     <div className="mt-1.5 space-y-0.5 text-[11px] font-medium tabular-nums">
                       <p className="text-slate-600">
                         <strong className="font-bold text-[#07193f]">{traderCount}</strong> {traderCount === 1 ? 'trader' : 'traders'}
@@ -869,7 +973,7 @@ export function MarketplaceHomePage() {
                       </p>
                     </div>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -947,16 +1051,29 @@ export function MarketplaceHomePage() {
                         }`}
                       >
                         <div className="flex items-start gap-3">
-                          {t.logoUrl ? (
-                            <img
-                              src={t.logoUrl}
-                              alt={t.businessName}
-                              referrerPolicy="no-referrer"
-                              className="h-12 w-12 shrink-0 rounded-full border border-white object-cover shadow-xs"
-                            />
-                          ) : (
-                            <TraderMonogram name={t.businessName} size="sm" />
-                          )}
+                          <div className="relative shrink-0">
+                            {t.logoUrl ? (
+                              <img
+                                src={t.logoUrl}
+                                alt={t.businessName}
+                                referrerPolicy="no-referrer"
+                                className={`h-12 w-12 rounded-full border-2 object-cover shadow-xs ${
+                                  t.isLive ? 'border-[#dc2626]' : 'border-white'
+                                }`}
+                              />
+                            ) : (
+                              <TraderMonogram name={t.businessName} size="sm" />
+                            )}
+                            {t.isLive && (
+                              <span
+                                aria-label="Live streaming now"
+                                className="absolute -bottom-1 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 rounded bg-[#dc2626] px-1 py-0.5 text-[8px] font-black uppercase leading-none tracking-wider text-white shadow"
+                              >
+                                <span className="h-1 w-1 rounded-full bg-white animate-pulse" />
+                                Live
+                              </span>
+                            )}
+                          </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <h4 className="truncate text-sm font-extrabold text-[#07193f]">
