@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e3f4f6"/>
+      <stop offset="100%" stop-color="#b9e2e8"/>
+    </linearGradient>
+    <linearGradient id="bowl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ef6c57"/>
+      <stop offset="100%" stop-color="#bf3f2c"/>
+    </linearGradient>
+    <linearGradient id="bag" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e6f7a"/>
+      <stop offset="100%" stop-color="#124850"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <circle cx="400" cy="270" r="240" fill="#ffffff" opacity="0.52"/>
+  <!-- Floor band -->
+  <rect y="452" width="800" height="148" fill="#f2e6d5"/>
+  <rect y="446" width="800" height="8" fill="#dfccb3"/>
+  <!-- Shadows -->
+  <ellipse cx="285" cy="466" rx="135" ry="18" fill="#9c8971" opacity="0.28"/>
+  <ellipse cx="520" cy="472" rx="145" ry="18" fill="#9c8971" opacity="0.28"/>
+  <!-- Pet Food Bag -->
+  <rect x="192" y="160" width="186" height="300" rx="22" fill="url(#bag)"/>
+  <path d="M192 184 Q285 154 378 184 L378 158 Q285 130 192 158 Z" fill="#0e3a40"/>
+  <circle cx="285" cy="298" r="56" fill="#fef7ec"/>
+  <!-- Paw print inside bag -->
+  <circle cx="285" cy="312" r="18" fill="#ef6c57"/>
+  <circle cx="262" cy="288" r="9" fill="#ef6c57"/>
+  <circle cx="278" cy="272" r="9" fill="#ef6c57"/>
+  <circle cx="297" cy="272" r="9" fill="#ef6c57"/>
+  <circle cx="310" cy="288" r="9" fill="#ef6c57"/>
+  <rect x="228" y="384" width="114" height="14" rx="7" fill="#f6c445"/>
+  <rect x="246" y="408" width="78" height="10" rx="5" fill="#7ec9d4"/>
+  <!-- Kibble mound inside bowl -->
+  <ellipse cx="520" cy="382" rx="108" ry="28" fill="#8d5a2b"/>
+  <circle cx="478" cy="374" r="11" fill="#6f431e"/>
+  <circle cx="508" cy="364" r="12" fill="#a66f3a"/>
+  <circle cx="536" cy="370" r="11" fill="#7b4b22"/>
+  <circle cx="564" cy="376" r="10" fill="#a66f3a"/>
+  <circle cx="522" cy="382" r="12" fill="#6f431e"/>
+  <!-- Pet Bowl -->
+  <path d="M402 384 L638 384 L616 462 Q520 478 424 462 Z" fill="url(#bowl)"/>
+  <ellipse cx="520" cy="384" rx="118" ry="22" fill="none" stroke="#ff9c8a" stroke-width="8"/>
+  <!-- Heart emblem on bowl -->
+  <path d="M520 444 C500 428 492 412 505 405 C513 401 520 409 520 414 C520 409 527 401 535 405 C548 412 540 428 520 444 Z" fill="#fef7ec"/>
+  <!-- Bone toy -->
+  <g transform="rotate(-14 555 245)">
+    <rect x="478" y="226" width="136" height="32" rx="16" fill="#fffaf0" stroke="#e2d1b8" stroke-width="4"/>
+    <circle cx="476" cy="224" r="20" fill="#fffaf0" stroke="#e2d1b8" stroke-width="4"/>
+    <circle cx="476" cy="258" r="20" fill="#fffaf0" stroke="#e2d1b8" stroke-width="4"/>
+    <circle cx="614" cy="224" r="20" fill="#fffaf0" stroke="#e2d1b8" stroke-width="4"/>
+    <circle cx="614" cy="258" r="20" fill="#fffaf0" stroke="#e2d1b8" stroke-width="4"/>
+    <rect x="474" y="230" width="144" height="24" fill="#fffaf0"/>
+  </g>
+  <!-- Floating badge paws -->
+  <g opacity="0.22" fill="#1e6f7a">
+    <circle cx="118" cy="140" r="14"/>
+    <circle cx="98" cy="118" r="7"/>
+    <circle cx="115" cy="108" r="7"/>
+    <circle cx="132" cy="114" r="7"/>
+    <circle cx="142" cy="129" r="7"/>
+  </g>
+  <g opacity="0.22" fill="#ef6c57">
+    <circle cx="688" cy="138" r="14"/>
+    <circle cx="668" cy="116" r="7"/>
+    <circle cx="685" cy="106" r="7"/>
+    <circle cx="702" cy="112" r="7"/>
+    <circle cx="712" cy="127" r="7"/>
+  </g>
+</svg>

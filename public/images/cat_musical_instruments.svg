@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#14213d"/>
+      <stop offset="100%" stop-color="#0b132b"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffd166"/>
+      <stop offset="100%" stop-color="#e09f24"/>
+    </linearGradient>
+    <linearGradient id="cab" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2b334e"/>
+      <stop offset="100%" stop-color="#171c2e"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <!-- Soundwave rings -->
+  <circle cx="315" cy="310" r="210" fill="none" stroke="#22d3ee" stroke-width="3" opacity="0.22"/>
+  <circle cx="315" cy="310" r="260" fill="none" stroke="#ffd166" stroke-width="3" opacity="0.18"/>
+  <circle cx="315" cy="310" r="310" fill="none" stroke="#22d3ee" stroke-width="2" opacity="0.12"/>
+  <!-- Equalizer bars top-right -->
+  <g fill="#22d3ee" opacity="0.72">
+    <rect x="580" y="138" width="14" height="72" rx="7"/>
+    <rect x="606" y="108" width="14" height="102" rx="7" fill="#ffd166"/>
+    <rect x="632" y="150" width="14" height="60" rx="7"/>
+    <rect x="658" y="122" width="14" height="88" rx="7" fill="#ffd166"/>
+    <rect x="684" y="160" width="14" height="50" rx="7"/>
+  </g>
+  <!-- Stage floor -->
+  <rect y="468" width="800" height="132" fill="#090f21"/>
+  <ellipse cx="320" cy="480" rx="145" ry="18" fill="#000" opacity="0.4"/>
+  <!-- PA Speaker Cabinet -->
+  <rect x="196" y="122" width="238" height="352" rx="22" fill="url(#cab)" stroke="#3e496e" stroke-width="6"/>
+  <!-- Tweeter horn -->
+  <circle cx="315" cy="198" r="36" fill="#0f1424" stroke="#4c5882" stroke-width="5"/>
+  <circle cx="315" cy="198" r="14" fill="url(#gold)"/>
+  <!-- Main Woofer -->
+  <circle cx="315" cy="348" r="88" fill="#0f1424" stroke="#4c5882" stroke-width="8"/>
+  <circle cx="315" cy="348" r="66" fill="#1b2238" stroke="#ffd166" stroke-width="5"/>
+  <circle cx="315" cy="348" r="28" fill="url(#gold)"/>
+  <circle cx="315" cy="348" r="10" fill="#1b2238"/>
+  <!-- Bass ports -->
+  <circle cx="244" cy="446" r="10" fill="#080c17"/>
+  <circle cx="386" cy="446" r="10" fill="#080c17"/>
+  <!-- Dynamic Stage Microphone -->
+  <g transform="rotate(24 536 330)">
+    <rect x="520" y="256" width="32" height="148" rx="12" fill="#3a4566"/>
+    <rect x="520" y="284" width="32" height="12" fill="url(#gold)"/>
+    <circle cx="536" cy="236" r="34" fill="#cfd8e3"/>
+    <path d="M502 236 L570 236 M506 222 L566 222 M506 250 L566 250" stroke="#7c879e" stroke-width="3"/>
+    <rect x="502" y="232" width="68" height="8" rx="4" fill="#2c344d"/>
+  </g>
+  <!-- Compact Keyboard Synth -->
+  <g transform="translate(460, 412)">
+    <rect width="234" height="68" rx="10" fill="#26304d" stroke="#4a5882" stroke-width="4"/>
+    <rect x="14" y="22" width="206" height="36" rx="4" fill="#f8fafc"/>
+    <g stroke="#cbd5e1" stroke-width="2">
+      <line x1="40" y1="22" x2="40" y2="58"/>
+      <line x1="66" y1="22" x2="66" y2="58"/>
+      <line x1="92" y1="22" x2="92" y2="58"/>
+      <line x1="118" y1="22" x2="118" y2="58"/>
+      <line x1="144" y1="22" x2="144" y2="58"/>
+      <line x1="170" y1="22" x2="170" y2="58"/>
+      <line x1="196" y1="22" x2="196" y2="58"/>
+    </g>
+    <g fill="#111827">
+      <rect x="31" y="22" width="16" height="22" rx="2"/>
+      <rect x="57" y="22" width="16" height="22" rx="2"/>
+      <rect x="109" y="22" width="16" height="22" rx="2"/>
+      <rect x="135" y="22" width="16" height="22" rx="2"/>
+      <rect x="161" y="22" width="16" height="22" rx="2"/>
+    </g>
+    <circle cx="28" cy="12" r="4" fill="#22d3ee"/>
+    <circle cx="44" cy="12" r="4" fill="#ffd166"/>
+  </g>
+</svg>

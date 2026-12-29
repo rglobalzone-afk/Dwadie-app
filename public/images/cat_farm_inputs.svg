@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e3f4df"/>
+      <stop offset="100%" stop-color="#b8e0b0"/>
+    </linearGradient>
+    <linearGradient id="sack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d7b07c"/>
+      <stop offset="100%" stop-color="#a87c49"/>
+    </linearGradient>
+    <linearGradient id="soil" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#70492b"/>
+      <stop offset="100%" stop-color="#4d311c"/>
+    </linearGradient>
+    <linearGradient id="can" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2b830"/>
+      <stop offset="100%" stop-color="#c98412"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#sky)"/>
+  <!-- Sun -->
+  <circle cx="635" cy="128" r="56" fill="#ffd966" opacity="0.9"/>
+  <circle cx="635" cy="128" r="82" fill="#ffe899" opacity="0.35"/>
+  <!-- Rolling hills -->
+  <path d="M0 390 Q210 315 430 375 T800 355 L800 600 L0 600 Z" fill="#63a655"/>
+  <path d="M0 445 Q240 400 500 440 T800 420 L800 600 L0 600 Z" fill="#46853c"/>
+  <!-- Furrow lines -->
+  <path d="M40 520 Q400 475 760 525" stroke="#356b2c" stroke-width="6" fill="none" opacity="0.45"/>
+  <path d="M120 560 Q400 520 690 562" stroke="#356b2c" stroke-width="6" fill="none" opacity="0.45"/>
+  <!-- Ground shadows -->
+  <ellipse cx="325" cy="480" rx="145" ry="20" fill="#254a1f" opacity="0.28"/>
+  <ellipse cx="560" cy="476" rx="96" ry="16" fill="#254a1f" opacity="0.25"/>
+  <!-- Burlap Seed / Fertilizer Sack -->
+  <path d="M242 210 L206 168 Q272 152 332 172 L298 210 Z" fill="#b88d59"/>
+  <rect x="234" y="200" width="76" height="18" rx="9" fill="#6b4423"/>
+  <path d="M214 218 C176 266 172 396 196 462 C210 478 334 478 348 462 C372 396 368 266 330 218 Z" fill="url(#sack)"/>
+  <!-- Sack emblem -->
+  <circle cx="272" cy="340" r="52" fill="#f7efdc"/>
+  <path d="M272 374 L272 318" stroke="#2f7d32" stroke-width="6" stroke-linecap="round"/>
+  <path d="M272 344 C244 342 238 318 256 308 C268 308 272 326 272 344 Z" fill="#43a047"/>
+  <path d="M272 336 C300 334 306 310 288 300 C276 300 272 318 272 336 Z" fill="#2e7d32"/>
+  <path d="M212 430 L332 430" stroke="#8b6236" stroke-width="4" stroke-dasharray="10 8"/>
+  <!-- Golden Watering Can -->
+  <path d="M510 342 L438 292 L430 304 L504 374 Z" fill="#d99a1e"/>
+  <ellipse cx="428" cy="296" rx="14" ry="22" transform="rotate(-36 428 296)" fill="#b37710"/>
+  <path d="M598 314 C658 306 672 372 612 398" stroke="#b37710" stroke-width="18" fill="none" stroke-linecap="round"/>
+  <rect x="498" y="302" width="122" height="148" rx="18" fill="url(#can)"/>
+  <ellipse cx="559" cy="302" rx="61" ry="13" fill="#ffd466"/>
+  <ellipse cx="559" cy="302" rx="44" ry="8" fill="#8f5f0b"/>
+  <!-- Soil Mound & Seedling -->
+  <path d="M362 490 Q438 418 514 490 Z" fill="url(#soil)"/>
+  <path d="M438 446 L438 334" stroke="#2e7d32" stroke-width="8" stroke-linecap="round"/>
+  <path d="M438 378 C394 374 382 332 414 316 C432 320 438 352 438 378 Z" fill="#66bb6a"/>
+  <path d="M438 358 C482 354 494 312 462 296 C444 300 438 332 438 358 Z" fill="#43a047"/>
+  <!-- Water droplets -->
+  <circle cx="404" cy="322" r="5" fill="#4fc3f7"/>
+  <circle cx="388" cy="346" r="5" fill="#4fc3f7"/>
+  <circle cx="398" cy="368" r="4" fill="#4fc3f7"/>
+</svg>

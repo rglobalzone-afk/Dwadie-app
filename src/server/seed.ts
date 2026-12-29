@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   platformSettings,
@@ -36,20 +36,36 @@ const DEFAULT_CATEGORIES = [
   { slug: 'books-office', name: 'Books & Office', description: 'Stationery, school supplies & printers', iconKey: 'book-open', imageUrl: '/images/cat_books_office.jpg', subcategories: ['Books', 'Stationery', 'School Supplies', 'Office Tech'], sortOrder: 16 },
   { slug: 'health-medical', name: 'Health & Wellness', description: 'Vitamins, supplements & first-aid supplies', iconKey: 'stethoscope', imageUrl: '/images/cat_health.jpg', subcategories: ['Vitamins', 'First Aid', 'Wellness', 'Personal Health'], sortOrder: 17 },
   { slug: 'services', name: 'Services & Repairs', description: 'Phone repair, tailoring & local services', iconKey: 'wrench', imageUrl: '/images/cat_services.jpg', subcategories: ['Repairs', 'Tailoring', 'Events', 'Errands'], sortOrder: 18 },
-  { slug: 'kitchen-dining', name: 'Kitchen & Dining', description: 'Pots, blenders, flasks, plates & utensils', iconKey: 'utensils', imageUrl: '/images/cat_home_living.jpg', subcategories: ['Cookware & Pots', 'Blenders & Appliances', 'Flasks & Storage', 'Tableware'], sortOrder: 19 },
-  { slug: 'computers-tablets', name: 'Computers & Tablets', description: 'Laptops, tablets, monitors, routers & printers', iconKey: 'laptop', imageUrl: '/images/cat_electronics.jpg', subcategories: ['Laptops', 'Tablets', 'Networking & WiFi', 'Printers & Ink'], sortOrder: 20 },
-  { slug: 'solar-power', name: 'Solar & Backup Power', description: 'Solar panels, inverters, generators & UPS', iconKey: 'sun', imageUrl: '/images/cat_building.jpg', subcategories: ['Solar Panels', 'Inverters & Batteries', 'Generators', 'Power Stabilizers'], sortOrder: 21 },
-  { slug: 'jewellery-watches', name: 'Jewellery & Watches', description: 'Gold-plated sets, watches, rings & beads', iconKey: 'watch', imageUrl: '/images/cat_beauty.jpg', subcategories: ['Watches', 'Necklaces & Sets', 'Rings & Bracelets', 'Traditional Beads'], sortOrder: 22 },
-  { slug: 'bags-luggage', name: 'Bags & Luggage', description: 'Backpacks, suitcases, purses & travel bags', iconKey: 'briefcase', imageUrl: '/images/cat_fashion_women.jpg', subcategories: ['Handbags & Purses', 'Backpacks', 'Travel Suitcases', 'School Bags'], sortOrder: 23 },
-  { slug: 'fabrics-textiles', name: 'Kente, Fabrics & Lace', description: 'Kente cloth, Ankara wax, lace & sewing materials', iconKey: 'scissors', imageUrl: '/images/cat_fashion_men.jpg', subcategories: ['Kente Cloth', 'Ankara & Wax Print', 'Lace & Bridal', 'Tailoring Supplies'], sortOrder: 24 },
-  { slug: 'furniture-decor', name: 'Furniture & Decor', description: 'Sofas, beds, wardrobes, curtains & carpets', iconKey: 'armchair', imageUrl: '/images/cat_home_living.jpg', subcategories: ['Sofas & Chairs', 'Beds & Mattresses', 'Wardrobes & Tables', 'Curtains & Carpets'], sortOrder: 25 },
-  { slug: 'catering-provisions', name: 'Provisions & Pantry', description: 'Cooking oil, tinned goods, sugar, tea & snacks', iconKey: 'coffee', imageUrl: '/images/cat_wholesale.jpg', subcategories: ['Cooking Oil & Spices', 'Canned & Dry Goods', 'Dairy, Tea & Milo', 'Snacks & Biscuits'], sortOrder: 26 },
-  { slug: 'agriculture-inputs', name: 'Farm Inputs & Livestock', description: 'Seeds, fertilizers, feed, poultry & tools', iconKey: 'wheat', imageUrl: '/images/product_yam.jpg', subcategories: ['Seeds & Seedlings', 'Fertilizers & Agro-Chem', 'Animal & Poultry Feed', 'Farm Tools'], sortOrder: 27 },
-  { slug: 'pets-animals', name: 'Pets & Animal Care', description: 'Pet food, cages, accessories & care', iconKey: 'paw-print', imageUrl: '/images/product_greens.jpg', subcategories: ['Dog & Cat Food', 'Cages & Kennels', 'Grooming & Health', 'Livestock Supplies'], sortOrder: 28 },
-  { slug: 'toys-games', name: 'Toys, Games & Gifts', description: 'Kids toys, board games, consoles & gift hampers', iconKey: 'gamepad-2', imageUrl: '/images/cat_fashion_children.jpg', subcategories: ['Educational Toys', 'Video Games & Consoles', 'Board Games', 'Gift Hampers'], sortOrder: 29 },
-  { slug: 'musical-instruments', name: 'Music & Event Gear', description: 'Speakers, mics, keyboards, PA systems & lighting', iconKey: 'music', imageUrl: '/images/cat_electronics.jpg', subcategories: ['PA Speakers & Mixers', 'Microphones', 'Keyboards & Guitars', 'Stage & Event Lights'], sortOrder: 30 },
-  { slug: 'security-cctv', name: 'Security & Smart Home', description: 'CCTV cameras, door locks, alarms & intercoms', iconKey: 'shield', imageUrl: '/images/cat_phones.jpg', subcategories: ['CCTV Cameras', 'Smart Locks', 'Solar Security Lights', 'Alarms & Intercoms'], sortOrder: 31 },
+  { slug: 'kitchen-dining', name: 'Kitchen & Dining', description: 'Pots, blenders, flasks, plates & utensils', iconKey: 'utensils', imageUrl: '/images/cat_kitchen_dining.jpg', subcategories: ['Cookware & Pots', 'Blenders & Appliances', 'Flasks & Storage', 'Tableware'], sortOrder: 19 },
+  { slug: 'computers-tablets', name: 'Computers & Tablets', description: 'Laptops, tablets, monitors, routers & printers', iconKey: 'laptop', imageUrl: '/images/cat_computers_tablets.jpg', subcategories: ['Laptops', 'Tablets', 'Networking & WiFi', 'Printers & Ink'], sortOrder: 20 },
+  { slug: 'solar-power', name: 'Solar & Backup Power', description: 'Solar panels, inverters, generators & UPS', iconKey: 'sun', imageUrl: '/images/cat_solar_power.jpg', subcategories: ['Solar Panels', 'Inverters & Batteries', 'Generators', 'Power Stabilizers'], sortOrder: 21 },
+  { slug: 'jewellery-watches', name: 'Jewellery & Watches', description: 'Gold-plated sets, watches, rings & beads', iconKey: 'watch', imageUrl: '/images/cat_jewellery_watches.jpg', subcategories: ['Watches', 'Necklaces & Sets', 'Rings & Bracelets', 'Traditional Beads'], sortOrder: 22 },
+  { slug: 'bags-luggage', name: 'Bags & Luggage', description: 'Backpacks, suitcases, purses & travel bags', iconKey: 'briefcase', imageUrl: '/images/cat_bags_luggage.jpg', subcategories: ['Handbags & Purses', 'Backpacks', 'Travel Suitcases', 'School Bags'], sortOrder: 23 },
+  { slug: 'fabrics-textiles', name: 'Kente, Fabrics & Lace', description: 'Kente cloth, Ankara wax, lace & sewing materials', iconKey: 'scissors', imageUrl: '/images/cat_fabrics_textiles.jpg', subcategories: ['Kente Cloth', 'Ankara & Wax Print', 'Lace & Bridal', 'Tailoring Supplies'], sortOrder: 24 },
+  { slug: 'furniture-decor', name: 'Furniture & Decor', description: 'Sofas, beds, wardrobes, curtains & carpets', iconKey: 'armchair', imageUrl: '/images/cat_furniture_decor.svg', subcategories: ['Sofas & Chairs', 'Beds & Mattresses', 'Wardrobes & Tables', 'Curtains & Carpets'], sortOrder: 25 },
+  { slug: 'catering-provisions', name: 'Provisions & Pantry', description: 'Cooking oil, tinned goods, sugar, tea & snacks', iconKey: 'coffee', imageUrl: '/images/cat_provisions_pantry.svg', subcategories: ['Cooking Oil & Spices', 'Canned & Dry Goods', 'Dairy, Tea & Milo', 'Snacks & Biscuits'], sortOrder: 26 },
+  { slug: 'agriculture-inputs', name: 'Farm Inputs & Livestock', description: 'Seeds, fertilizers, feed, poultry & tools', iconKey: 'wheat', imageUrl: '/images/cat_farm_inputs.svg', subcategories: ['Seeds & Seedlings', 'Fertilizers & Agro-Chem', 'Animal & Poultry Feed', 'Farm Tools'], sortOrder: 27 },
+  { slug: 'pets-animals', name: 'Pets & Animal Care', description: 'Pet food, cages, accessories & care', iconKey: 'paw-print', imageUrl: '/images/cat_pets_animals.svg', subcategories: ['Dog & Cat Food', 'Cages & Kennels', 'Grooming & Health', 'Livestock Supplies'], sortOrder: 28 },
+  { slug: 'toys-games', name: 'Toys, Games & Gifts', description: 'Kids toys, board games, consoles & gift hampers', iconKey: 'gamepad-2', imageUrl: '/images/cat_toys_games.svg', subcategories: ['Educational Toys', 'Video Games & Consoles', 'Board Games', 'Gift Hampers'], sortOrder: 29 },
+  { slug: 'musical-instruments', name: 'Music & Event Gear', description: 'Speakers, mics, keyboards, PA systems & lighting', iconKey: 'music', imageUrl: '/images/cat_musical_instruments.svg', subcategories: ['PA Speakers & Mixers', 'Microphones', 'Keyboards & Guitars', 'Stage & Event Lights'], sortOrder: 30 },
+  { slug: 'security-cctv', name: 'Security & Smart Home', description: 'CCTV cameras, door locks, alarms & intercoms', iconKey: 'shield', imageUrl: '/images/cat_security_cctv.svg', subcategories: ['CCTV Cameras', 'Smart Locks', 'Solar Security Lights', 'Alarms & Intercoms'], sortOrder: 31 },
   { slug: 'other-products', name: 'Other Products', description: 'Everyday essentials & general market goods', iconKey: 'package', imageUrl: '/images/product_greens.jpg', subcategories: ['General', 'Gifts', 'Seasonal'], sortOrder: 32 },
+];
+
+const REPEATED_CATEGORY_IMAGE_UPGRADES: Array<{ slug: string; oldUrl: string; newUrl: string }> = [
+  { slug: 'kitchen-dining', oldUrl: '/images/cat_home_living.jpg', newUrl: '/images/cat_kitchen_dining.jpg' },
+  { slug: 'computers-tablets', oldUrl: '/images/cat_electronics.jpg', newUrl: '/images/cat_computers_tablets.jpg' },
+  { slug: 'solar-power', oldUrl: '/images/cat_building.jpg', newUrl: '/images/cat_solar_power.jpg' },
+  { slug: 'jewellery-watches', oldUrl: '/images/cat_beauty.jpg', newUrl: '/images/cat_jewellery_watches.jpg' },
+  { slug: 'bags-luggage', oldUrl: '/images/cat_fashion_women.jpg', newUrl: '/images/cat_bags_luggage.jpg' },
+  { slug: 'fabrics-textiles', oldUrl: '/images/cat_fashion_men.jpg', newUrl: '/images/cat_fabrics_textiles.jpg' },
+  { slug: 'furniture-decor', oldUrl: '/images/cat_home_living.jpg', newUrl: '/images/cat_furniture_decor.svg' },
+  { slug: 'catering-provisions', oldUrl: '/images/cat_wholesale.jpg', newUrl: '/images/cat_provisions_pantry.svg' },
+  { slug: 'agriculture-inputs', oldUrl: '/images/product_yam.jpg', newUrl: '/images/cat_farm_inputs.svg' },
+  { slug: 'pets-animals', oldUrl: '/images/product_greens.jpg', newUrl: '/images/cat_pets_animals.svg' },
+  { slug: 'toys-games', oldUrl: '/images/cat_fashion_children.jpg', newUrl: '/images/cat_toys_games.svg' },
+  { slug: 'musical-instruments', oldUrl: '/images/cat_electronics.jpg', newUrl: '/images/cat_musical_instruments.svg' },
+  { slug: 'security-cctv', oldUrl: '/images/cat_phones.jpg', newUrl: '/images/cat_security_cctv.svg' },
 ];
 
 interface BundledLocationFile {
@@ -429,6 +445,14 @@ export async function seedStarterMarketplaceData() {
         .insert(categories)
         .values(DEFAULT_CATEGORIES)
         .onConflictDoNothing({ target: categories.slug });
+
+      // Idempotently replace only old repeated fallback URLs so custom Head Admin images stay intact
+      for (const item of REPEATED_CATEGORY_IMAGE_UPGRADES) {
+        await db
+          .update(categories)
+          .set({ imageUrl: item.newUrl })
+          .where(and(eq(categories.slug, item.slug), eq(categories.imageUrl, item.oldUrl)));
+      }
 
       // Always ensure full Ghana hierarchy (all 16 regions, 92 towns/cities, 101 areas) exists idempotently
       const locResult = await seedFullGhanaLocationsIdempotent();

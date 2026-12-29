@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff4db"/>
+      <stop offset="100%" stop-color="#f2d6a2"/>
+    </linearGradient>
+    <linearGradient id="oil" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f6c445"/>
+      <stop offset="100%" stop-color="#d48a17"/>
+    </linearGradient>
+    <linearGradient id="canRed" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#c94f3a"/>
+      <stop offset="50%" stop-color="#e36d54"/>
+      <stop offset="100%" stop-color="#9e3928"/>
+    </linearGradient>
+    <linearGradient id="canGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1e6f5c"/>
+      <stop offset="50%" stop-color="#29947b"/>
+      <stop offset="100%" stop-color="#144f41"/>
+    </linearGradient>
+    <linearGradient id="jar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8b4f2b"/>
+      <stop offset="45%" stop-color="#b66b3c"/>
+      <stop offset="100%" stop-color="#69391c"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <circle cx="400" cy="270" r="245" fill="#fffaf0" opacity="0.55"/>
+  <!-- Shelf -->
+  <rect y="458" width="800" height="142" fill="#d9a566"/>
+  <rect y="452" width="800" height="14" fill="#c28b4c"/>
+  <rect y="466" width="800" height="8" fill="#a87236" opacity="0.35"/>
+  <!-- Ground shadows -->
+  <ellipse cx="400" cy="462" rx="285" ry="18" fill="#825321" opacity="0.22"/>
+  <!-- Tall Cooking Oil Bottle -->
+  <rect x="200" y="132" width="46" height="32" rx="8" fill="#c94f3a"/>
+  <rect x="208" y="164" width="30" height="44" rx="4" fill="#f9d876"/>
+  <path d="M208 202 C180 218 168 242 168 272 L168 446 C168 456 176 462 186 462 L260 462 C270 462 278 456 278 446 L278 272 C278 242 266 218 238 202 Z" fill="url(#oil)"/>
+  <rect x="180" y="294" width="86" height="94" rx="10" fill="#fff9eb"/>
+  <circle cx="223" cy="340" r="24" fill="#f2b233"/>
+  <path d="M223 324 C232 336 234 345 223 356 C212 345 214 336 223 324 Z" fill="#fff9eb"/>
+  <rect x="182" y="232" width="12" height="190" rx="6" fill="#fff" opacity="0.32"/>
+  <!-- Pantry Box / Tea Carton -->
+  <rect x="308" y="220" width="144" height="240" rx="14" fill="url(#canGreen)"/>
+  <rect x="308" y="220" width="144" height="42" rx="14" fill="#134a3c"/>
+  <rect x="328" y="294" width="104" height="98" rx="12" fill="#f7eed6"/>
+  <circle cx="380" cy="336" r="22" fill="#29947b"/>
+  <path d="M368 340 C376 322 392 320 392 338 C380 348 370 348 368 340 Z" fill="#f7eed6"/>
+  <rect x="346" y="368" width="68" height="10" rx="5" fill="#d48a17"/>
+  <!-- Jar of Cocoa / Provisions -->
+  <rect x="488" y="250" width="122" height="26" rx="8" fill="#1c3554"/>
+  <rect x="478" y="276" width="142" height="184" rx="28" fill="url(#jar)"/>
+  <rect x="494" y="328" width="110" height="82" rx="10" fill="#fff6df"/>
+  <rect x="514" y="348" width="70" height="12" rx="6" fill="#8b4f2b"/>
+  <rect x="524" y="370" width="50" height="10" rx="5" fill="#d48a17"/>
+  <rect x="496" y="290" width="14" height="146" rx="7" fill="#fff" opacity="0.2"/>
+  <!-- Foreground Tin Cans -->
+  <rect x="582" y="346" width="112" height="116" rx="10" fill="url(#canRed)"/>
+  <ellipse cx="638" cy="346" rx="56" ry="12" fill="#d6d8db"/>
+  <ellipse cx="638" cy="346" rx="44" ry="8" fill="#adb2b8"/>
+  <rect x="594" y="380" width="88" height="46" rx="6" fill="#fff8eb"/>
+  <circle cx="638" cy="403" r="14" fill="#d94f3a"/>
+  <!-- Stacked Biscuit / Sugar Pack -->
+  <rect x="94" y="372" width="126" height="90" rx="16" fill="#274e78"/>
+  <rect x="112" y="394" width="90" height="46" rx="10" fill="#f7eed6"/>
+  <circle cx="157" cy="417" r="13" fill="#e6a938"/>
+</svg>

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e8eff7"/>
+      <stop offset="100%" stop-color="#c6d8ec"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f3d5e"/>
+      <stop offset="100%" stop-color="#0a253a"/>
+    </linearGradient>
+    <linearGradient id="emerald" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#15803d"/>
+    </linearGradient>
+    <linearGradient id="camBody" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#dce4ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <circle cx="400" cy="295" r="245" fill="#ffffff" opacity="0.5"/>
+  <!-- Wireless Signal Arcs -->
+  <path d="M510 156 A90 90 0 0 1 600 246" fill="none" stroke="#16a34a" stroke-width="8" stroke-linecap="round" opacity="0.55"/>
+  <path d="M510 118 A128 128 0 0 1 638 246" fill="none" stroke="#16a34a" stroke-width="8" stroke-linecap="round" opacity="0.32"/>
+  <!-- Subtle ground shadow -->
+  <ellipse cx="400" cy="492" rx="220" ry="20" fill="#4f6b87" opacity="0.22"/>
+  <!-- Smart Security Shield -->
+  <path d="M492 162 L624 206 C624 318 574 402 492 446 C410 402 360 318 360 206 Z" fill="url(#shield)" stroke="#ffffff" stroke-width="8"/>
+  <path d="M492 204 L584 236 C584 314 548 372 492 406 C436 372 400 314 400 236 Z" fill="#164e75"/>
+  <!-- Padlock inside shield -->
+  <path d="M464 294 L464 268 C464 248 520 248 520 268 L520 294" fill="none" stroke="#22c55e" stroke-width="12" stroke-linecap="round"/>
+  <rect x="448" y="290" width="88" height="72" rx="14" fill="url(#emerald)"/>
+  <circle cx="492" cy="322" r="10" fill="#0a253a"/>
+  <rect x="488" y="324" width="8" height="18" rx="4" fill="#0a253a"/>
+  <!-- CCTV Bullet Camera -->
+  <rect x="96" y="218" width="26" height="128" rx="8" fill="#64748b"/>
+  <rect x="116" y="274" width="90" height="22" rx="6" fill="#94a3b8"/>
+  <g transform="rotate(14 282 260)">
+    <rect x="180" y="206" width="204" height="104" rx="22" fill="url(#camBody)" stroke="#94a3b8" stroke-width="5"/>
+    <!-- Camera visor hood -->
+    <path d="M180 206 L396 196 L396 226 L180 226 Z" fill="#cbd5e1"/>
+    <!-- Camera lens face -->
+    <ellipse cx="384" cy="258" rx="20" ry="48" fill="#1e293b"/>
+    <ellipse cx="388" cy="258" rx="13" ry="30" fill="#0f172a"/>
+    <ellipse cx="390" cy="258" rx="7" ry="15" fill="#22c55e"/>
+    <circle cx="386" cy="248" r="4" fill="#ffffff" opacity="0.8"/>
+    <!-- Status LED -->
+    <circle cx="222" cy="260" r="8" fill="#22c55e"/>
+  </g>
+  <!-- Dome Camera Base -->
+  <g transform="translate(216, 404)">
+    <ellipse cx="64" cy="54" rx="76" ry="20" fill="#94a3b8"/>
+    <ellipse cx="64" cy="46" rx="70" ry="18" fill="#f8fafc"/>
+    <path d="M12 46 A52 46 0 0 1 116 46 Z" fill="#1e293b"/>
+    <circle cx="64" cy="24" r="14" fill="#0f172a"/>
+    <circle cx="64" cy="24" r="7" fill="#38bdf8"/>
+    <circle cx="60" cy="20" r="2.5" fill="#fff"/>
+  </g>
+</svg>

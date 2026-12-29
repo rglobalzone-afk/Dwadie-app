@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f7efe4"/>
+      <stop offset="100%" stop-color="#ead7c0"/>
+    </linearGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#d7b999"/>
+      <stop offset="100%" stop-color="#c39d76"/>
+    </linearGradient>
+    <linearGradient id="sofa" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1f6b5c"/>
+      <stop offset="100%" stop-color="#13483e"/>
+    </linearGradient>
+    <linearGradient id="sofaSeat" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#288270"/>
+      <stop offset="100%" stop-color="#18594c"/>
+    </linearGradient>
+    <radialGradient id="lampGlow" cx="50%" cy="30%" r="60%">
+      <stop offset="0%" stop-color="#ffd97d" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#ffd97d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="vase" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d97b59"/>
+      <stop offset="100%" stop-color="#a84e30"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <circle cx="400" cy="240" r="240" fill="#fffaf3" opacity="0.55"/>
+  <rect y="445" width="800" height="155" fill="url(#floor)"/>
+  <rect y="440" width="800" height="8" fill="#e5ccb0"/>
+  <!-- Wall art frame -->
+  <rect x="275" y="76" width="180" height="130" rx="8" fill="#fdf8f2" stroke="#8a5a3c" stroke-width="10"/>
+  <circle cx="332" cy="130" r="24" fill="#d97b59" opacity="0.85"/>
+  <path d="M292 192 Q345 140 398 168 Q420 148 438 192 Z" fill="#1f6b5c" opacity="0.8"/>
+  <!-- Lamp glow -->
+  <ellipse cx="635" cy="225" rx="135" ry="110" fill="url(#lampGlow)"/>
+  <!-- Floor lamp -->
+  <rect x="631" y="185" width="8" height="270" fill="#b88933"/>
+  <ellipse cx="635" cy="458" rx="44" ry="10" fill="#8f6620"/>
+  <path d="M585 190 L685 190 L664 115 L606 115 Z" fill="#fff5df" stroke="#d4aa63" stroke-width="3"/>
+  <ellipse cx="635" cy="190" rx="50" ry="7" fill="#f7e2b3"/>
+  <!-- Sofa shadow -->
+  <ellipse cx="365" cy="472" rx="235" ry="22" fill="#7a5638" opacity="0.28"/>
+  <!-- Sofa legs -->
+  <path d="M185 426 L172 470 L188 470 L200 426 Z" fill="#6b442a"/>
+  <path d="M530 426 L542 470 L558 470 L545 426 Z" fill="#6b442a"/>
+  <!-- Sofa back -->
+  <rect x="165" y="255" width="400" height="145" rx="34" fill="url(#sofa)"/>
+  <!-- Sofa armrests -->
+  <rect x="135" y="310" width="60" height="118" rx="24" fill="#18574a"/>
+  <rect x="535" y="310" width="60" height="118" rx="24" fill="#18574a"/>
+  <!-- Sofa cushions -->
+  <rect x="188" y="346" width="174" height="58" rx="18" fill="url(#sofaSeat)"/>
+  <rect x="368" y="346" width="174" height="58" rx="18" fill="url(#sofaSeat)"/>
+  <!-- Sofa base -->
+  <rect x="160" y="394" width="410" height="36" rx="12" fill="#103d34"/>
+  <!-- Throw pillows -->
+  <g transform="rotate(-10 232 322)">
+    <rect x="198" y="286" width="68" height="66" rx="14" fill="#f3dfc4"/>
+    <path d="M208 308 L256 308 M208 326 L256 326" stroke="#d9b489" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(9 496 322)">
+    <rect x="462" y="288" width="68" height="64" rx="14" fill="#d97b59"/>
+    <circle cx="496" cy="320" r="10" fill="#f3dfc4" opacity="0.65"/>
+  </g>
+  <!-- Side table & vase -->
+  <ellipse cx="104" cy="472" rx="46" ry="12" fill="#7a5638" opacity="0.25"/>
+  <rect x="97" y="390" width="14" height="78" fill="#7d4f32"/>
+  <ellipse cx="104" cy="388" rx="54" ry="14" fill="#a86f49"/>
+  <ellipse cx="104" cy="385" rx="48" ry="10" fill="#c78e65"/>
+  <path d="M84 382 C80 352 88 332 94 316 L114 316 C120 332 128 352 124 382 Z" fill="url(#vase)"/>
+  <path d="M104 316 C100 288 86 270 78 258" stroke="#288270" stroke-width="5" stroke-linecap="round" fill="none"/>
+  <path d="M104 316 C112 288 124 272 132 256" stroke="#1f6b5c" stroke-width="5" stroke-linecap="round" fill="none"/>
+  <ellipse cx="76" cy="256" rx="12" ry="22" transform="rotate(-32 76 256)" fill="#3b9c87"/>
+  <ellipse cx="132" cy="254" rx="12" ry="22" transform="rotate(28 132 254)" fill="#288270"/>
+  <!-- Round rug -->
+  <ellipse cx="385" cy="520" rx="220" ry="34" fill="#f5eadb" opacity="0.78"/>
+  <ellipse cx="385" cy="520" rx="180" ry="24" fill="none" stroke="#d9b489" stroke-width="5" stroke-dasharray="12 10"/>
+</svg>
