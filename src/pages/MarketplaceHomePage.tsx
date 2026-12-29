@@ -602,7 +602,9 @@ export function MarketplaceHomePage() {
             <div>
               <h2 className="font-display text-lg font-extrabold text-[#07193f]">Live Market Activity</h2>
               <p className="text-xs text-slate-500">
-                Browse freely. One-time customer activation ({sym} {Number(activationFee).toFixed(2)}) unlocks live chat and direct ordering.
+                {data?.settings?.customerActivationFeeEnabled
+                  ? `Browse freely. One-time customer activation (${sym} ${Number(activationFee).toFixed(2)}) unlocks live chat and direct ordering.`
+                  : 'Browse freely, join live market rooms, chat with verified traders, and order directly.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-6 text-xs">

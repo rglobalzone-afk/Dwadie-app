@@ -210,6 +210,11 @@ export function WhatsAppVerificationCard() {
     }
   };
 
+  // Hide verification card completely whenever Head Admin has SMS & WhatsApp OTP paused/off
+  if (!status || !status.otpVerificationRequired) {
+    return null;
+  }
+
   return (
     <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
@@ -242,13 +247,7 @@ export function WhatsAppVerificationCard() {
         </div>
       )}
 
-      {status?.paused && (
-        <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-4 py-3 text-xs leading-relaxed text-amber-900">
-          <strong>SMS &amp; WhatsApp verification temporarily paused:</strong> Dwadie Head Admin has paused OTP codes while messaging setup is inactive. You can keep using your account and activate normally without waiting for a code.
-        </div>
-      )}
-
-      {status && !status.paused && !isProviderConfigured && (
+      {status && !isProviderConfigured && (
         <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-4 py-3 text-xs leading-relaxed text-amber-900">
           <strong>Infobip SMS setup pending:</strong> Add{' '}
           {missingEnvList.map((name, idx) => (

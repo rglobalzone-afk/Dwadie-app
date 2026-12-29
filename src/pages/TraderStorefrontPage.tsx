@@ -95,8 +95,13 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
     };
   }, [traderId, reloadKey]);
 
+  const feeEnabled = Boolean(settings?.customerActivationFeeEnabled);
   const isPrivileged = Boolean(
-    user && (user.role === 'TRADER' || user.role === 'MAIN_HEAD_ADMIN' || user.customerProfile?.isActivated),
+    user &&
+      (user.role === 'TRADER' ||
+        user.role === 'MAIN_HEAD_ADMIN' ||
+        user.customerProfile?.isActivated ||
+        (user.role === 'CUSTOMER' && !feeEnabled)),
   );
 
   const handleFollow = async () => {
@@ -285,7 +290,7 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
               </div>
             )}
 
-            {!isPrivileged && user?.role === 'CUSTOMER' && (
+            {!isPrivileged && user?.role === 'CUSTOMER' && feeEnabled && (
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
                 <span>
                   Browsing in preview mode. You can view products, online customers, and live activity. Activate once ({sym} {Number(activationFee).toFixed(2)}) to join and place orders.
@@ -350,7 +355,11 @@ export function TraderStorefrontPage({ traderId }: { traderId: string }) {
                             onClick={handleJoinClick}
                             className="mt-3 w-full rounded-lg bg-violet-950 py-2 text-xs font-semibold text-white hover:bg-violet-800 transition-colors"
                           >
-                            {isPrivileged ? 'Bargain / Buy in Live Room' : `Join Market to Order (${sym} ${Number(activationFee).toFixed(2)} once)`}
+                            {isPrivileged
+                              ? 'Bargain / Buy in Live Room'
+                              : feeEnabled
+                                ? `Join Market to Order (${sym} ${Number(activationFee).toFixed(2)} once)`
+                                : 'Join Market to Order'}
                           </button>
                         )}
                       </div>

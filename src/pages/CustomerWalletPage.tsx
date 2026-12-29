@@ -355,18 +355,18 @@ export function CustomerWalletPage() {
           </div>
         </section>
 
-        {/* One-Time Activation Shortcut */}
-        {!user.customerProfile?.isActivated && (
-          <section className="rounded-2xl border border-violet-200/90 bg-white p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-start gap-3.5">
+        {/* One-Time Activation Shortcut (only visible when Head Admin has Activation Fee ON) */}
+        {!user.customerProfile?.isActivated && Boolean(settings?.customerActivationFeeEnabled) && (
+          <section className="rounded-2xl border border-violet-200/90 bg-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-900">
                 <Lock className="h-5 w-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className="font-display text-base font-bold text-slate-900">
                   Unlock Live Conversations ({sym} {activationFee.toFixed(2)} one-time)
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-500 leading-relaxed">
                   {balNum >= activationFee
                     ? 'Your balance covers the one-time activation fee. Activate immediately below.'
                     : `Fund at least ${sym} ${(activationFee - balNum).toFixed(2)} more to pay the one-time activation from your balance.`}
@@ -376,7 +376,7 @@ export function CustomerWalletPage() {
             <button
               onClick={() => void handleActivateFromBalance()}
               disabled={actBusy || balNum < activationFee}
-              className="rounded-lg bg-violet-950 px-5 py-2.5 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-45 whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto rounded-lg bg-violet-950 px-5 py-2.5 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-45 shrink-0 text-center"
             >
               {actBusy ? 'Activating...' : 'Activate from Balance'}
             </button>

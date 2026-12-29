@@ -693,9 +693,7 @@ export function MarketplaceLoginPage() {
                     <div className="border-t border-slate-200 pt-3">
                       <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
                         <HelpCircle className="h-3.5 w-3.5 text-slate-400" />
-                        {otpConfigured === false
-                          ? 'SMS reset is unavailable — ask Dwadie Head Admin for a reset code:'
-                          : 'No SMS access? Ask Dwadie Head Admin for a reset code:'}
+                        Need a reset code? Ask Dwadie Head Admin for help:
                       </p>
                       <input
                         type="text"

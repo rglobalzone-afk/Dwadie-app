@@ -85,17 +85,28 @@ function buildPresencePayload(set: Set<RoomClient> | undefined) {
   };
 }
 
-async function getActivationFee(): Promise<string> {
+async function getActivationConfig(): Promise<{ fee: string; feeEnabled: boolean }> {
   try {
     const [row] = await db
-      .select({ fee: platformSettings.customerActivationFee })
+      .select({
+        fee: platformSettings.customerActivationFee,
+        feeEnabled: platformSettings.customerActivationFeeEnabled,
+      })
       .from(platformSettings)
       .where(eq(platformSettings.id, 1))
       .limit(1);
-    return row?.fee ?? '5.00';
+    return {
+      fee: row?.fee ?? '5.00',
+      feeEnabled: Boolean(row?.feeEnabled),
+    };
   } catch {
-    return '5.00';
+    return { fee: '5.00', feeEnabled: false };
   }
+}
+
+async function getActivationFee(): Promise<string> {
+  const cfg = await getActivationConfig();
+  return cfg.fee;
 }
 
 async function checkTraderCanCommunicate(userId: string): Promise<{ allowed: boolean; message?: string }> {
@@ -281,16 +292,18 @@ export function attachLiveWebSocketServer(server: HttpServer): void {
               .from(customerProfiles)
               .where(eq(customerProfiles.userId, actor.userId))
               .limit(1);
+            const actCfg = await getActivationConfig();
 
-            if (!cp || !cp.isActivated) {
-              const fee = await getActivationFee();
+            if (!cp || (actCfg.feeEnabled && !cp.isActivated)) {
               ws.send(
                 JSON.stringify({
                   event: 'room:error',
                   payload: {
                     code: 'ACTIVATION_REQUIRED',
-                    activationFee: fee,
-                    message: `Complete your one-time customer activation fee (GH₵ ${Number(fee).toFixed(2)}) to join live conversations, participate, and place orders.`,
+                    activationFee: actCfg.fee,
+                    message: actCfg.feeEnabled
+                      ? `Complete your one-time customer activation fee (GH₵ ${Number(actCfg.fee).toFixed(2)}) to join live conversations, participate, and place orders.`
+                      : 'Sign in with a registered customer account to join live conversations.',
                   },
                 }),
               );

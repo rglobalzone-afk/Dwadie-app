@@ -57,9 +57,10 @@ export const platformSettings = pgTable('platform_settings', {
   cloudflareStreamRatePer1kMinUsd: numeric('cloudflare_stream_rate_per_1k_min_usd', { precision: 10, scale: 4 }).notNull().default('1.0000'),
   cloudflareStorageRatePer1kMinUsd: numeric('cloudflare_storage_rate_per_1k_min_usd', { precision: 10, scale: 4 }).notNull().default('5.0000'),
   usdToGhsRate: numeric('usd_to_ghs_rate', { precision: 10, scale: 4 }).notNull().default('15.5000'),
-  // Head Admin SMS / WhatsApp OTP & verification pause toggles (default paused while Infobip is inactive)
+  // Head Admin SMS / WhatsApp OTP & Customer Activation Fee pause toggles (all default paused/off)
   smsOtpEnabled: boolean('sms_otp_enabled').notNull().default(false),
   whatsappOtpEnabled: boolean('whatsapp_otp_enabled').notNull().default(false),
+  customerActivationFeeEnabled: boolean('customer_activation_fee_enabled').notNull().default(false),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 

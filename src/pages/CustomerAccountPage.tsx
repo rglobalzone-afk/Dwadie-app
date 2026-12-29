@@ -92,14 +92,17 @@ export function CustomerAccountPage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  const activationFeeEnabled = Boolean(settings?.customerActivationFeeEnabled);
+  const otpRequired = Boolean(settings?.otpVerificationRequired);
+
   useEffect(() => {
     if (typeof window === 'undefined' || !user || user.role !== 'CUSTOMER') return;
-    if (shouldOpenActivateView() && !user.customerProfile?.isActivated) {
+    if (shouldOpenActivateView() && !user.customerProfile?.isActivated && activationFeeEnabled) {
       setNav('ACTIVATE');
-    } else if (user.customerProfile?.isActivated && nav === 'ACTIVATE') {
+    } else if ((user.customerProfile?.isActivated || !activationFeeEnabled) && nav === 'ACTIVATE') {
       setNav('DASHBOARD');
     }
-  }, [user?.userId, user?.role, user?.customerProfile?.isActivated, nav]);
+  }, [user?.userId, user?.role, user?.customerProfile?.isActivated, activationFeeEnabled, nav]);
 
   const handleAvatarChange = async (dataUrl: string | null) => {
     setAvatarBusy(true);
@@ -214,7 +217,7 @@ export function CustomerAccountPage() {
 
   const sidebarItems = [
     { id: 'DASHBOARD', label: 'Dashboard', icon: Home, active: nav === 'DASHBOARD', action: () => setNav('DASHBOARD') },
-    ...(!user.customerProfile?.isActivated && user.role === 'CUSTOMER'
+    ...(!user.customerProfile?.isActivated && user.role === 'CUSTOMER' && activationFeeEnabled
       ? [{ id: 'ACTIVATE', label: 'Activate Account', icon: Lock, active: nav === 'ACTIVATE', action: () => setNav('ACTIVATE') }]
       : []),
     { id: 'ORDERS', label: 'My Orders', icon: ClipboardList, badge: orders.length || undefined, action: () => navigate('/orders') },
@@ -413,7 +416,7 @@ export function CustomerAccountPage() {
             {nav !== 'ACTIVATE' && <DwadieGhanaHeroBanner compact />}
 
             {/* Structured Inline Account Activation Page */}
-            {nav === 'ACTIVATE' && !user.customerProfile?.isActivated && (
+            {nav === 'ACTIVATE' && !user.customerProfile?.isActivated && activationFeeEnabled && (
               <CustomerActivationSection
                 activationFee={fee}
                 onBackToDashboard={() => {
@@ -424,7 +427,11 @@ export function CustomerAccountPage() {
                 }}
                 onActivated={() => {
                   setNav('DASHBOARD');
-                  setMessage('Account activated! Your delivery location and phone number are verified via SMS — you can now join live market rooms and place orders.');
+                  setMessage(
+                    otpRequired
+                      ? 'Account activated! Your delivery location and phone number are verified via SMS — you can now join live market rooms and place orders.'
+                      : 'Account activated! You can now join live market rooms and place orders.',
+                  );
                   if (typeof window !== 'undefined' && (window.location.search.includes('activate=1') || window.location.pathname === '/activate')) {
                     window.history.replaceState({}, '', '/account');
                   }
@@ -443,20 +450,24 @@ export function CustomerAccountPage() {
 
             {nav === 'DASHBOARD' && (
               <>
-                {!user.customerProfile?.isActivated && (
-                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-xs text-amber-950 shadow-xs">
-                    <div className="space-y-0.5 max-w-2xl">
+                {!user.customerProfile?.isActivated && activationFeeEnabled && (
+                  <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-xs text-amber-950 shadow-xs">
+                    <div className="space-y-0.5 max-w-2xl min-w-0">
                       <p className="font-display text-sm font-extrabold text-[#07193f]">
                         Complete Your Account Activation
                       </p>
                       <p className="leading-relaxed text-amber-900">
-                        Confirm your <strong>delivery location</strong> and <strong>phone number</strong> (SMS verification), then pay the one-time activation fee ({sym} {fee}) to join live conversations, bargain, and place orders.
+                        {otpRequired ? (
+                          <>Confirm your <strong>delivery location</strong> and <strong>phone number</strong> (SMS verification), then pay the one-time activation fee ({sym} {fee}) to join live conversations, bargain, and place orders.</>
+                        ) : (
+                          <>Confirm your <strong>delivery location</strong> and pay the one-time activation fee ({sym} {fee}) to join live conversations, bargain, and place orders.</>
+                        )}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={handleActivateRequest}
-                      className="shrink-0 rounded-xl bg-[#07193f] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#12337d] transition-colors"
+                      className="w-full sm:w-auto shrink-0 rounded-xl bg-[#07193f] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#12337d] transition-colors text-center"
                     >
                       Activate Account
                     </button>
@@ -487,15 +498,19 @@ export function CustomerAccountPage() {
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         {user.customerProfile?.isActivated ? (
                           <ActivatedTag label="Activated Live Member" />
-                        ) : (
+                        ) : activationFeeEnabled ? (
                           <button
                             onClick={handleActivateRequest}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#fef3c7] border border-[#f5c418] px-3 py-1 text-xs font-bold text-[#07193f] hover:bg-[#fde68a]"
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-[#fef3c7] border border-[#f5c418] px-3 py-1.5 text-left text-xs font-bold leading-snug text-[#07193f] hover:bg-[#fde68a]"
                           >
-                            <Lock className="h-3.5 w-3.5" />
-                            Complete Activation (Location, SMS &amp; {sym} {fee})
+                            <Lock className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {otpRequired
+                                ? `Complete Activation (Location, SMS & ${sym} ${fee})`
+                                : `Complete Activation (${sym} ${fee})`}
+                            </span>
                           </button>
-                        )}
+                        ) : null}
                         <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-600">
                           <Gift className="h-3 w-3 text-[#07193f]" />
                           Ref: {user.customerProfile?.referralCode || '—'}
@@ -504,12 +519,12 @@ export function CustomerAccountPage() {
                     </div>
                   </div>
 
-                  <div className="lg:col-span-5 flex items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-                    <div className="flex items-start gap-3.5">
+                  <div className="lg:col-span-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#e8effd] text-[#10388b]">
                         <Wallet className="h-6 w-6" />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-xs font-semibold text-slate-500">Wallet Balance</p>
                         <p className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-[#07193f] tabular-nums">
                           {sym} {walletBalance.toFixed(2)}
@@ -521,7 +536,7 @@ export function CustomerAccountPage() {
                     </div>
                     <button
                       onClick={() => navigate('/wallet')}
-                      className="shrink-0 rounded-xl bg-[#07193f] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#12337d] transition-colors whitespace-nowrap"
+                      className="w-full sm:w-auto shrink-0 rounded-xl bg-[#07193f] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#12337d] transition-colors text-center"
                     >
                       Top Up +
                     </button>

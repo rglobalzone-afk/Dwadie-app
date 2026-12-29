@@ -36,7 +36,20 @@ const DEFAULT_CATEGORIES = [
   { slug: 'books-office', name: 'Books & Office', description: 'Stationery, school supplies & printers', iconKey: 'book-open', imageUrl: '/images/cat_books_office.jpg', subcategories: ['Books', 'Stationery', 'School Supplies', 'Office Tech'], sortOrder: 16 },
   { slug: 'health-medical', name: 'Health & Wellness', description: 'Vitamins, supplements & first-aid supplies', iconKey: 'stethoscope', imageUrl: '/images/cat_health.jpg', subcategories: ['Vitamins', 'First Aid', 'Wellness', 'Personal Health'], sortOrder: 17 },
   { slug: 'services', name: 'Services & Repairs', description: 'Phone repair, tailoring & local services', iconKey: 'wrench', imageUrl: '/images/cat_services.jpg', subcategories: ['Repairs', 'Tailoring', 'Events', 'Errands'], sortOrder: 18 },
-  { slug: 'other-products', name: 'Other Products', description: 'Everyday essentials & general market goods', iconKey: 'package', imageUrl: '/images/product_greens.jpg', subcategories: ['General', 'Gifts', 'Seasonal'], sortOrder: 19 },
+  { slug: 'kitchen-dining', name: 'Kitchen & Dining', description: 'Pots, blenders, flasks, plates & utensils', iconKey: 'utensils', imageUrl: '/images/cat_home_living.jpg', subcategories: ['Cookware & Pots', 'Blenders & Appliances', 'Flasks & Storage', 'Tableware'], sortOrder: 19 },
+  { slug: 'computers-tablets', name: 'Computers & Tablets', description: 'Laptops, tablets, monitors, routers & printers', iconKey: 'laptop', imageUrl: '/images/cat_electronics.jpg', subcategories: ['Laptops', 'Tablets', 'Networking & WiFi', 'Printers & Ink'], sortOrder: 20 },
+  { slug: 'solar-power', name: 'Solar & Backup Power', description: 'Solar panels, inverters, generators & UPS', iconKey: 'sun', imageUrl: '/images/cat_building.jpg', subcategories: ['Solar Panels', 'Inverters & Batteries', 'Generators', 'Power Stabilizers'], sortOrder: 21 },
+  { slug: 'jewellery-watches', name: 'Jewellery & Watches', description: 'Gold-plated sets, watches, rings & beads', iconKey: 'watch', imageUrl: '/images/cat_beauty.jpg', subcategories: ['Watches', 'Necklaces & Sets', 'Rings & Bracelets', 'Traditional Beads'], sortOrder: 22 },
+  { slug: 'bags-luggage', name: 'Bags & Luggage', description: 'Backpacks, suitcases, purses & travel bags', iconKey: 'briefcase', imageUrl: '/images/cat_fashion_women.jpg', subcategories: ['Handbags & Purses', 'Backpacks', 'Travel Suitcases', 'School Bags'], sortOrder: 23 },
+  { slug: 'fabrics-textiles', name: 'Kente, Fabrics & Lace', description: 'Kente cloth, Ankara wax, lace & sewing materials', iconKey: 'scissors', imageUrl: '/images/cat_fashion_men.jpg', subcategories: ['Kente Cloth', 'Ankara & Wax Print', 'Lace & Bridal', 'Tailoring Supplies'], sortOrder: 24 },
+  { slug: 'furniture-decor', name: 'Furniture & Decor', description: 'Sofas, beds, wardrobes, curtains & carpets', iconKey: 'armchair', imageUrl: '/images/cat_home_living.jpg', subcategories: ['Sofas & Chairs', 'Beds & Mattresses', 'Wardrobes & Tables', 'Curtains & Carpets'], sortOrder: 25 },
+  { slug: 'catering-provisions', name: 'Provisions & Pantry', description: 'Cooking oil, tinned goods, sugar, tea & snacks', iconKey: 'coffee', imageUrl: '/images/cat_wholesale.jpg', subcategories: ['Cooking Oil & Spices', 'Canned & Dry Goods', 'Dairy, Tea & Milo', 'Snacks & Biscuits'], sortOrder: 26 },
+  { slug: 'agriculture-inputs', name: 'Farm Inputs & Livestock', description: 'Seeds, fertilizers, feed, poultry & tools', iconKey: 'wheat', imageUrl: '/images/product_yam.jpg', subcategories: ['Seeds & Seedlings', 'Fertilizers & Agro-Chem', 'Animal & Poultry Feed', 'Farm Tools'], sortOrder: 27 },
+  { slug: 'pets-animals', name: 'Pets & Animal Care', description: 'Pet food, cages, accessories & care', iconKey: 'paw-print', imageUrl: '/images/product_greens.jpg', subcategories: ['Dog & Cat Food', 'Cages & Kennels', 'Grooming & Health', 'Livestock Supplies'], sortOrder: 28 },
+  { slug: 'toys-games', name: 'Toys, Games & Gifts', description: 'Kids toys, board games, consoles & gift hampers', iconKey: 'gamepad-2', imageUrl: '/images/cat_fashion_children.jpg', subcategories: ['Educational Toys', 'Video Games & Consoles', 'Board Games', 'Gift Hampers'], sortOrder: 29 },
+  { slug: 'musical-instruments', name: 'Music & Event Gear', description: 'Speakers, mics, keyboards, PA systems & lighting', iconKey: 'music', imageUrl: '/images/cat_electronics.jpg', subcategories: ['PA Speakers & Mixers', 'Microphones', 'Keyboards & Guitars', 'Stage & Event Lights'], sortOrder: 30 },
+  { slug: 'security-cctv', name: 'Security & Smart Home', description: 'CCTV cameras, door locks, alarms & intercoms', iconKey: 'shield', imageUrl: '/images/cat_phones.jpg', subcategories: ['CCTV Cameras', 'Smart Locks', 'Solar Security Lights', 'Alarms & Intercoms'], sortOrder: 31 },
+  { slug: 'other-products', name: 'Other Products', description: 'Everyday essentials & general market goods', iconKey: 'package', imageUrl: '/images/product_greens.jpg', subcategories: ['General', 'Gifts', 'Seasonal'], sortOrder: 32 },
 ];
 
 interface BundledLocationFile {
@@ -406,7 +419,7 @@ export async function seedStarterMarketplaceData() {
 
   seedInFlight = (async () => {
     try {
-      // Always ensure platform settings row and all 19 default categories exist (idempotent)
+      // Always ensure platform settings row and all default categories exist (idempotent)
       await db
         .insert(platformSettings)
         .values({ id: 1, brandName: 'Dwadie', traderOrderFee: '3.00', billingDayOfMonth: 29, traderSubscriptionFee: '50.00', traderTrialDays: 7, gracePeriodDays: 3 })
@@ -423,7 +436,7 @@ export async function seedStarterMarketplaceData() {
       seedInitialized = true;
       return {
         seeded: locResult.addedLocations,
-        message: `Marketplace catalog ready (${locResult.regionCount} regions, ${locResult.cityCount} towns/cities, ${locResult.areaCount} areas, 19 default categories).`,
+        message: `Marketplace catalog ready (${locResult.regionCount} regions, ${locResult.cityCount} towns/cities, ${locResult.areaCount} areas, ${DEFAULT_CATEGORIES.length} default categories).`,
       };
     } finally {
       seedInFlight = null;

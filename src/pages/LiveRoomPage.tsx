@@ -209,9 +209,16 @@ export function LiveRoomPage({ sessionId }: { sessionId: string }) {
   const isHostTraderRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
 
+  const feeEnabled = Boolean(settings?.customerActivationFeeEnabled);
   const isCustomer = user?.role === 'CUSTOMER';
   const isActivatedCustomer = Boolean(isCustomer && user?.customerProfile?.isActivated);
-  const canConverse = Boolean(user && (user.role === 'TRADER' || user.role === 'MAIN_HEAD_ADMIN' || isActivatedCustomer));
+  const canConverse = Boolean(
+    user &&
+      (user.role === 'TRADER' ||
+        user.role === 'MAIN_HEAD_ADMIN' ||
+        isActivatedCustomer ||
+        (isCustomer && !feeEnabled)),
+  );
 
   const loadSession = useCallback(async (attempt = 0) => {
     try {

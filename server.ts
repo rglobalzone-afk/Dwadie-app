@@ -878,6 +878,7 @@ app.get('/api/settings/public', async (_req, res) => {
       settings: {
         ...settings,
         otpVerificationRequired: Boolean(settings.smsOtpEnabled || settings.whatsappOtpEnabled),
+        customerActivationFeeEnabled: Boolean(settings.customerActivationFeeEnabled),
         customerCare,
       },
       providers: {
@@ -1902,8 +1903,7 @@ app.post('/api/auth/whatsapp/login-send', async (req, res) => {
     const whatsappEnabled = Boolean(otpSettings.whatsappOtpEnabled);
     if (!smsEnabled && !whatsappEnabled) {
       res.status(503).json({
-        error: 'SMS and WhatsApp OTP sign-in are temporarily paused by Dwadie Head Admin. Sign in with your phone number or email and password instead.',
-        paused: true,
+        error: 'Sign in with your phone number or email and password.',
         configured: false,
       });
       return;
@@ -2205,8 +2205,7 @@ app.post('/api/auth/forgot-password/send', async (req, res) => {
       res.json({
         ok: true,
         otpConfigured: false,
-        paused: true,
-        message: 'SMS and WhatsApp reset codes are temporarily paused. Enter a 6-digit reset code issued by Dwadie Head Admin, or tap "Request Head Admin Reset Help" below.',
+        message: 'Enter a 6-digit reset code issued by Dwadie Head Admin, or tap "Request Head Admin Reset Help" below.',
       });
       return;
     }
@@ -3446,8 +3445,7 @@ app.post('/api/auth/whatsapp/send-code', requireAuth, async (req: AuthRequest, r
     const whatsappEnabled = Boolean(otpSettings.whatsappOtpEnabled);
     if (!smsEnabled && !whatsappEnabled) {
       res.status(503).json({
-        error: 'SMS and WhatsApp verification are temporarily paused by Dwadie Head Admin. You can complete activation and use your account without an OTP code right now.',
-        paused: true,
+        error: 'Phone verification code is not required right now.',
         configured: false,
         provider: 'INFOBIP',
       });
@@ -4713,6 +4711,10 @@ app.post('/api/payments/customer-activation', requireRoles('CUSTOMER'), async (r
       return;
     }
     const settings = await getSettings();
+    if (!settings.customerActivationFeeEnabled) {
+      res.status(409).json({ error: 'Account activation fee is not required right now. You can use all marketplace features directly.' });
+      return;
+    }
     const otpVerificationRequired = Boolean(settings.smsOtpEnabled || settings.whatsappOtpEnabled);
     if (otpVerificationRequired && !freshUser?.whatsappVerified) {
       res.status(400).json({
@@ -4899,6 +4901,10 @@ app.post('/api/wallet/pay-activation', requireRoles('CUSTOMER'), async (req: Aut
   try {
     const actor = req.actor!;
     const settings = await getSettings();
+    if (!settings.customerActivationFeeEnabled) {
+      res.status(409).json({ error: 'Account activation fee is not required right now. You can use all marketplace features directly.' });
+      return;
+    }
     const fee = Math.round(Number(settings.customerActivationFee) * 100) / 100;
 
     const result = await db.transaction(async (tx) => {
@@ -5382,10 +5388,12 @@ app.get('/api/live/sessions/:id', async (req, res) => {
         }
       : undefined;
 
+    const activationFeeEnabled = Boolean(settings.customerActivationFeeEnabled);
     const isPrivileged =
       actor?.role === 'TRADER' ||
       actor?.role === 'MAIN_HEAD_ADMIN' ||
-      Boolean(actor?.customerProfile?.isActivated);
+      Boolean(actor?.customerProfile?.isActivated) ||
+      Boolean(actor?.role === 'CUSTOMER' && !activationFeeEnabled);
     const isOwningHost = Boolean(actor?.role === 'TRADER' && actor.traderProfile?.id === session.traderId);
     const isHostOrAdmin = actor?.role === 'MAIN_HEAD_ADMIN' || isOwningHost;
 
@@ -5557,7 +5565,7 @@ app.get('/api/live/sessions/:id', async (req, res) => {
       cloudflareHostIngest: isOwningHost && cloudflareWhipUrl ? { whipUrl: cloudflareWhipUrl } : null,
       canJoinLive: isPrivileged,
       canParticipate: isPrivileged,
-      activationRequired: Boolean(actor?.role === 'CUSTOMER' && !actor.customerProfile?.isActivated),
+      activationRequired: Boolean(actor?.role === 'CUSTOMER' && activationFeeEnabled && !actor.customerProfile?.isActivated),
       activationFee: settings.customerActivationFee,
       streamingUsage,
       providerStatus: getLiveVideoProviderStatus(),
@@ -5728,15 +5736,17 @@ app.post('/api/live/sessions/:id/join', requireAuth, async (req: AuthRequest, re
     const sessionId = req.params.id;
     const isHost = actor.role === 'TRADER';
 
-    // Enforce one-time customer activation fee before entering live conversations
+    // Enforce one-time customer activation fee only when Head Admin has it turned ON
     if (actor.role === 'CUSTOMER' && !actor.customerProfile?.isActivated) {
       const settings = await getSettings();
-      res.status(403).json({
-        code: 'ACTIVATION_REQUIRED',
-        activationFee: settings.customerActivationFee,
-        error: `One-time activation (${settings.currencySymbol}${settings.customerActivationFee}) is required to talk to traders or join live conversations.`,
-      });
-      return;
+      if (settings.customerActivationFeeEnabled) {
+        res.status(403).json({
+          code: 'ACTIVATION_REQUIRED',
+          activationFee: settings.customerActivationFee,
+          error: `One-time activation (${settings.currencySymbol}${settings.customerActivationFee}) is required to talk to traders or join live conversations.`,
+        });
+        return;
+      }
     }
 
     const marketId = actor.customerProfile?.marketId ?? actor.traderProfile?.marketId ?? null;
@@ -5855,7 +5865,11 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
         return;
       }
 
-      if (activeGuestVoiceSession && actor?.customerProfile?.isActivated) {
+      if (
+        activeGuestVoiceSession &&
+        actor?.customerProfile &&
+        (actor.customerProfile.isActivated || !settings.customerActivationFeeEnabled)
+      ) {
         const guestToken = await createLiveKitVoiceToken({
           roomName: session.roomName,
           identity: actor.userId,
@@ -5913,7 +5927,7 @@ app.post('/api/live/sessions/:id/token', async (req, res) => {
       } else if (actor.role === 'MAIN_HEAD_ADMIN') {
         role = 'VIEWER';
         isRoomAdmin = false;
-      } else if (actor.role === 'CUSTOMER' && actor.customerProfile?.isActivated) {
+      } else if (actor.role === 'CUSTOMER' && (actor.customerProfile?.isActivated || !settings.customerActivationFeeEnabled)) {
         role = 'VIEWER';
         const [part] = await db
           .select()
@@ -6132,11 +6146,13 @@ app.post('/api/live/sessions/:id/voice-request', requireRoles('CUSTOMER'), async
     const actor = req.actor!;
     if (!actor.customerProfile?.isActivated) {
       const settings = await getSettings();
-      res.status(403).json({
-        code: 'ACTIVATION_REQUIRED',
-        error: `Please complete your one-time account activation (${settings.currencySymbol}${settings.customerActivationFee}) to request voice permission.`,
-      });
-      return;
+      if (settings.customerActivationFeeEnabled) {
+        res.status(403).json({
+          code: 'ACTIVATION_REQUIRED',
+          error: `Please complete your one-time account activation (${settings.currencySymbol}${settings.customerActivationFee}) to request voice permission.`,
+        });
+        return;
+      }
     }
 
     // Rate-limit: max 3 requests per minute per user
@@ -6223,7 +6239,7 @@ app.post('/api/live/sessions/:id/voice-request', requireRoles('CUSTOMER'), async
       .values({
         sessionId: sessionRow.id,
         userId: actor.userId,
-        marketId: actor.customerProfile.marketId,
+        marketId: actor.customerProfile?.marketId ?? 'CUSTOMER',
         displayName: actor.fullName,
         status: 'WAITING',
         requestedMode: body.requestedMode,
@@ -7731,15 +7747,17 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
       return;
     }
 
-    // ACCEPT → Require activated customer account before placing any order
+    // ACCEPT → Require activated customer account only when Head Admin has Activation Fee turned ON
     if (!customer.isActivated) {
       const settings = await getSettings();
-      res.status(403).json({
-        code: 'ACTIVATION_REQUIRED',
-        activationFee: settings.customerActivationFee,
-        error: `Account activation (${settings.currencySymbol} ${Number(settings.customerActivationFee).toFixed(2)} one-time) is required before confirming an order.`,
-      });
-      return;
+      if (settings.customerActivationFeeEnabled) {
+        res.status(403).json({
+          code: 'ACTIVATION_REQUIRED',
+          activationFee: settings.customerActivationFee,
+          error: `Account activation (${settings.currencySymbol} ${Number(settings.customerActivationFee).toFixed(2)} one-time) is required before confirming an order.`,
+        });
+        return;
+      }
     }
 
     // ACCEPT → Snapshot customer location, reserve inventory, auto-assign collection centre, create order & payment attempt
@@ -7781,7 +7799,7 @@ app.post('/api/purchase-requests/:id/respond', requireRoles('CUSTOMER'), async (
     const khayaAssistanceFee = Number(settings.khayaAssistanceFee ?? 3);
     const productsHandlingFee = Number(settings.productsHandlingFee ?? 2);
     const serviceFeeTotal = Number((khayaAssistanceFee + productsHandlingFee).toFixed(2));
-    const activationFee = customer.isActivated ? 0 : Number(settings.customerActivationFee);
+    const activationFee = customer.isActivated || !settings.customerActivationFeeEnabled ? 0 : Number(settings.customerActivationFee);
     const totalPayable = Number((subtotal + feeCalc.totalFee + serviceFeeTotal + activationFee).toFixed(2));
     // Trader encounter fee (set by Head Admin, default GH₵ 2.00) is ONLY charged after successful product payment.
     const quotedEncounterFee = Number(settings.traderOrderFee);
@@ -11265,6 +11283,7 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
       usdToGhsRate: z.number().min(0.1).max(1000).optional(),
       smsOtpEnabled: z.boolean().optional(),
       whatsappOtpEnabled: z.boolean().optional(),
+      customerActivationFeeEnabled: z.boolean().optional(),
     });
     const body = schema.parse(req.body);
     const current = await getSettings();
@@ -11309,6 +11328,7 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         ...(body.usdToGhsRate !== undefined ? { usdToGhsRate: body.usdToGhsRate.toFixed(4) } : {}),
         ...(body.smsOtpEnabled !== undefined ? { smsOtpEnabled: body.smsOtpEnabled } : {}),
         ...(body.whatsappOtpEnabled !== undefined ? { whatsappOtpEnabled: body.whatsappOtpEnabled } : {}),
+        ...(body.customerActivationFeeEnabled !== undefined ? { customerActivationFeeEnabled: body.customerActivationFeeEnabled } : {}),
         updatedAt: new Date(),
       })
       .where(eq(platformSettings.id, 1))
@@ -11333,6 +11353,7 @@ app.put('/api/admin/settings', requireRoles('MAIN_HEAD_ADMIN'), async (req: Auth
         productsHandlingFee: current.productsHandlingFee,
         smsOtpEnabled: current.smsOtpEnabled,
         whatsappOtpEnabled: current.whatsappOtpEnabled,
+        customerActivationFeeEnabled: current.customerActivationFeeEnabled,
       },
       newValue: body as Record<string, unknown>,
     });

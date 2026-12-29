@@ -104,7 +104,8 @@ export function CustomerActivationSection({
   const canPayFromBalance = balanceNum >= feeNum;
   const shortfall = Math.max(0, feeNum - balanceNum);
 
-  const otpRequired = settings?.otpVerificationRequired !== false;
+  const otpRequired = Boolean(settings?.otpVerificationRequired);
+  const feeEnabled = Boolean(settings?.customerActivationFeeEnabled);
   const hasSavedLocation = Boolean(user.customerProfile?.areaId);
   const hasSavedWhatsApp = Boolean(user.whatsappNumber || user.phone);
   const hasStep1Done = detailsConfirmed || (hasSavedLocation && hasSavedWhatsApp && !editingDetails);
@@ -220,10 +221,8 @@ export function CustomerActivationSection({
         setFeedback(
           data.specialDeliveryNotice ||
             (data.location?.deliveryPoint
-              ? `Details saved. Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).${!data.whatsappVerified ? ' SMS verification is currently paused, so proceed to Step 3.' : ''}`
-              : !data.whatsappVerified
-                ? 'Location and phone number saved. SMS verification is currently paused — proceed directly to activation payment.'
-                : 'Location and phone number saved. Ready for activation payment.'),
+              ? `Details saved. Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).`
+              : 'Location and phone number saved. Ready to continue.'),
         );
       } else {
         await sendWhatsAppOtp(savedNumber);
@@ -374,19 +373,43 @@ export function CustomerActivationSection({
 
   const steps: Array<{
     num: 1 | 2 | 3;
+    displayNum: number;
     title: string;
     subtitle: string;
     done: boolean;
   }> = [
-    { num: 1, title: '01. Location & Phone', subtitle: hasStep1Done ? 'Completed' : 'Delivery details', done: hasStep1Done && !editingDetails },
     {
-      num: 2,
-      title: '02. Verify SMS',
-      subtitle: localVerified ? 'Verified' : !otpRequired ? 'Paused (Optional)' : '6-digit code',
-      done: hasStep2Done,
+      num: 1,
+      displayNum: 1,
+      title: 'Location & Phone',
+      subtitle: hasStep1Done ? 'Completed' : 'Delivery details',
+      done: hasStep1Done && !editingDetails,
     },
-    { num: 3, title: '03. Activation Payment', subtitle: `${sym} ${feeNum.toFixed(2)} one-time`, done: false },
+    ...(otpRequired
+      ? [
+          {
+            num: 2 as const,
+            displayNum: 2,
+            title: 'Verify SMS',
+            subtitle: localVerified ? 'Verified' : '6-digit code',
+            done: hasStep2Done,
+          },
+        ]
+      : []),
+    ...(feeEnabled
+      ? [
+          {
+            num: 3 as const,
+            displayNum: otpRequired ? 3 : 2,
+            title: 'Activation Payment',
+            subtitle: `${sym} ${feeNum.toFixed(2)} one-time`,
+            done: false,
+          },
+        ]
+      : []),
   ];
+  const totalSteps = steps.length;
+  const activeDisplayNum = steps.find((s) => s.num === activeStep)?.displayNum ?? 1;
 
   return (
     <div className="space-y-6">
@@ -432,10 +455,12 @@ export function CustomerActivationSection({
         </button>
       </div>
 
-      {/* Horizontal 3-Step Progress Navigation */}
+      {/* Horizontal Step Progress Navigation */}
       <nav
         aria-label="Activation steps"
-        className="grid grid-cols-1 sm:grid-cols-3 border border-slate-200 bg-white rounded-2xl overflow-hidden divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+        className={`grid grid-cols-1 ${
+          totalSteps === 3 ? 'sm:grid-cols-3' : totalSteps === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-1'
+        } border border-slate-200 bg-white rounded-2xl overflow-hidden divide-y sm:divide-y-0 sm:divide-x divide-slate-200`}
       >
         {steps.map((s) => {
           const isCurrent = activeStep === s.num;
@@ -454,24 +479,24 @@ export function CustomerActivationSection({
                   setEditingDetails(false);
                 }
               }}
-              className={`flex items-center justify-between gap-3 px-5 py-4 text-left transition-colors disabled:cursor-default ${
+              className={`flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 text-left transition-colors disabled:cursor-default min-w-0 ${
                 isCurrent ? 'bg-[#07193f] text-white' : s.done ? 'bg-emerald-50/60 text-[#07193f]' : 'bg-white text-slate-600'
               }`}
             >
               <div className="min-w-0">
-                <p className={`text-xs font-bold whitespace-nowrap truncate ${isCurrent ? 'text-white' : 'text-[#07193f]'}`}>
-                  {s.title}
+                <p className={`text-xs font-bold leading-snug ${isCurrent ? 'text-white' : 'text-[#07193f]'}`}>
+                  0{s.displayNum}. {s.title}
                 </p>
-                <p className={`mt-0.5 text-[11px] tabular-nums ${isCurrent ? 'text-[#f5c418]' : s.done ? 'text-emerald-700' : 'text-slate-500'}`}>
+                <p className={`mt-0.5 text-[11px] tabular-nums leading-snug ${isCurrent ? 'text-[#f5c418]' : s.done ? 'text-emerald-700' : 'text-slate-500'}`}>
                   {isCurrent ? 'Active step' : s.subtitle}
                 </p>
               </div>
               {s.done && !isCurrent ? (
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-label="Completed" />
               ) : isCurrent ? (
-                <span className="font-mono text-[11px] font-bold text-[#f5c418] shrink-0">0{s.num}/03</span>
+                <span className="font-mono text-[11px] font-bold text-[#f5c418] shrink-0">0{s.displayNum}/0{totalSteps}</span>
               ) : (
-                <span className="font-mono text-[11px] text-slate-400 shrink-0">0{s.num}/03</span>
+                <span className="font-mono text-[11px] text-slate-400 shrink-0">0{s.displayNum}/0{totalSteps}</span>
               )}
             </button>
           );
@@ -504,14 +529,14 @@ export function CustomerActivationSection({
                 <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
                   {otpRequired
                     ? 'We use your delivery location to assign the closest Delivery Point (or Special Delivery) and your phone number for SMS verification, order updates, and Pickup PIN alerts.'
-                    : 'We use your delivery location and GhanaPost GPS address to route orders accurately. SMS/WhatsApp verification is currently paused by Head Admin, so you can continue straight to payment after saving.'}
+                    : 'We use your delivery location and GhanaPost GPS address to assign the closest Delivery Point (or Special Delivery) and route your orders accurately.'}
                 </p>
               </div>
 
               <div className="space-y-4">
                 <div>
                   <label htmlFor="activation-whatsapp-number" className="mb-1.5 block text-xs font-semibold text-slate-800">
-                    Phone Number (SMS Verification)
+                    {otpRequired ? 'Phone Number (SMS Verification)' : 'Phone Number'}
                   </label>
                   <div className="relative">
                     <Phone className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
@@ -604,22 +629,22 @@ export function CustomerActivationSection({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-100 pt-5">
                 {hasSavedLocation && hasSavedWhatsApp ? (
                   <button
                     type="button"
                     onClick={() => setEditingDetails(false)}
-                    className="text-xs font-semibold text-slate-600 hover:text-[#07193f]"
+                    className="text-xs font-semibold text-slate-600 hover:text-[#07193f] text-center sm:text-left"
                   >
                     Cancel editing
                   </button>
                 ) : (
-                  <span className="text-[11px] text-slate-500">Step 1 of 3</span>
+                  <span className="text-[11px] text-slate-500 text-center sm:text-left">Step 1 of {totalSteps}</span>
                 )}
                 <button
                   type="submit"
                   disabled={detailsBusy || otpSending}
-                  className="inline-flex items-center justify-center rounded-xl bg-[#f5c418] px-6 py-3 text-sm font-extrabold text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors whitespace-nowrap"
+                  className="inline-flex w-full sm:w-auto min-h-[46px] items-center justify-center rounded-xl bg-[#f5c418] px-6 py-3 text-center text-sm font-extrabold leading-snug text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors"
                 >
                   {detailsBusy || otpSending
                     ? otpRequired
@@ -627,7 +652,9 @@ export function CustomerActivationSection({
                       : 'Saving Details...'
                     : otpRequired
                       ? 'Save & Continue to Verification'
-                      : 'Save & Continue to Payment'}
+                      : feeEnabled
+                        ? 'Save & Continue to Payment'
+                        : 'Save Delivery Details'}
                 </button>
               </div>
             </form>
@@ -659,7 +686,7 @@ export function CustomerActivationSection({
 
               {!otpSentTo && (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#eef3fb] px-4 py-4">
-                  <p className="text-xs text-slate-700 leading-relaxed">
+                  <p className="text-xs text-slate-700 leading-relaxed min-w-0">
                     Tap the button to send a fresh 6-digit SMS verification code to your phone number.
                   </p>
                   <button
@@ -670,7 +697,7 @@ export function CustomerActivationSection({
                       setFeedback('');
                       void sendWhatsAppOtp(user.whatsappNumber || user.phone || whatsappNumber);
                     }}
-                    className="shrink-0 rounded-xl bg-[#f5c418] px-5 py-2.5 text-xs font-extrabold text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors whitespace-nowrap"
+                    className="w-full sm:w-auto shrink-0 rounded-xl bg-[#f5c418] px-5 py-2.5 text-xs font-extrabold leading-snug text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors text-center"
                   >
                     {otpSending
                       ? 'Sending Code...'
@@ -699,7 +726,7 @@ export function CustomerActivationSection({
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
+                <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-100 pt-5">
                   <button
                     type="button"
                     disabled={otpSending || otpCooldown > 0}
@@ -708,7 +735,7 @@ export function CustomerActivationSection({
                       setFeedback('');
                       void sendWhatsAppOtp(user.whatsappNumber || user.phone || whatsappNumber);
                     }}
-                    className="text-xs font-semibold text-slate-600 underline underline-offset-4 hover:text-[#07193f] disabled:opacity-50"
+                    className="text-xs font-semibold text-slate-600 underline underline-offset-4 hover:text-[#07193f] disabled:opacity-50 text-center sm:text-left"
                   >
                     {otpSending
                       ? 'Sending...'
@@ -720,7 +747,7 @@ export function CustomerActivationSection({
                   <button
                     type="submit"
                     disabled={otpVerifying || otpCode.length !== 6}
-                    className="rounded-xl bg-[#066e5e] px-6 py-3 text-sm font-bold text-white hover:bg-[#05584b] disabled:opacity-55 transition-colors whitespace-nowrap"
+                    className="w-full sm:w-auto min-h-[46px] rounded-xl bg-[#066e5e] px-6 py-3 text-xs sm:text-sm font-bold leading-snug text-white hover:bg-[#05584b] disabled:opacity-55 transition-colors text-center"
                   >
                     {otpVerifying ? 'Verifying...' : 'Verify Code & Continue'}
                   </button>
@@ -729,18 +756,18 @@ export function CustomerActivationSection({
             </div>
           )}
 
-          {/* STEP 3: One-Time Activation Payment */}
-          {activeStep === 3 && (
+          {/* STEP 3: One-Time Activation Payment (only when enabled) */}
+          {activeStep === 3 && feeEnabled && (
             <div className="space-y-5">
               <div className="border-b border-slate-100 pb-4">
                 <h2 className="font-display text-lg font-bold text-[#07193f] flex items-center gap-2">
-                  <Lock className="h-5 w-5 text-[#07193f]" />
-                  Step 3 — Complete One-Time Activation
+                  <Lock className="h-5 w-5 text-[#07193f] shrink-0" />
+                  <span>Step {activeDisplayNum} — Complete One-Time Activation</span>
                 </h2>
                 <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
                   {localVerified
                     ? 'Your delivery location and phone number are verified via SMS. Pay the one-time activation fee below to permanently unlock live shopping and ordering.'
-                    : 'Your delivery location and phone number are saved. SMS/WhatsApp verification is currently paused by Head Admin, so you can pay the one-time activation fee below to unlock live shopping.'}
+                    : 'Your delivery location and phone number are saved. Pay the one-time activation fee below to permanently unlock live shopping and ordering.'}
                 </p>
               </div>
 
@@ -758,8 +785,8 @@ export function CustomerActivationSection({
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 py-3.5">
-                  <span className="text-slate-600">{localVerified ? 'Verified Phone (SMS)' : 'Phone (Verification Paused)'}</span>
-                  <span className={`font-mono text-xs font-semibold tabular-nums ${localVerified ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  <span className="text-slate-600">{localVerified ? 'Verified Phone' : 'Phone Number'}</span>
+                  <span className={`font-mono text-xs font-semibold tabular-nums ${localVerified ? 'text-emerald-700' : 'text-[#07193f]'}`}>
                     {savedWhatsAppLabel}
                   </span>
                 </div>
@@ -772,16 +799,16 @@ export function CustomerActivationSection({
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 pt-1">
+              <div className={`grid grid-cols-1 gap-3 pt-1 ${canPayFromBalance ? '' : 'sm:grid-cols-2'}`}>
                 {canPayFromBalance ? (
                   <button
                     type="button"
                     onClick={() => void handleActivateFromBalance()}
                     disabled={payBusy}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#f5c418] px-6 py-3.5 text-sm font-extrabold text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors whitespace-nowrap"
+                    className="inline-flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#f5c418] px-5 py-3 text-center text-sm font-extrabold leading-snug text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors"
                   >
-                    <Lock className="h-4 w-4" />
-                    {payBusy ? 'Activating...' : `Activate Account Now (${sym} ${feeNum.toFixed(2)})`}
+                    <Lock className="h-4 w-4 shrink-0" />
+                    <span>{payBusy ? 'Activating...' : `Activate Account Now (${sym} ${feeNum.toFixed(2)})`}</span>
                   </button>
                 ) : (
                   <>
@@ -789,40 +816,40 @@ export function CustomerActivationSection({
                       type="button"
                       onClick={() => void handlePayOnline()}
                       disabled={payBusy}
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#f5c418] px-6 py-3.5 text-sm font-extrabold text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors whitespace-nowrap"
+                      className="inline-flex w-full min-h-[48px] min-w-0 items-center justify-center gap-2 rounded-xl bg-[#f5c418] px-4 py-3 text-center text-xs sm:text-sm font-extrabold leading-snug text-[#07193f] hover:bg-amber-300 disabled:opacity-60 transition-colors"
                     >
-                      <Lock className="h-4 w-4" />
-                      {payBusy ? 'Opening Paystack...' : `Activate & Pay ${sym} ${feeNum.toFixed(2)} (MoMo / Card)`}
+                      <Lock className="h-4 w-4 shrink-0" />
+                      <span>{payBusy ? 'Opening Paystack...' : `Activate & Pay ${sym} ${feeNum.toFixed(2)} (MoMo / Card)`}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => navigate('/wallet')}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-xs font-bold text-[#07193f] hover:bg-slate-50 transition-colors whitespace-nowrap"
+                      className="inline-flex w-full min-h-[48px] min-w-0 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-center text-xs font-bold leading-snug text-[#07193f] hover:bg-slate-50 transition-colors"
                     >
-                      <Wallet className="h-4 w-4" />
-                      Top Up Wallet ({sym} {shortfall.toFixed(2)} needed)
+                      <Wallet className="h-4 w-4 shrink-0" />
+                      <span>Top Up Wallet ({sym} {shortfall.toFixed(2)} needed)</span>
                     </button>
                   </>
                 )}
               </div>
 
               {checkoutUrl && (
-                <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-100 pt-4">
                   <a
                     href={checkoutUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#07193f] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#102a63] whitespace-nowrap"
+                    className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#07193f] px-4 py-2.5 text-center text-xs font-bold leading-snug text-white hover:bg-[#102a63]"
                   >
-                    Open Paystack Checkout
-                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>Open Paystack Checkout</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                   </a>
                   {checkoutRef && (
                     <button
                       type="button"
                       onClick={() => void verifyActivationRef(checkoutRef)}
                       disabled={payBusy}
-                      className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-[#07193f] hover:bg-slate-50 whitespace-nowrap"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-center text-xs font-semibold leading-snug text-[#07193f] hover:bg-slate-50"
                     >
                       I&apos;ve Paid — Verify Now
                     </button>
@@ -830,7 +857,7 @@ export function CustomerActivationSection({
                 </div>
               )}
 
-              <div className="flex items-center justify-between border-t border-slate-100 pt-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-xs">
                 <button
                   type="button"
                   onClick={() => setEditingDetails(true)}
@@ -838,7 +865,7 @@ export function CustomerActivationSection({
                 >
                   Edit delivery location or number
                 </button>
-                <span className="text-slate-500">Step 3 of 3</span>
+                <span className="text-slate-500">Step {activeDisplayNum} of {totalSteps}</span>
               </div>
             </div>
           )}
@@ -847,7 +874,7 @@ export function CustomerActivationSection({
         {/* Right Column: Clean Account Summary & Benefits */}
         <aside className="lg:col-span-4 rounded-2xl bg-[#07193f] p-6 text-white space-y-5">
           <div>
-            <p className="text-[11px] font-semibold text-[#f5c418]">Activation Summary</p>
+            <p className="text-[11px] font-semibold text-[#f5c418]">Account Summary</p>
             <h3 className="mt-1 font-display text-lg font-bold text-white">{user.fullName}</h3>
             <p className="mt-0.5 font-mono text-xs text-blue-200 tabular-nums">
               {user.customerProfile?.marketId || 'Market ID Pending'}
@@ -860,18 +887,20 @@ export function CustomerActivationSection({
               <span className="text-right font-semibold text-white">{savedLocationLabel}</span>
             </div>
             <div className="flex items-start justify-between gap-3">
-              <span className="text-blue-200">Phone (SMS)</span>
+              <span className="text-blue-200">Phone Number</span>
               <span className="text-right font-mono font-semibold text-white tabular-nums">
                 {savedWhatsAppLabel}
-                {localVerified ? ' (Verified)' : !otpRequired ? ' (Paused)' : ''}
+                {localVerified ? ' (Verified)' : ''}
               </span>
             </div>
-            <div className="flex items-start justify-between gap-3">
-              <span className="text-blue-200">Activation Fee</span>
-              <span className="text-right font-mono font-bold text-[#f5c418] tabular-nums">
-                {sym} {feeNum.toFixed(2)} once
-              </span>
-            </div>
+            {feeEnabled && (
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-blue-200">Activation Fee</span>
+                <span className="text-right font-mono font-bold text-[#f5c418] tabular-nums">
+                  {sym} {feeNum.toFixed(2)} once
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2.5 border-t border-white/15 pt-4">

@@ -44,6 +44,7 @@ export interface PlatformSettings {
   smsOtpEnabled?: boolean;
   whatsappOtpEnabled?: boolean;
   otpVerificationRequired?: boolean;
+  customerActivationFeeEnabled?: boolean;
   customerCare?: CustomerCareContact;
 }
 

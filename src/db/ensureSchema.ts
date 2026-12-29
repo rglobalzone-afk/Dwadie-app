@@ -88,6 +88,7 @@ function mapRawPlatformSettingsRow(raw: Record<string, unknown>): PlatformSettin
     usdToGhsRate: str('usd_to_ghs_rate', '15.5000'),
     smsOtpEnabled: bool('sms_otp_enabled', false),
     whatsappOtpEnabled: bool('whatsapp_otp_enabled', false),
+    customerActivationFeeEnabled: bool('customer_activation_fee_enabled', false),
     updatedAt: date('updated_at'),
   };
 }
@@ -803,6 +804,7 @@ const REQUIRED_COLUMNS: Array<{ table: string; column: string; ddl: string }> = 
   { table: 'platform_settings', column: 'usd_to_ghs_rate', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS usd_to_ghs_rate numeric(10, 4) NOT NULL DEFAULT '15.5000'` },
   { table: 'platform_settings', column: 'sms_otp_enabled', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS sms_otp_enabled boolean NOT NULL DEFAULT false` },
   { table: 'platform_settings', column: 'whatsapp_otp_enabled', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS whatsapp_otp_enabled boolean NOT NULL DEFAULT false` },
+  { table: 'platform_settings', column: 'customer_activation_fee_enabled', ddl: `ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS customer_activation_fee_enabled boolean NOT NULL DEFAULT false` },
 
   // GhanaPost GPS delivery columns
   { table: 'customer_profiles', column: 'ghana_post_gps', ddl: `ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS ghana_post_gps text DEFAULT ''` },

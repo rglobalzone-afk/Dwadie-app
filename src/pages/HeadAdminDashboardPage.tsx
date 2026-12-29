@@ -633,6 +633,7 @@ export function HeadAdminDashboardPage() {
         standardMaxWaitMinutes: Number(settingsDraft.standardMaxWaitMinutes),
         smsOtpEnabled: Boolean(settingsDraft.smsOtpEnabled),
         whatsappOtpEnabled: Boolean(settingsDraft.whatsappOtpEnabled),
+        customerActivationFeeEnabled: Boolean(settingsDraft.customerActivationFeeEnabled),
       }),
     });
     if (r.ok) {
@@ -1876,16 +1877,22 @@ export function HeadAdminDashboardPage() {
           )}
 
           {tab === 'SETTINGS' && (
-            <div className="mb-6 max-w-3xl rounded-2xl border border-slate-800 bg-[#111827] p-6 space-y-4">
+            <div className="mb-6 max-w-4xl rounded-2xl border border-slate-800 bg-[#111827] p-6 space-y-4">
               <div>
-                <h2 className="font-display text-lg font-bold text-white">SMS &amp; WhatsApp OTP / Verification Control</h2>
+                <h2 className="font-display text-lg font-bold text-white">Feature Controls (OTP &amp; Customer Activation Fee)</h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Pause or enable Infobip SMS and WhatsApp one-time codes at any time. While both channels are paused, customers can complete activation without waiting for an OTP code and password resets use Head Admin Reset Help.
+                  Turn each feature ON or PAUSE it anytime. When paused, it is completely hidden from customers and traders (no paused notices appear on their dashboards). Only features turned ON are visible to users.
                 </p>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
                 {(
                   [
+                    {
+                      key: 'customerActivationFeeEnabled' as const,
+                      label: 'Customer Activation Fee',
+                      desc: 'Requires customers to pay the one-time activation fee to chat and order.',
+                      enabled: Boolean(settingsDraft.customerActivationFeeEnabled),
+                    },
                     {
                       key: 'smsOtpEnabled' as const,
                       label: 'SMS OTP & Verification',
@@ -1909,17 +1916,17 @@ export function HeadAdminDashboardPage() {
                     }`}
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-white">{item.label}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-white leading-snug">{item.label}</span>
                         <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase shrink-0 ${
                             item.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
                           }`}
                         >
-                          {item.enabled ? 'Active' : 'Paused'}
+                          {item.enabled ? 'ON' : 'Paused'}
                         </span>
                       </div>
-                      <p className="mt-1 text-[11px] text-slate-300">{item.desc}</p>
+                      <p className="mt-1.5 text-[11px] text-slate-300 leading-relaxed">{item.desc}</p>
                     </div>
                     <button
                       type="button"
@@ -1931,27 +1938,27 @@ export function HeadAdminDashboardPage() {
                           body: JSON.stringify({ [item.key]: nextVal }),
                         });
                         if (res.ok) {
-                          setNotice(`${item.label} ${nextVal ? 'turned ON' : 'PAUSED'} and saved.`);
+                          setNotice(`${item.label} ${nextVal ? 'turned ON' : 'PAUSED (hidden from users)'} and saved.`);
                           await refreshSettings();
                         } else {
                           setError(`Could not update ${item.label}.`);
                           setSettingsDraft({ ...settingsDraft, [item.key]: item.enabled });
                         }
                       }}
-                      className={`w-full rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                      className={`w-full rounded-lg px-3 py-2.5 text-xs font-bold leading-snug transition-colors ${
                         item.enabled
                           ? 'bg-amber-600 text-white hover:bg-amber-500'
                           : 'bg-emerald-600 text-white hover:bg-emerald-500'
                       }`}
                     >
-                      {item.enabled ? `Pause ${item.label}` : `Turn ON ${item.label}`}
+                      {item.enabled ? 'Pause' : 'Turn ON'}
                     </button>
                   </div>
                 ))}
               </div>
-              {!settingsDraft.smsOtpEnabled && !settingsDraft.whatsappOtpEnabled && (
-                <p className="rounded-xl border border-amber-500/30 bg-amber-950/40 px-3.5 py-2.5 text-[11px] text-amber-200">
-                  Both SMS and WhatsApp OTP verification are currently <strong>Paused</strong>. Infobip will not be called until you turn one ON above.
+              {(!settingsDraft.customerActivationFeeEnabled || (!settingsDraft.smsOtpEnabled && !settingsDraft.whatsappOtpEnabled)) && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-950/40 px-3.5 py-2.5 text-[11px] text-amber-200 leading-relaxed">
+                  Paused items are hidden from customer and trader dashboards. Customers can join live rooms and place orders freely while Customer Activation Fee is paused, and Infobip is never called while SMS &amp; WhatsApp OTP are paused.
                 </p>
               )}
             </div>

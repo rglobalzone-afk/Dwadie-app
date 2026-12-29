@@ -69,7 +69,8 @@ export function ActivationGateModal({
   const [editingDetails, setEditingDetails] = useState(false);
   const [detailsConfirmed, setDetailsConfirmed] = useState(false);
 
-  const otpRequired = settings?.otpVerificationRequired !== false;
+  const otpRequired = Boolean(settings?.otpVerificationRequired);
+  const feeEnabled = Boolean(settings?.customerActivationFeeEnabled);
   const hasSavedLocation = Boolean(user?.customerProfile?.areaId);
   const hasSavedWhatsApp = Boolean(user?.whatsappNumber || user?.phone);
   const isWhatsAppVerified = !otpRequired || localVerified;
@@ -219,14 +220,10 @@ export function ActivationGateModal({
           setFeedback(data.specialDeliveryNotice);
         } else if (data.location?.deliveryPoint) {
           setFeedback(
-            `Details saved! Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).${!data.whatsappVerified ? ' SMS verification is currently paused — complete activation below.' : ' Complete activation below.'}`,
+            `Details saved! Assigned Delivery Point: ${data.location.deliveryPoint.name} (${data.location.deliveryPoint.deliveryCode}).`,
           );
         } else {
-          setFeedback(
-            !data.whatsappVerified
-              ? 'Location and phone number saved. SMS verification is currently paused — complete activation below.'
-              : 'Location and verified phone number saved. Complete activation below.',
-          );
+          setFeedback('Location and phone number saved.');
         }
       } else {
         await sendWhatsAppOtp(savedNumber);
@@ -412,27 +409,31 @@ export function ActivationGateModal({
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
           {!user
             ? otpRequired
-              ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, verify your phone number with a 6-digit SMS code, then complete activation.'
-              : 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, save your delivery location, and complete activation.'
-            : otpRequired
-              ? 'Complete activation in 3 quick steps: confirm your location & phone number, verify the 6-digit SMS code, then pay the one-time activation fee.'
-              : 'SMS verification is currently paused by Head Admin. Save your delivery location & phone number, then pay the one-time activation fee below.'}
+              ? 'Watch and hear live sessions freely anytime. To join the conversation, bargain, and buy: register, verify your phone number with a 6-digit SMS code, then continue.'
+              : 'Watch and hear live sessions freely anytime. Register your free account to join the conversation, bargain, and order directly.'
+            : feeEnabled
+              ? otpRequired
+                ? 'Complete activation in 3 quick steps: confirm your location & phone number, verify the 6-digit SMS code, then pay the one-time activation fee.'
+                : 'Save your delivery location & phone number, then pay the one-time activation fee below.'
+              : 'Confirm your delivery location and phone number to continue shopping.'}
         </p>
 
         {/* Step clarity indicator */}
         {!user ? (
-          <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
+          <div className={`mt-4 grid gap-2 text-[11px] ${feeEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <div className="rounded-xl border border-[#07193f]/20 bg-[#eef3fb] px-3 py-2 font-semibold text-[#07193f]">
-              1. Register Account
+              {feeEnabled ? '1. Register Account' : 'Create Your Free Account to Join Live'}
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-500">
-              2. {otpRequired ? 'Verify & Activate' : 'Activate'} ({sym} {feeNum.toFixed(2)})
-            </div>
+            {feeEnabled && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-500">
+                2. {otpRequired ? 'Verify & Activate' : 'Activate'} ({sym} {feeNum.toFixed(2)})
+              </div>
+            )}
           </div>
         ) : (
-          <div className="mt-4 grid grid-cols-3 gap-2 text-[11px]">
+          <div className={`mt-4 grid gap-2 text-[11px] ${otpRequired && feeEnabled ? 'grid-cols-3' : otpRequired || feeEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <div
-              className={`rounded-xl border px-2.5 py-2 font-semibold ${
+              className={`rounded-xl border px-2.5 py-2 font-semibold leading-snug ${
                 activeCustomerStep > 1
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                   : 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
@@ -440,26 +441,30 @@ export function ActivationGateModal({
             >
               1. Location &amp; Number
             </div>
-            <div
-              className={`rounded-xl border px-2.5 py-2 font-semibold ${
-                activeCustomerStep > 2
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                  : activeCustomerStep === 2
+            {otpRequired && (
+              <div
+                className={`rounded-xl border px-2.5 py-2 font-semibold leading-snug ${
+                  activeCustomerStep > 2
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : activeCustomerStep === 2
+                      ? 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
+                      : 'border-slate-200 bg-slate-50 text-slate-500'
+                }`}
+              >
+                {localVerified ? '2. SMS Verified' : '2. Verify SMS'}
+              </div>
+            )}
+            {feeEnabled && (
+              <div
+                className={`rounded-xl border px-2.5 py-2 font-semibold leading-snug ${
+                  readyForPayment
                     ? 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
                     : 'border-slate-200 bg-slate-50 text-slate-500'
-              }`}
-            >
-              {localVerified ? '2. SMS Verified' : !otpRequired ? '2. SMS Paused' : '2. Verify SMS'}
-            </div>
-            <div
-              className={`rounded-xl border px-2.5 py-2 font-semibold ${
-                readyForPayment
-                  ? 'border-[#07193f]/25 bg-[#eef3fb] text-[#07193f]'
-                  : 'border-slate-200 bg-slate-50 text-slate-500'
-              }`}
-            >
-              3. Pay ({sym} {feeNum.toFixed(2)})
-            </div>
+                }`}
+              >
+                {otpRequired ? '3' : '2'}. Pay ({sym} {feeNum.toFixed(2)})
+              </div>
+            )}
           </div>
         )}
 
@@ -520,7 +525,7 @@ export function ActivationGateModal({
                   Step 1 — Your Delivery Location &amp; Phone Number
                 </p>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Phone Number (SMS)</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">{otpRequired ? 'Phone Number (SMS)' : 'Phone Number'}</label>
                   <div className="relative">
                     <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                     <input
@@ -532,11 +537,11 @@ export function ActivationGateModal({
                       className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm focus:border-[#07193f] focus:outline-none"
                     />
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    {otpRequired
-                      ? "We'll send a 6-digit SMS verification code to this phone number before payment."
-                      : 'SMS verification is currently paused. Save your number to continue to activation payment.'}
-                  </p>
+                  {otpRequired && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      We&apos;ll send a 6-digit SMS verification code to this phone number before payment.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -619,7 +624,9 @@ export function ActivationGateModal({
                       : 'Saving Details...'
                     : otpRequired
                       ? 'Save & Send SMS Verification Code'
-                      : 'Save & Continue to Payment'}
+                      : feeEnabled
+                        ? 'Save & Continue to Payment'
+                        : 'Save & Continue'}
                 </button>
               </form>
             )}
@@ -728,8 +735,8 @@ export function ActivationGateModal({
                         {localVerified ? 'Location & Phone Verified' : 'Location & Phone Saved'}
                       </p>
                       <p className="truncate text-[11px] text-emerald-900">
-                        Phone: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong>{' '}
-                        {localVerified ? '(SMS Verified)' : '(SMS Verification Paused)'}
+                        Phone: <strong className="font-mono">{user.whatsappNumber || user.phone || whatsappNumber}</strong>
+                        {localVerified ? ' (Verified)' : ''}
                       </p>
                       <p className="truncate text-[11px] text-emerald-900">
                         Delivery:{' '}
@@ -753,77 +760,92 @@ export function ActivationGateModal({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between rounded-2xl border border-violet-100 bg-violet-50/70 px-4 py-3.5">
-                  <div>
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-violet-800">One-Time Fee</p>
-                    <p className="font-mono text-2xl font-extrabold text-violet-950 tabular-nums">
-                      {sym} {feeNum.toFixed(2)}
-                    </p>
-                  </div>
-                  {isCustomer && (
-                    <div className="text-right">
-                      <p className="text-[11px] font-medium text-slate-500">Your Balance</p>
-                      <p className={`font-mono text-base font-bold tabular-nums ${canPayFromBalance ? 'text-emerald-700' : 'text-slate-800'}`}>
-                        {sym} {balanceNum.toFixed(2)}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-2.5">
-                  {canPayFromBalance ? (
-                    <button
-                      onClick={() => void handleActivateFromBalance()}
-                      disabled={busy}
-                      className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors"
-                    >
-                      {busy ? 'Activating...' : `Activate Now from Balance (${sym} ${feeNum.toFixed(2)})`}
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        onClose();
-                        navigate('/wallet');
-                      }}
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
-                    >
-                      <Wallet className="h-4 w-4" />
-                      Fund Balance to Activate ({sym} {Math.max(0, feeNum - balanceNum).toFixed(2)} more needed)
-                    </button>
-                  )}
-
-                  {isCustomer && !canPayFromBalance && (
-                    <button
-                      onClick={() => void handlePayOnline()}
-                      disabled={busy}
-                      className="w-full rounded-xl border border-violet-200 bg-violet-50 py-2.5 text-xs font-semibold text-violet-950 hover:bg-violet-100 disabled:opacity-60 transition-colors"
-                    >
-                      {busy ? 'Opening Paystack...' : `Pay ${sym} ${feeNum.toFixed(2)} via MoMo / Card (Paystack)`}
-                    </button>
-                  )}
-
-                  {checkoutUrl && (
-                    <div className="flex flex-wrap gap-2">
-                      <a
-                        href={checkoutUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-violet-950 py-2.5 text-xs font-semibold text-white hover:bg-violet-800"
-                      >
-                        Open Paystack <ExternalLink className="h-3 w-3" />
-                      </a>
-                      {checkoutRef && (
-                        <button
-                          onClick={() => void verifyActivationRef(checkoutRef)}
-                          disabled={busy}
-                          className="rounded-xl border border-violet-300 bg-white px-4 py-2.5 text-xs font-semibold text-violet-900 hover:bg-violet-50"
-                        >
-                          Verify
-                        </button>
+                {feeEnabled ? (
+                  <>
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-violet-100 bg-violet-50/70 px-4 py-3.5">
+                      <div>
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-violet-800">One-Time Fee</p>
+                        <p className="font-mono text-2xl font-extrabold text-violet-950 tabular-nums">
+                          {sym} {feeNum.toFixed(2)}
+                        </p>
+                      </div>
+                      {isCustomer && (
+                        <div className="text-right">
+                          <p className="text-[11px] font-medium text-slate-500">Your Balance</p>
+                          <p className={`font-mono text-base font-bold tabular-nums ${canPayFromBalance ? 'text-emerald-700' : 'text-slate-800'}`}>
+                            {sym} {balanceNum.toFixed(2)}
+                          </p>
+                        </div>
                       )}
                     </div>
-                  )}
-                </div>
+
+                    <div className="space-y-2.5">
+                      {canPayFromBalance ? (
+                        <button
+                          onClick={() => void handleActivateFromBalance()}
+                          disabled={busy}
+                          className="w-full min-h-[44px] rounded-xl bg-emerald-600 px-4 py-3 text-xs font-semibold leading-snug text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors"
+                        >
+                          {busy ? 'Activating...' : `Activate Now from Balance (${sym} ${feeNum.toFixed(2)})`}
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            onClose();
+                            navigate('/wallet');
+                          }}
+                          className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-3 text-center text-xs font-semibold leading-snug text-white hover:bg-emerald-700 transition-colors"
+                        >
+                          <Wallet className="h-4 w-4 shrink-0" />
+                          <span>Fund Balance to Activate ({sym} {Math.max(0, feeNum - balanceNum).toFixed(2)} more needed)</span>
+                        </button>
+                      )}
+
+                      {isCustomer && !canPayFromBalance && (
+                        <button
+                          onClick={() => void handlePayOnline()}
+                          disabled={busy}
+                          className="w-full min-h-[44px] rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-center text-xs font-semibold leading-snug text-violet-950 hover:bg-violet-100 disabled:opacity-60 transition-colors"
+                        >
+                          {busy ? 'Opening Paystack...' : `Pay ${sym} ${feeNum.toFixed(2)} via MoMo / Card (Paystack)`}
+                        </button>
+                      )}
+
+                      {checkoutUrl && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <a
+                            href={checkoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex w-full min-h-[42px] items-center justify-center gap-1 rounded-xl bg-violet-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-violet-800"
+                          >
+                            Open Paystack <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                          {checkoutRef && (
+                            <button
+                              onClick={() => void verifyActivationRef(checkoutRef)}
+                              disabled={busy}
+                              className="w-full min-h-[42px] rounded-xl border border-violet-300 bg-white px-4 py-2.5 text-xs font-semibold text-violet-900 hover:bg-violet-50"
+                            >
+                              Verify
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onActivated?.();
+                      onClose();
+                    }}
+                    className="w-full min-h-[44px] rounded-xl bg-[#07193f] px-4 py-3 text-xs font-bold text-white hover:bg-[#12337d] transition-colors"
+                  >
+                    Continue to Live Market
+                  </button>
+                )}
               </>
             )}
 
